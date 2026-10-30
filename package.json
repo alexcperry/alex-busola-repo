@@ -1,0 +1,30 @@
+{
+  "name": "busola-travel-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Busola travel demo: API-first public-web price discovery, with explicit fixture mode for development. No payments or bookings.",
+  "scripts": {
+    "sandbox:build": "node scripts/sandbox.mjs build",
+    "sandbox:start": "node scripts/sandbox.mjs start",
+    "sandbox:dev": "node scripts/sandbox.mjs dev",
+    "test": "node scripts/run-offline-tests.mjs",
+    "test:offline": "node scripts/run-offline-tests.mjs",
+    "test:live": "node --test --test-concurrency=1 scripts/test-live-sandbox.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "next": "14.2.35",
+    "react": "^18",
+    "react-dom": "^18",
+    "simli-client": "3.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^18",
+    "@types/react-dom": "^18",
+    "jsdom": "30.0.1",
+    "postcss": "^8",
+    "tailwindcss": "^3.4.1",
+    "typescript": "^5"
+  }
+}

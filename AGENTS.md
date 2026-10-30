@@ -1,0 +1,3 @@
+# Busola web pricing candidate
+
+Task: preserve supplier API extension points and add broad public-web price fallback for the demo, following Ates latest direct instructions. Work only in this candidate; do not change active or rollback release trees. Parent owns integration, supported build, and any qualified activation under existing Busola deploy-and-fix authority. Keep source evidence and price conditions; never fabricate quotes or silently use mock inventory. No commits, pushes, shared-service restart, credential copying/rotation or new account purchases. Subagents do not make live provider calls or lifecycle changes.

@@ -1,0 +1,268 @@
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ---------------------------------------------------------------------------
+   Busola Demo Sandbox design tokens.
+
+   Every colour is a custom property on :root and is redefined for dark mode.
+   Nothing here references a remote font or a remote asset, so the whole
+   surface renders offline on 127.0.0.1.
+   --------------------------------------------------------------------------- */
+
+:root {
+  color-scheme: dark;
+
+  --bu-bg: #0b2452;
+  --bu-bg-deep: #071a3d;
+  --bu-surface: #123363;
+  --bu-surface-2: #163f79;
+  --bu-surface-3: #215296;
+  --bu-text: #ffffff;
+  --bu-text-soft: #dbe9ff;
+  --bu-text-muted: #b6ccef;
+  --bu-border: #355e96;
+  --bu-border-strong: #6586b4;
+
+  --bu-accent: #f3c64e;
+  --bu-accent-text: #10234a;
+  --bu-accent-soft: #354263;
+  --bu-accent-line: #f3c64e;
+
+  --bu-live-fg: #14543d;
+  --bu-live-bg: #e2f0e9;
+  --bu-live-line: #a9cfbf;
+
+  --bu-mock-fg: #7a4a0c;
+  --bu-mock-bg: #f8ecd9;
+  --bu-mock-line: #e0bf8e;
+
+  --bu-warn-fg: #7c4a10;
+  --bu-warn-bg: #fbf0dd;
+  --bu-warn-line: #e0bf8e;
+  --bu-danger-fg: #8a2b20;
+  --bu-danger-bg: #fae8e4;
+  --bu-danger-line: #e0b3aa;
+
+  --bu-info-fg: #234e74;
+  --bu-info-bg: #e5eef6;
+
+  --bu-focus: #f3c64e;
+  --bu-shadow: 0 2px 8px rgba(13, 22, 36, 0.07), 0 1px 3px rgba(13, 22, 36, 0.05);
+  --bu-shadow-lift: 0 12px 40px rgba(13, 22, 36, 0.15), 0 4px 12px rgba(13, 22, 36, 0.09);
+
+  --bu-radius: 14px;
+  --bu-radius-sm: 9px;
+  --bu-gutter: 16px;
+  --bu-banner-h: 76px;
+
+  --bu-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --bu-font-display: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  --bu-font-mono: 'DM Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --bu-space-xs: 6px;
+  --bu-space-sm: 8px;
+  --bu-space-md: 12px;
+  --bu-space-lg: 16px;
+
+  --bu-scrim-bg: rgba(13, 22, 36, 0.60);
+  --bu-thread-max-h: 46vh;
+
+  --bu-ease-std: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --bu-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bu-bg: #0b2452;
+    --bu-bg-deep: #071a3d;
+    --bu-surface: #123363;
+    --bu-surface-2: #163f79;
+    --bu-surface-3: #215296;
+    --bu-text: #ffffff;
+    --bu-text-soft: #dbe9ff;
+    --bu-text-muted: #b6ccef;
+    --bu-border: #355e96;
+    --bu-border-strong: #6586b4;
+
+    --bu-accent: #f3c64e;
+    --bu-accent-text: #10234a;
+    --bu-accent-soft: #354263;
+    --bu-accent-line: #f3c64e;
+
+    --bu-live-fg: #8fd6b6;
+    --bu-live-bg: #14251e;
+    --bu-live-line: #2f5345;
+
+    --bu-mock-fg: #e8bc7c;
+    --bu-mock-bg: #2a2015;
+    --bu-mock-line: #5a4426;
+
+    --bu-warn-fg: #e6bb7f;
+    --bu-warn-bg: #2a2015;
+    --bu-warn-line: #e0bf8e;
+    --bu-danger-fg: #f0a79a;
+    --bu-danger-bg: #2d1815;
+    --bu-danger-line: #5e2f28;
+
+    --bu-info-fg: #9dc4e8;
+    --bu-info-bg: #15202b;
+
+    --bu-focus: #f3c64e;
+    --bu-shadow: 0 2px 8px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(212, 168, 67, 0.07);
+    --bu-shadow-lift: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(212, 168, 67, 0.28), 0 0 24px rgba(212, 168, 67, 0.07);
+
+    --bu-space-xs: 6px;
+    --bu-space-sm: 8px;
+    --bu-space-md: 12px;
+    --bu-space-lg: 16px;
+
+    --bu-scrim-bg: rgba(5, 14, 24, 0.75);
+    --bu-thread-max-h: 46vh;
+
+    --bu-ease-std: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    --bu-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bu-bg: #0b2452;
+  --bu-bg-deep: #071a3d;
+  --bu-surface: #123363;
+  --bu-surface-2: #163f79;
+  --bu-surface-3: #215296;
+  --bu-text: #ffffff;
+  --bu-text-soft: #dbe9ff;
+  --bu-text-muted: #b6ccef;
+  --bu-border: #355e96;
+  --bu-border-strong: #6586b4;
+
+  --bu-accent: #f3c64e;
+  --bu-accent-text: #10234a;
+  --bu-accent-soft: #354263;
+  --bu-accent-line: #f3c64e;
+
+  --bu-live-fg: #8fd6b6;
+  --bu-live-bg: #14251e;
+  --bu-live-line: #2f5345;
+
+  --bu-mock-fg: #e8bc7c;
+  --bu-mock-bg: #2a2015;
+  --bu-mock-line: #5a4426;
+
+  --bu-warn-fg: #e6bb7f;
+  --bu-warn-bg: #2a2015;
+  --bu-warn-line: #e0bf8e;
+  --bu-danger-fg: #f0a79a;
+  --bu-danger-bg: #2d1815;
+  --bu-danger-line: #5e2f28;
+
+  --bu-info-fg: #9dc4e8;
+  --bu-info-bg: #15202b;
+
+  --bu-focus: #f3c64e;
+  --bu-shadow: 0 2px 8px rgba(0, 0, 0, 0.42), 0 0 0 1px rgba(212, 168, 67, 0.07);
+  --bu-shadow-lift: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(212, 168, 67, 0.28), 0 0 24px rgba(212, 168, 67, 0.07);
+
+  --bu-space-xs: 6px;
+  --bu-space-sm: 8px;
+  --bu-space-md: 12px;
+  --bu-space-lg: 16px;
+
+  --bu-scrim-bg: rgba(5, 14, 24, 0.75);
+  --bu-thread-max-h: 46vh;
+
+  --bu-ease-std: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --bu-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  max-width: 100%;
+  overflow-x: hidden;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bu-bg);
+  background-image: radial-gradient(
+    120% 80% at 50% 0%,
+    var(--bu-bg-deep) 0%,
+    var(--bu-bg) 58%
+  );
+  background-attachment: fixed;
+  color: var(--bu-text);
+  font-family: var(--bu-font);
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: 0.002em;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--bu-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ADD new rule — branded selection */
+::selection {
+  background: var(--bu-accent-soft);
+  color: var(--bu-text);
+}
+
+p {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: var(--bu-accent);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--bu-focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

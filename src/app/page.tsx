@@ -1,0 +1,1035 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AdminConfig,
+  BookingHandoffEvent,
+  Category,
+  MonitorSubscription,
+  OrchestratorResponse,
+  ScoredOption,
+  TravelerProfile,
+  TripComponent,
+  TripWorkspace,
+} from '@/lib/contract';
+import { SANDBOX_NOTICE } from '@/lib/contract';
+import AdminPanel, { type ApiHealthRow, type ErrorLogRow } from '@/components/AdminPanel';
+import AgentStrip, { type PendingAgent } from '@/components/AgentStrip';
+import AlertsCenter, { type MonitorDraft } from '@/components/AlertsCenter';
+import CompareDrawer from '@/components/CompareDrawer';
+import ConversationPanel, { type ChatMessage } from '@/components/ConversationPanel';
+import DiscoveryView from '@/components/DiscoveryView';
+import ExecutiveDecisionView from '@/components/ExecutiveDecisionView';
+import MemoryCenter from '@/components/MemoryCenter';
+import TripWorkspacePanel from '@/components/TripWorkspacePanel';
+import VoiceAvatarPanel from '@/components/VoiceAvatarPanel';
+import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
+
+type TabKey = 'search' | 'trip' | 'memory' | 'alerts' | 'admin';
+
+const PUBLIC_PREVIEW = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1';
+const PUBLIC_VOICE = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE === '1';
+
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'search', label: 'Search' },
+  ...(PUBLIC_PREVIEW ? [] : [
+    { key: 'trip' as const, label: 'Trip' },
+    { key: 'memory' as const, label: 'Memory' },
+    { key: 'alerts' as const, label: 'Alerts' },
+    { key: 'admin' as const, label: 'Admin' },
+  ]),
+];
+
+const TRACKED_ENDPOINTS = [
+  '/api/chat',
+  '/api/memory',
+  '/api/trip',
+  '/api/monitor',
+  '/api/admin',
+  '/api/voice/status',
+];
+
+const STARTERS = [
+  'Find a hotel for four nights in Lisbon in May for two, walkable area, flexible cancellation',
+  'Business class flights from New York to Tokyo in March, direct only, window seat',
+  'Private yacht charter in Amalfi for six people in July',
+  'Helicopter transfer from Nice airport to Monaco on 12 June',
+];
+
+function emptyHealth(): ApiHealthRow[] {
+  return TRACKED_ENDPOINTS.map((name) => ({
+    name,
+    status: 'unknown',
+    detail: 'No call has been made in this session.',
+    checkedAt: null,
+    latencyMs: null,
+  }));
+}
+
+function componentKey(component: TripComponent): string {
+  return `${component.category}:${component.resultRef.supplierName}:${component.resultRef.supplierProductId}`;
+}
+
+export default function Page() {
+  const [tab, setTab] = useState<TabKey>('search');
+  const [resultMode, setResultMode] = useState<'executive' | 'discovery'>('executive');
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [statusLine, setStatusLine] = useState<string | null>(null);
+  const [response, setResponse] = useState<OrchestratorResponse | null>(null);
+  const [voiceInterim, setVoiceInterim] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<TravelerProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+  const [profileBusy, setProfileBusy] = useState(false);
+
+  const [trip, setTrip] = useState<TripWorkspace | null>(null);
+  const [tripLoading, setTripLoading] = useState(true);
+  const [tripError, setTripError] = useState<string | null>(null);
+  const [tripBusy, setTripBusy] = useState(false);
+
+  const [monitors, setMonitors] = useState<MonitorSubscription[]>([]);
+  const [monitorLoading, setMonitorLoading] = useState(true);
+  const [monitorError, setMonitorError] = useState<string | null>(null);
+  const [monitorBusy, setMonitorBusy] = useState(false);
+
+  const [config, setConfig] = useState<AdminConfig | null>(null);
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const [configBusy, setConfigBusy] = useState(false);
+
+  const [health, setHealth] = useState<ApiHealthRow[]>(emptyHealth);
+  const [errorLog, setErrorLog] = useState<ErrorLogRow[]>([]);
+
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [busyOptionId, setBusyOptionId] = useState<string | null>(null);
+
+  const lastRequestRef = useRef<string>('');
+  const acceptedConversation = useRef<{ token?: string; messages: ChatMessage[] }>({ messages: [] });
+  const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice' } | null>(null);
+
+  const cancelChat = useCallback((voiceOnly = false) => {
+    const pending = chatRequest.current;
+    if (!pending || (voiceOnly && pending.source !== 'voice')) return false;
+    chatRequest.current = null;
+    pending.controller.abort();
+    return true;
+  }, []);
+
+  useEffect(() => () => { cancelChat(); }, [cancelChat]);
+
+  const logError = useCallback((scope: string, message: string) => {
+    setErrorLog((prior) =>
+      [
+        {
+          id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          at: new Date().toISOString(),
+          scope,
+          message,
+        },
+        ...prior,
+      ].slice(0, 60),
+    );
+  }, []);
+
+  const recordHealth = useCallback(
+    (name: string, row: Omit<ApiHealthRow, 'name'>) => {
+      setHealth((prior) => {
+        const next = prior.some((item) => item.name === name)
+          ? prior.map((item) => (item.name === name ? { name, ...row } : item))
+          : [...prior, { name, ...row }];
+        return next;
+      });
+    },
+    [],
+  );
+
+  /**
+   * One request path for every call. An error is never swallowed into an empty
+   * result: a bad status or an unparsable body throws, so a failure always
+   * reaches the operator as text rather than as a blank panel.
+   */
+  const call = useCallback(
+    async <T,>(endpoint: string, init?: RequestInit): Promise<T> => {
+      const started = performance.now();
+      try {
+        const res = await fetch(endpoint, {
+          ...init,
+          headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+        });
+        if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
+        const latency = performance.now() - started;
+        const text = await res.text();
+        if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
+        if (!res.ok) {
+          let detail = `${res.status} ${res.statusText}`;
+          try {
+            const parsed = JSON.parse(text) as { error?: string };
+            if (parsed.error) detail = parsed.error;
+          } catch {
+            if (text) detail = text.slice(0, 300);
+          }
+          recordHealth(endpoint, {
+            status: 'failed',
+            detail,
+            checkedAt: new Date().toISOString(),
+            latencyMs: latency,
+          });
+          throw new Error(detail);
+        }
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch {
+          recordHealth(endpoint, {
+            status: 'degraded',
+            detail: 'Response body was not valid JSON.',
+            checkedAt: new Date().toISOString(),
+            latencyMs: latency,
+          });
+          throw new Error(`${endpoint} returned a body that is not valid JSON.`);
+        }
+        recordHealth(endpoint, {
+          status: 'ok',
+          detail: 'Last call succeeded.',
+          checkedAt: new Date().toISOString(),
+          latencyMs: latency,
+        });
+        return parsed as T;
+      } catch (error) {
+        if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
+        const message = error instanceof Error ? error.message : 'Request failed.';
+        if (!/returned a body that is not valid JSON/.test(message)) {
+          recordHealth(endpoint, {
+            status: 'failed',
+            detail: message,
+            checkedAt: new Date().toISOString(),
+            latencyMs: performance.now() - started,
+          });
+        }
+        logError(endpoint, message);
+        throw error instanceof Error ? error : new Error(message);
+      }
+    },
+    [logError, recordHealth],
+  );
+
+  /* ----------------------------- initial loads ----------------------------- */
+
+  const loadProfile = useCallback(async () => {
+    setProfileLoading(true);
+    setProfileError(null);
+    try {
+      setProfile(await call<TravelerProfile>('/api/memory'));
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'Profile could not be loaded.');
+    } finally {
+      setProfileLoading(false);
+    }
+  }, [call]);
+
+  const loadTrip = useCallback(async () => {
+    setTripLoading(true);
+    setTripError(null);
+    try {
+      setTrip(await call<TripWorkspace>('/api/trip'));
+    } catch (error) {
+      setTripError(error instanceof Error ? error.message : 'Trip could not be loaded.');
+    } finally {
+      setTripLoading(false);
+    }
+  }, [call]);
+
+  const loadMonitors = useCallback(async () => {
+    setMonitorLoading(true);
+    setMonitorError(null);
+    try {
+      const data = await call<MonitorSubscription[]>('/api/monitor');
+      setMonitors(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setMonitorError(error instanceof Error ? error.message : 'Monitors could not be loaded.');
+    } finally {
+      setMonitorLoading(false);
+    }
+  }, [call]);
+
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true);
+    setConfigError(null);
+    try {
+      setConfig(await call<AdminConfig>('/api/admin'));
+    } catch (error) {
+      setConfigError(error instanceof Error ? error.message : 'Admin config could not be loaded.');
+    } finally {
+      setConfigLoading(false);
+    }
+  }, [call]);
+
+  useEffect(() => {
+    if (PUBLIC_PREVIEW) return;
+    void loadProfile();
+    void loadTrip();
+    void loadMonitors();
+    void loadConfig();
+  }, [loadProfile, loadTrip, loadMonitors, loadConfig]);
+
+  /* ------------------------------- chat flow ------------------------------- */
+
+  const pendingAgents = useMemo<PendingAgent[]>(() => {
+    if (PUBLIC_PREVIEW) return [{ category: 'hotel', label: 'Travel orchestrator' }];
+    if (!config) return [{ category: 'hotel', label: 'Orchestrator' }];
+    return (Object.keys(config.agentsEnabled) as Category[])
+      .filter((category) => config.agentsEnabled[category])
+      .map((category) => ({ category, label: `${CATEGORY_TEXT[category]} agent` }));
+  }, [config]);
+
+  // The chat endpoint answers once, so the per-agent progress line is driven
+  // from the dispatch list rather than invented timings. Each line names the
+  // agent it is waiting on, so no spinner stands without an explanation.
+  useEffect(() => {
+    if (!chatLoading) {
+      setStatusLine(null);
+      return undefined;
+    }
+    const lines = [
+      'Parsing the request and resolving dates',
+      ...pendingAgents.map((agent) => `${agent.label} searching supplier inventory`),
+      'Scoring and labelling the options',
+    ];
+    let index = 0;
+    setStatusLine(lines[0]);
+    const timer = setInterval(() => {
+      index = (index + 1) % lines.length;
+      setStatusLine(lines[index]);
+    }, 1400);
+    return () => clearInterval(timer);
+  }, [chatLoading, pendingAgents]);
+
+  const runChat = useCallback(
+    async (text: string, options: { replaceLastUser?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
+      cancelChat();
+      const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const };
+      chatRequest.current = pending;
+      const baseMessages = options.replaceLastUser
+        ? messages.filter((message, index) => !(index === messages.length - 1 && message.role === 'user'))
+        : messages;
+      const outgoing: ChatMessage[] = [...baseMessages, { role: 'user', content: text }];
+      // Visible abandoned turns remain on screen, but cannot change the token's accepted history.
+      const accepted = acceptedConversation.current;
+      const requestMessages: ChatMessage[] = [...accepted.messages, { role: 'user', content: text }];
+      setMessages(outgoing);
+      lastRequestRef.current = text;
+      setChatLoading(true);
+      setChatError(null);
+      try {
+        const data = await call<OrchestratorResponse>('/api/chat', {
+          method: 'POST',
+          signal: pending.controller.signal,
+          body: JSON.stringify({
+            messages: requestMessages.map((message) => ({ role: message.role, content: message.content })),
+            ...(accepted.token ? { conversationToken: accepted.token } : {}),
+            ...(trip?.tripId ? { tripId: trip.tripId } : {}),
+          }),
+        });
+        if (chatRequest.current !== pending || pending.controller.signal.aborted) {
+          throw new DOMException('Request cancelled.', 'AbortError');
+        }
+        acceptedConversation.current = {
+          token: typeof data.conversationToken === 'string' && data.conversationToken ? data.conversationToken : undefined,
+          messages: [...requestMessages, { role: 'assistant', content: data.reply }],
+        };
+        setResponse(data);
+        setMessages([...outgoing, { role: 'assistant', content: data.reply }]);
+        if (data.trip) setTrip(data.trip);
+        setCompareIds([]);
+        return data;
+      } catch (error) {
+        if (chatRequest.current !== pending || pending.controller.signal.aborted) {
+          throw new DOMException('Request cancelled.', 'AbortError');
+        }
+        const message = error instanceof Error ? error.message : 'The request failed.';
+        setChatError(message);
+        throw error instanceof Error ? error : new Error(message);
+      } finally {
+        if (chatRequest.current === pending) {
+          chatRequest.current = null;
+          setChatLoading(false);
+        }
+      }
+    },
+    [call, cancelChat, messages, trip?.tripId],
+  );
+
+  const submitTyped = useCallback(() => {
+    const text = input.trim();
+    if (!text) return;
+    setInput('');
+    setTab('search');
+    void runChat(text).catch(() => undefined);
+  }, [input, runChat]);
+
+  const retryLast = useCallback(() => {
+    const text = lastRequestRef.current;
+    if (!text) return;
+    void runChat(text, { replaceLastUser: true }).catch(() => undefined);
+  }, [runChat]);
+
+  const handleVoiceTurn = useCallback(
+    async (text: string): Promise<string> => {
+      const data = await runChat(text, { source: 'voice' });
+      return data.spokenReply || data.reply || 'No reply was returned.';
+    },
+    [runChat],
+  );
+
+  const handleVoiceStop = useCallback(() => {
+    setVoiceInterim(null);
+    if (cancelChat(true)) {
+      setChatLoading(false);
+      setChatError(null);
+      setStatusLine(null);
+    }
+  }, [cancelChat]);
+
+  /* ------------------------------- trip flow ------------------------------- */
+
+  const tripComponentKeys = useMemo(
+    () => (trip ? trip.components.map(componentKey) : []),
+    [trip],
+  );
+
+  const addToTrip = useCallback(
+    async (option: ScoredOption): Promise<TripWorkspace | null> => {
+      const id = optionId(option);
+      setBusyOptionId(id);
+      setTripError(null);
+      try {
+        const next = await call<TripWorkspace>('/api/trip', {
+          method: 'POST',
+          body: JSON.stringify({
+            add: option,
+            tripId: trip?.tripId ?? response?.trip?.tripId ?? '',
+          }),
+        });
+        setTrip(next);
+        return next;
+      } catch (error) {
+        setTripError(error instanceof Error ? error.message : 'The component could not be added.');
+        return null;
+      } finally {
+        setBusyOptionId(null);
+      }
+    },
+    [call, response?.trip?.tripId, trip?.tripId],
+  );
+
+  const setComponentStatus = useCallback(
+    async (componentId: string, status: TripComponent['status']) => {
+      setTripBusy(true);
+      setTripError(null);
+      try {
+        setTrip(
+          await call<TripWorkspace>('/api/trip', {
+            method: 'POST',
+            body: JSON.stringify({ status: { componentId, status } }),
+          }),
+        );
+      } catch (error) {
+        setTripError(error instanceof Error ? error.message : 'The status could not be changed.');
+      } finally {
+        setTripBusy(false);
+      }
+    },
+    [call],
+  );
+
+  const removeComponent = useCallback(
+    async (componentId: string) => {
+      setTripBusy(true);
+      setTripError(null);
+      try {
+        setTrip(
+          await call<TripWorkspace>('/api/trip', {
+            method: 'POST',
+            body: JSON.stringify({ remove: componentId }),
+          }),
+        );
+      } catch (error) {
+        setTripError(error instanceof Error ? error.message : 'The component could not be removed.');
+      } finally {
+        setTripBusy(false);
+      }
+    },
+    [call],
+  );
+
+  /**
+   * A handoff adds the option if needed, then marks the component handed off.
+   * It never sets confirmed, and it never opens the supplier site, so nothing
+   * in this sandbox can read as a completed booking.
+   */
+  const handleHandoff = useCallback(
+    async (option: ScoredOption) => {
+      const key = optionId(option);
+      const existing = trip?.components.find((component) => componentKey(component) === key);
+      let workspace = trip;
+      if (!existing) {
+        workspace = await addToTrip(option);
+        if (!workspace) return;
+      }
+      const component = workspace?.components.find(
+        (candidate) => componentKey(candidate) === key,
+      );
+      if (!component) {
+        setTripError(
+          'The option was not found in the trip after it was added, so no handoff was recorded.',
+        );
+        setTab('trip');
+        return;
+      }
+      setTripBusy(true);
+      setTripError(null);
+      try {
+        setTrip(
+          await call<TripWorkspace>('/api/trip', {
+            method: 'POST',
+            body: JSON.stringify({
+              handoff: {
+                componentId: component.componentId,
+                actionType: option.result.bookingActionType,
+              },
+              tripId: workspace?.tripId,
+            }),
+          }),
+        );
+        setTab('trip');
+      } catch (error) {
+        setTripError(error instanceof Error ? error.message : 'The supplier handoff could not be recorded.');
+      } finally {
+        setTripBusy(false);
+      }
+    },
+    [addToTrip, setComponentStatus, trip],
+  );
+
+  /* ------------------------------ memory flow ------------------------------ */
+
+  const patchProfile = useCallback(
+    async (patch: Partial<TravelerProfile>) => {
+      setProfileBusy(true);
+      setProfileError(null);
+      try {
+        setProfile(
+          await call<TravelerProfile>('/api/memory', {
+            method: 'POST',
+            body: JSON.stringify({ patch }),
+          }),
+        );
+      } catch (error) {
+        setProfileError(error instanceof Error ? error.message : 'The profile could not be saved.');
+      } finally {
+        setProfileBusy(false);
+      }
+    },
+    [call],
+  );
+
+  const decideConsent = useCallback(
+    async (field: string, decision: 'confirm' | 'reject') => {
+      setProfileBusy(true);
+      setProfileError(null);
+      try {
+        setProfile(
+          await call<TravelerProfile>('/api/memory', {
+            method: 'POST',
+            body: JSON.stringify({ consent: { field, decision } }),
+          }),
+        );
+      } catch (error) {
+        setProfileError(
+          error instanceof Error ? error.message : 'The consent decision could not be saved.',
+        );
+      } finally {
+        setProfileBusy(false);
+      }
+    },
+    [call],
+  );
+
+  const disableMemory = useCallback(async () => {
+    const confirmed = window.confirm(
+      'Disable memory so stored preferences are not used for recommendations. You can enable memory again later. Continue.',
+    );
+    if (!confirmed) return;
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      setProfile(
+        await call<TravelerProfile>('/api/memory', {
+          method: 'POST',
+          body: JSON.stringify({ disable: true }),
+        }),
+      );
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'Memory could not be disabled.');
+    } finally {
+      setProfileBusy(false);
+    }
+  }, [call]);
+
+  // The export file is built in the browser and saved locally. Nothing leaves
+  // the loopback address.
+  const exportMemory = useCallback(async () => {
+    setProfileBusy(true);
+    setProfileError(null);
+    try {
+      const data = await call<TravelerProfile>('/api/memory', {
+        method: 'POST',
+        body: JSON.stringify({ export: true }),
+      });
+      setProfile(data);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `busola-sandbox-profile-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setProfileError(error instanceof Error ? error.message : 'The profile could not be exported.');
+    } finally {
+      setProfileBusy(false);
+    }
+  }, [call]);
+
+  /* ------------------------------ monitor flow ----------------------------- */
+
+  const createMonitor = useCallback(
+    async (draft: MonitorDraft) => {
+      setMonitorBusy(true);
+      setMonitorError(null);
+      try {
+        const data = await call<MonitorSubscription[]>('/api/monitor', {
+          method: 'POST',
+          body: JSON.stringify({ create: draft }),
+        });
+        setMonitors(Array.isArray(data) ? data : []);
+      } catch (error) {
+        setMonitorError(
+          error instanceof Error ? error.message : 'The monitor could not be created.',
+        );
+      } finally {
+        setMonitorBusy(false);
+      }
+    },
+    [call],
+  );
+
+  const runMonitorCheck = useCallback(async () => {
+    setMonitorBusy(true);
+    setMonitorError(null);
+    try {
+      const data = await call<MonitorSubscription[]>('/api/monitor', {
+        method: 'POST',
+        body: JSON.stringify({ check: true }),
+      });
+      setMonitors(Array.isArray(data) ? data : []);
+    } catch (error) {
+      setMonitorError(error instanceof Error ? error.message : 'The check could not be run.');
+    } finally {
+      setMonitorBusy(false);
+    }
+  }, [call]);
+
+  /* ------------------------------- admin flow ------------------------------ */
+
+  const updateConfig = useCallback(
+    async (patch: Partial<AdminConfig>) => {
+      const optimistic = config ? { ...config, ...patch } : null;
+      if (optimistic) setConfig(optimistic);
+      setConfigBusy(true);
+      setConfigError(null);
+      try {
+        setConfig(
+          await call<AdminConfig>('/api/admin', {
+            method: 'POST',
+            body: JSON.stringify(patch),
+          }),
+        );
+      } catch (error) {
+        setConfigError(
+          error instanceof Error ? error.message : 'The configuration could not be saved.',
+        );
+        await loadConfig();
+      } finally {
+        setConfigBusy(false);
+      }
+    },
+    [call, config, loadConfig],
+  );
+
+  /* ------------------------------- comparison ------------------------------ */
+
+  const options = response?.options ?? [];
+  const compareOptions = useMemo(
+    () => options.filter((option) => compareIds.includes(optionId(option))),
+    [options, compareIds],
+  );
+
+  const toggleCompare = useCallback((option: ScoredOption) => {
+    const id = optionId(option);
+    setCompareIds((prior) =>
+      prior.includes(id) ? prior.filter((item) => item !== id) : [...prior, id].slice(-4),
+    );
+  }, []);
+
+  const handoffEvents: BookingHandoffEvent[] = useMemo(
+    () => (trip ? trip.bookingEvents : []),
+    [trip],
+  );
+
+  const partialFailure = Boolean(response?.activeAgents.some((agent) => agent.error));
+
+  return (
+    <main className="bu-shell">
+      <header className="bu-masthead">
+        <div>
+          <p className="bu-wordmark">
+            Busola <span>Sandbox</span>
+          </p>
+          <p className="bu-tagline">
+            Search travel APIs and public websites. Published prices show their source and conditions. No payments.
+          </p>
+        </div>
+        <div className="bu-badge-row">
+          <span className="bu-badge bu-badge-mock">Transactions disabled</span>
+          {response ? (
+            <span className="bu-badge bu-num">
+              {`${response.dataModeSummary.mock} mock, ${response.dataModeSummary.live} live`}
+            </span>
+          ) : null}
+        </div>
+      </header>
+
+      <nav className="bu-tabs" role="tablist" aria-label="Sandbox sections">
+        {TABS.map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            id={`tab-${item.key}`}
+            aria-selected={tab === item.key}
+            aria-controls={`panel-${item.key}`}
+            className="bu-tab"
+            onClick={() => setTab(item.key)}
+          >
+            {item.label}
+            {item.key === 'trip' && trip ? (
+              <span className="bu-tab-count">{trip.components.length}</span>
+            ) : null}
+            {item.key === 'memory' && profile?.pendingConsent.length ? (
+              <span className="bu-tab-count">{profile.pendingConsent.length}</span>
+            ) : null}
+            {item.key === 'alerts' && monitors.length ? (
+              <span className="bu-tab-count">{monitors.length}</span>
+            ) : null}
+            {item.key === 'search' && options.length ? (
+              <span className="bu-tab-count">{options.length}</span>
+            ) : null}
+          </button>
+        ))}
+      </nav>
+
+      {tab === 'search' ? (
+        <div role="tabpanel" id="panel-search" aria-labelledby="tab-search">
+          <div className="bu-grid-main">
+            <div className="bu-stack">
+              <ConversationPanel
+                messages={messages}
+                input={input}
+                onInputChange={setInput}
+                onSubmit={submitTyped}
+                loading={chatLoading}
+                error={chatError}
+                clarifyingQuestions={response?.clarifyingQuestions ?? []}
+                suggestions={STARTERS}
+                onUseSuggestion={(text) => setInput(text)}
+                onRetry={lastRequestRef.current ? retryLast : undefined}
+                onClear={() => {
+                  cancelChat();
+                  acceptedConversation.current = { messages: [] };
+                  lastRequestRef.current = '';
+                  setChatLoading(false);
+                  setStatusLine(null);
+                  setVoiceInterim(null);
+                  setMessages([]);
+                  setResponse(null);
+                  setChatError(null);
+                  setCompareIds([]);
+                }}
+                statusLine={statusLine}
+                voiceInterim={voiceInterim}
+              />
+
+              <AgentStrip
+                agents={response?.activeAgents ?? []}
+                pending={chatLoading ? pendingAgents : []}
+                loading={chatLoading}
+                totalMs={response?.timing.totalMs ?? null}
+                phases={response?.timing.phases ?? null}
+                dataModeSummary={response?.dataModeSummary ?? null}
+              />
+
+              <section className="bu-card" aria-label="Result view mode">
+                <div className="bu-card-head">
+                  <h2 className="bu-h">Result view</h2>
+                  <div className="bu-toggle-bar" role="tablist" aria-label="Result view mode">
+                    <button
+                      type="button"
+                      role="tab"
+                      className="bu-tab"
+                      aria-selected={resultMode === 'executive'}
+                      onClick={() => setResultMode('executive')}
+                    >
+                      Executive
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      className="bu-tab"
+                      aria-selected={resultMode === 'discovery'}
+                      onClick={() => setResultMode('discovery')}
+                    >
+                      Discovery
+                    </button>
+                  </div>
+                </div>
+                <p className="bu-xs bu-muted">
+                  {resultMode === 'executive'
+                    ? 'Executive shows one recommendation, two alternatives and the decision facts.'
+                    : 'Discovery shows photos, nearby places, neighbourhood context and day suggestions.'}
+                </p>
+                {compareIds.length ? (
+                  <div className="bu-btn-row bu-mt-md">
+                    <button
+                      type="button"
+                      className="bu-btn bu-btn-sm"
+                      onClick={() => setCompareOpen(true)}
+                    >
+                      {`Open comparison, ${compareIds.length} selected`}
+                    </button>
+                    <button
+                      type="button"
+                      className="bu-btn bu-btn-sm bu-btn-quiet"
+                      onClick={() => setCompareIds([])}
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                ) : null}
+              </section>
+
+              {resultMode === 'executive' ? (
+                <ExecutiveDecisionView
+                  options={options}
+                  byCategory={response?.byCategory ?? {}}
+                  memoryUsed={response?.memoryUsed ?? []}
+                  compareIds={compareIds}
+                  onToggleCompare={toggleCompare}
+                  onAddToTrip={PUBLIC_PREVIEW ? undefined : addToTrip}
+                  onHandoff={PUBLIC_PREVIEW ? undefined : handleHandoff}
+                  onOpenCompare={() => setCompareOpen(true)}
+                  tripComponentKeys={PUBLIC_PREVIEW ? [] : tripComponentKeys}
+                  busyId={busyOptionId}
+                  loading={chatLoading}
+                  partialFailure={partialFailure}
+                />
+              ) : (
+                <DiscoveryView
+                  options={options}
+                  byCategory={response?.byCategory ?? {}}
+                  intent={response?.intent ?? null}
+                  trip={trip}
+                  compareIds={compareIds}
+                  onToggleCompare={toggleCompare}
+                  onAddToTrip={PUBLIC_PREVIEW ? undefined : addToTrip}
+                  onHandoff={PUBLIC_PREVIEW ? undefined : handleHandoff}
+                  tripComponentKeys={PUBLIC_PREVIEW ? [] : tripComponentKeys}
+                  busyId={busyOptionId}
+                  loading={chatLoading}
+                  partialFailure={partialFailure}
+                />
+              )}
+            </div>
+
+            <div className="bu-stack">
+              {PUBLIC_PREVIEW && !PUBLIC_VOICE ? (
+                <section className="bu-card" aria-label="Voice and avatar preview">
+                  <div className="bu-card-head">
+                    <div>
+                      <p className="bu-eyebrow">Voice and avatar</p>
+                      <h2 className="bu-h">Meet Busola</h2>
+                    </div>
+                    <span className="bu-badge">Local preview only</span>
+                  </div>
+                  <div className="bu-avatar-frame" style={{ marginBlockStart: 12 }}>
+                    <div className="bu-avatar-stage">
+                      <img
+                        className="bu-avatar-poster"
+                        src="/busola-avatar-travel-concierge-v3.png"
+                        style={{ objectPosition: 'center 10%' }}
+                        alt="Busola travel concierge"
+                      />
+                    </div>
+                  </div>
+                  <p className="bu-note bu-note-info" style={{ marginBlockStart: 12 }}>
+                    Voice and avatar controls stay on the local sandbox because they use metered
+                    provider sessions. Typed conversation is available here in the public preview.
+                  </p>
+                </section>
+              ) : (
+                <VoiceAvatarPanel
+                  onVoiceTurn={handleVoiceTurn}
+                  greeting="Busola sandbox is listening. Describe the trip you have in mind."
+                  onVoiceStop={handleVoiceStop}
+                  onInterim={setVoiceInterim}
+                />
+              )}
+
+              <section className="bu-card bu-card-meta" aria-label="Sandbox limits">
+                <h2 className="bu-h">Sandbox limits</h2>
+                <ul className="bu-bullets bu-mt-md">
+                  <li>{SANDBOX_NOTICE}</li>
+                  <li>Published online prices carry a source and conditions. Confirm final rates and availability with the supplier.</li>
+                  <li>Tripadvisor and Foursquare signals are shown apart, never averaged.</li>
+                  <li>A handoff is recorded. No supplier is contacted and no card is charged.</li>
+                  <li>No remote image, font or analytics script is loaded.</li>
+                </ul>
+              </section>
+
+              {response ? (
+                <section className="bu-card bu-card-meta" aria-label="Parsed request">
+                  <h2 className="bu-h">Parsed request</h2>
+                  <dl className="bu-kv bu-mt-md">
+                    <dt>Destination</dt>
+                    <dd>{response.intent.destination || 'Not parsed'}</dd>
+                    <dt>Origin</dt>
+                    <dd>{response.intent.origin || 'Not parsed'}</dd>
+                    <dt>Dates</dt>
+                    <dd className="bu-num">
+                      {response.intent.startDate || 'Not parsed'} to{' '}
+                      {response.intent.endDate || 'Not parsed'}
+                    </dd>
+                    <dt>Travelers</dt>
+                    <dd className="bu-num">{response.intent.travelerCount}</dd>
+                    <dt>Categories</dt>
+                    <dd>
+                      {response.intent.categories.length
+                        ? response.intent.categories
+                            .map((category) => CATEGORY_TEXT[category])
+                            .join(', ')
+                        : 'Not parsed'}
+                    </dd>
+                    <dt>Confidence</dt>
+                    <dd>{response.intent.confidence}</dd>
+                  </dl>
+                  {response.intent.missing.length ? (
+                    <p className="bu-note bu-note-warn bu-mt-md">
+                      Missing for a complete search:{' '}
+                      {response.intent.missing.join(', ')}.
+                    </p>
+                  ) : null}
+                  <p className="bu-xs bu-muted bu-mt-md">
+                    Request id <span className="bu-mono">{response.requestId}</span>
+                  </p>
+                </section>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {!PUBLIC_PREVIEW && tab === 'trip' ? (
+        <div role="tabpanel" id="panel-trip" aria-labelledby="tab-trip">
+          <TripWorkspacePanel
+            trip={trip}
+            loading={tripLoading}
+            error={tripError}
+            onSetStatus={(componentId, status) => void setComponentStatus(componentId, status)}
+            onRemove={(componentId) => void removeComponent(componentId)}
+            onRefresh={() => void loadTrip()}
+            busy={tripBusy}
+          />
+        </div>
+      ) : null}
+
+      {!PUBLIC_PREVIEW && tab === 'memory' ? (
+        <div role="tabpanel" id="panel-memory" aria-labelledby="tab-memory">
+          <MemoryCenter
+            profile={profile}
+            loading={profileLoading}
+            error={profileError}
+            memoryUsed={response?.memoryUsed ?? []}
+            onPatch={(patch) => void patchProfile(patch)}
+            onConsent={(field, decision) => void decideConsent(field, decision)}
+            onDisable={() => void disableMemory()}
+            onExport={() => void exportMemory()}
+            onRefresh={() => void loadProfile()}
+            busy={profileBusy}
+          />
+        </div>
+      ) : null}
+
+      {!PUBLIC_PREVIEW && tab === 'alerts' ? (
+        <div role="tabpanel" id="panel-alerts" aria-labelledby="tab-alerts">
+          <AlertsCenter
+            monitors={monitors}
+            loading={monitorLoading}
+            error={monitorError}
+            onRefresh={() => void loadMonitors()}
+            onCheck={() => void runMonitorCheck()}
+            onCreate={(draft) => void createMonitor(draft)}
+            busy={monitorBusy}
+            trip={trip}
+            options={options}
+          />
+        </div>
+      ) : null}
+
+      {!PUBLIC_PREVIEW && tab === 'admin' ? (
+        <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin">
+          <AdminPanel
+            config={config}
+            loading={configLoading}
+            error={configError}
+            onUpdate={(patch) => void updateConfig(patch)}
+            onRefresh={() => void loadConfig()}
+            busy={configBusy}
+            health={health}
+            errorLog={errorLog}
+            handoffEvents={handoffEvents}
+            onClearErrorLog={() => setErrorLog([])}
+          />
+        </div>
+      ) : null}
+
+      <CompareDrawer
+        open={compareOpen}
+        options={compareOptions}
+        onClose={() => setCompareOpen(false)}
+        onRemove={(id) => setCompareIds((prior) => prior.filter((item) => item !== id))}
+        onClear={() => setCompareIds([])}
+        onAddToTrip={PUBLIC_PREVIEW ? undefined : (option) => void addToTrip(option)}
+        onHandoff={PUBLIC_PREVIEW ? undefined : (option) => void handleHandoff(option)}
+        busyId={busyOptionId}
+      />
+    </main>
+  );
+}

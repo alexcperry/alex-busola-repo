@@ -1,0 +1,10 @@
+{
+  "purpose": "OmniRoute gateway builds qualified for the Busola sandbox model path. An unknown build fails closed with gateway_build. Entries are added only by scripts/qualify-gateway.mjs after a real probe returns a subscription-backed provider.",
+  "qualified": [
+    {
+      "build": "b1f73d08",
+      "qualifiedAt": "2026-10-23T10:52:23.953Z",
+      "evidence": "evidence/gateway-qualification-2026-10-23T10-52-23-952Z.json"
+    }
+  ]
+}

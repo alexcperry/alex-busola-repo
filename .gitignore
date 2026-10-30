@@ -1,0 +1,14 @@
+node_modules/
+.next/
+*.log
+.DS_Store
+evidence/*/raw/
+
+tsconfig.tsbuildinfo
+.claude/
+
+# sandbox secrets / lifecycle
+.env*
+!.env.example
+.busola-lifecycle.lock/
+node_modules

@@ -1,0 +1,57 @@
+import { SPEECH_MODELS } from '../src/lib/sandbox-speech-profile.mjs';
+
+/**
+ * Busola sandbox configuration parser, ported from the proven Pressed harness.
+ *
+ * Differences, all deliberate:
+ *  - Port range 3220-3239. Pressed owns 3113-3199 and the Pressed client owns
+ *    3100. Both are prohibited here so the two sandboxes can never collide.
+ *  - BUSOLA_SUPPLIER_MODE is allowed because every supplier adapter ships a
+ *    mock implementation and the admin surface switches modes (spec 16).
+ *  - The approved zero-additional-cost gateway route is unchanged. No new
+ *    OmniRoute combo is created and no paid model route is permitted.
+ */
+export const ALLOWED_KEYS = new Set([
+  'DEMO_ENV',
+  'SANDBOX_PORT',
+  'LOCAL_LLM_URL',
+  'LOCAL_LLM_MODEL',
+  'SANDBOX_VOICE_ENABLED',
+  'NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW',
+  'NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE',
+  'SANDBOX_VOICE_ID',
+  'SANDBOX_TTS_MODEL',
+  'CAMMY_SECRET_VAULT_PATH',
+  'BUSOLA_SUPPLIER_MODE',
+]);
+
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
+export const SANDBOX_ROUTE = 'ac-pressed-zero-token-cost';
+export const PORT_MIN = 3220;
+export const PORT_MAX = 3239;
+
+export function parseConfig(text) {
+  const config = {};
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const match = line.match(/^([A-Z_]+)=(.+)$/);
+    if (!match || !ALLOWED_KEYS.has(match[1])) {
+      throw Error('Unexpected sandbox configuration. Do not put supplier or provider credentials here.');
+    }
+    config[match[1]] = match[2].trim();
+  }
+  if (config.DEMO_ENV !== 'sandbox') throw Error('DEMO_ENV must be sandbox');
+  const port = Number(config.SANDBOX_PORT);
+  if (!/^\d+$/.test(config.SANDBOX_PORT || '') || port < PORT_MIN || port > PORT_MAX) {
+    throw Error(`Sandbox port must be ${PORT_MIN}-${PORT_MAX}; Pressed ports 3100 and 3113-3199 are prohibited.`);
+  }
+  if (config.LOCAL_LLM_URL !== SANDBOX_GATEWAY) throw Error('Only the existing loopback Headroom/OmniRoute endpoint is permitted.');
+  if (config.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) throw Error('Only the approved zero-additional-cost gateway route is permitted.');
+  if (config.SANDBOX_VOICE_ENABLED && !['0', '1'].includes(config.SANDBOX_VOICE_ENABLED)) throw Error('Invalid voice flag');
+  if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW)) throw Error('Invalid public preview flag');
+  if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE !== undefined && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE)) throw Error('Invalid public voice flag');
+  if (config.SANDBOX_VOICE_ID && config.SANDBOX_VOICE_ID !== 'EST9Ui6982FZPSi7gCHi') throw Error('Unapproved sandbox voice ID');
+  if (config.SANDBOX_TTS_MODEL && !SPEECH_MODELS.includes(config.SANDBOX_TTS_MODEL)) throw Error('Unsupported sandbox speech model');
+  if (config.BUSOLA_SUPPLIER_MODE && !['mock', 'live'].includes(config.BUSOLA_SUPPLIER_MODE)) throw Error('BUSOLA_SUPPLIER_MODE must be mock or live');
+  return config;
+}

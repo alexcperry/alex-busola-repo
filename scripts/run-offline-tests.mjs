@@ -1,0 +1,50 @@
+import { spawnSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Deliberate allowlist: never discover HTTP/provider tests with a filename glob.
+export const OFFLINE_TEST_FILES = Object.freeze([
+  'scripts/test-harness.mjs',
+  'scripts/test-chat-route.mjs',
+  'scripts/test-conversation-followups.mjs',
+  'scripts/test-conversation-context.mjs',
+  'scripts/test-conversation-token.cjs',
+  'scripts/test-demo-flow.mjs',
+  'scripts/test-firecrawl-search.mjs',
+  'scripts/test-live-hotel-discovery.mjs',
+  'scripts/test-price-display.mjs',
+  'scripts/test-real-travel-routing.mjs',
+  'scripts/test-web-travel-search.mjs',
+  'scripts/test-public-voice-preview.mjs',
+  'scripts/test-sandbox-build-contract.mjs',
+  'scripts/test-sandbox-lifecycle.mjs',
+  'scripts/test-speech.mjs',
+  'scripts/test-voice-service.mjs',
+  'scripts/test-stop-cancellation.cjs',
+  'scripts/test-voice-lifecycle.cjs',
+  'scripts/test-test-isolation.mjs',
+]);
+
+export function offlineInvocation(env = process.env) {
+  return {
+    args: ['--import', path.join(root, 'scripts/offline-test-guard.mjs'),
+      '--test', '--test-concurrency=1', '--disable-warning=MODULE_TYPELESS_PACKAGE_JSON',
+      ...OFFLINE_TEST_FILES],
+    options: {
+      cwd: root, stdio: 'inherit', timeout: 300000,
+      // No inherited NODE_OPTIONS, credentials, live opt-in, alternate baseline,
+      // jsdom path or snapshot-write switch may change what this gate exercises.
+      env: { PATH: env.PATH, HOME: env.HOME, TMPDIR: env.TMPDIR,
+        NODE_ENV: 'test', TZ: 'UTC', NEXT_TELEMETRY_DISABLED: '1' },
+    },
+  };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const { args, options } = offlineInvocation();
+  const result = spawnSync(process.execPath, args, options);
+  if (result.error) console.error(`Offline test runner failed: ${result.error.message}`);
+  process.exitCode = result.status ?? 1;
+}
