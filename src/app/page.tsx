@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { readChatEventStream } from '@/lib/chat-stream';
 import type {
   AdminConfig,
   BookingHandoffEvent,
@@ -190,8 +191,17 @@ export default function Page() {
           headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
         });
         if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
-        const latency = performance.now() - started;
+        if (res.headers.get('content-type')?.includes('text/event-stream')) {
+          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onProgress:stage=>{
+            const labels:Record<string,string>={understanding_request:'Understanding your trip and preferences',searching_sources:'Finding and checking real public prices',building_itinerary:'Putting your itinerary and budget together',answering:'Preparing your reply'};
+            if(endpoint==='/api/chat'&&labels[stage])setStatusLine(labels[stage]);
+          }});
+          if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
+          recordHealth(endpoint,{status:'ok',detail:'Last call succeeded.',checkedAt:new Date().toISOString(),latencyMs:performance.now()-started});
+          return parsed as T;
+        }
         const text = await res.text();
+        const latency = performance.now() - started;
         if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
         if (!res.ok) {
           let detail = `${res.status} ${res.statusText}`;
@@ -359,27 +369,10 @@ export default function Page() {
       .map((category) => ({ category, label: `${CATEGORY_TEXT[category]} agent` }));
   }, [config]);
 
-  // The chat endpoint answers once, so the per-agent progress line is driven
-  // from the dispatch list rather than invented timings. Each line names the
-  // agent it is waiting on, so no spinner stands without an explanation.
+  // Subsequent progress comes from actual server phases, never a simulated timer.
   useEffect(() => {
-    if (!chatLoading) {
-      setStatusLine(null);
-      return undefined;
-    }
-    const lines = [
-      'Busola is thinking about your request',
-      'Using your saved trip details and preferences',
-      'Preparing a helpful reply',
-    ];
-    let index = 0;
-    setStatusLine(lines[0]);
-    const timer = setInterval(() => {
-      index = (index + 1) % lines.length;
-      setStatusLine(lines[index]);
-    }, 1400);
-    return () => clearInterval(timer);
-  }, [chatLoading, pendingAgents]);
+    setStatusLine(chatLoading ? 'Busola is thinking about your request' : null);
+  }, [chatLoading]);
 
   const runChat = useCallback(
     async (text: string, options: { replaceLastUser?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
@@ -405,6 +398,7 @@ export default function Page() {
         publishMessages(outgoing);
         const data = await call<OrchestratorResponse>('/api/chat', {
           method: 'POST',
+          headers: {Accept:'text/event-stream'},
           signal: pending.controller.signal,
           body: JSON.stringify({
             plannerMode: 'guided',

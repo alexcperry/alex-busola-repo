@@ -50,3 +50,14 @@ test('model-selected optional improvement has transparent premium and keeps sele
  fails(run(choice({optionalUpgrade:{offerId:'upgrade-h',reason:'More space.'}}),{offers:[...offers,upgrade],brief:{...brief,noExtras:true}}),'extras_declined');
  fails(run(choice({optionalUpgrade:{offerId:'made-up',reason:'A nice room.'}})),'unknown_upgrade');
 });
+
+
+test('the model must cover every inclusive calendar date, including leap day; the tool never fills missing prose',()=>{
+ fails(run(choice({days:[choice().days[0]]})),'missing_calendar_days');
+ const leap={...brief,startDate:'2028-02-28',endDate:'2028-03-02'};
+ const dates=['2028-02-28','2028-02-29','2028-03-01','2028-03-02'];
+ const days=dates.map(date=>({date,description:'The model proposes an unhurried day with room for rest.'}));
+ const p=pass(run(choice({days}),{brief:leap}));assert.equal(p.days.length,4);assert.equal(p.days[1].date,'2028-02-29');assert.equal(p.days[0].description,days[0].description);
+ fails(run(choice({days:days.filter(d=>d.date!=='2028-02-29')}),{brief:leap}),'missing_calendar_days');
+ const partial=pass(run(choice({offerIds:{flight:null,stay:null,transfer:null,activity:null},days} ),{brief:leap}));assert.equal(partial.complete,false);assert.equal(partial.remaining,null);assert.equal(partial.withinBudget,null);assert.equal(partial.subtotal,0);
+});

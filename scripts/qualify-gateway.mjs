@@ -4,13 +4,14 @@
  * This is the opposite of trusting a hardcoded build string: it calls the
  * gateway exactly the way the sandbox route calls it, with the real policy
  * check and the real vault token, and only writes the build into the allowlist
- * when the response actually came back from a subscription-backed provider.
+ * when the response came back with a consistent actual identity selected by the central router.
  *
  * Run: node scripts/qualify-gateway.mjs
  * It makes ONE small request on the zero-additional-cost route and writes
  * evidence to evidence/gateway-qualification-<timestamp>.json.
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -45,10 +46,10 @@ try {
   content = await requestSandboxLLM(
     [
       { role: 'system', content: 'Reply with exactly the word READY and nothing else.' },
-      { role: 'user', content: 'Gateway qualification probe for the Busola sandbox.' },
+      { role: 'user', content: `Gateway qualification probe for the Busola sandbox. Unique invocation ${randomUUID()}.` },
     ],
     AbortSignal.timeout(60000),
-    { env, authorize, maxTokens: 16 },
+    { env, authorize, maxTokens: 128 },
   );
 } catch (error) {
   console.error(`FAIL: ${error.code || error.message}`);
@@ -56,7 +57,7 @@ try {
 }
 const elapsedMs = Date.now() - started;
 const text = typeof content === 'object' ? content.content : content;
-const ok = /READY/i.test(text.trim());
+const ok = text.trim() === 'READY';
 console.log(`reply: ${JSON.stringify(text.trim()).slice(0, 80)}  provider: ${content.provider ?? '-'}  elapsedMs: ${elapsedMs}  match: ${ok}`);
 
 if (!ok) {
@@ -78,9 +79,12 @@ const evidence = {
   zeroAdditionalCostProviders: snapshot.combo.config.zeroAdditionalCostProviders,
   globalFallback: snapshot.globalFallback,
   routingOverrides: snapshot.routingOverrides,
-  activeOauthConnections: snapshot.connections.length,
+  modelFreeAutomaticSelection: snapshot.combo.models.length === 0,
+  actualProvider: content.provider,
+  actualModel: content.model,
+  upstreamRequestId: content.requestId,
   probeElapsedMs: elapsedMs,
-  probeMaxTokens: 16,
+  probeMaxTokens: 128,
   probeReplyMatched: ok,
   note: 'Qualified by an actual loopback gateway call, not by a build-string assumption. No credential value is recorded here.',
 };

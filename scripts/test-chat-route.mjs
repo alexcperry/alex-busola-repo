@@ -6,6 +6,7 @@ import * as nodeCrypto from 'node:crypto';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as requestContext from '../src/lib/sandbox-request-context.mjs';
+import * as chatStream from '../src/lib/chat-stream.ts';
 
 // Run the actual route with isolated data and gateway dependencies. No server,
 // model, credentials, global store or supplier request is used by this suite.
@@ -175,12 +176,12 @@ test('observed online prices reach dialogue with decimals, provenance and limits
   assert.match(system, /Taxes not stated\. Other fees are unverified/);
 });
 
-function setup({ result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
+function setup({ streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
   const calls = [];
   const events = [];
   const module = { exports: {} };
   const dependencies = {
-    'next/server': { NextResponse: { json: (body, options) => ({ body, ...options }) } },
+    'next/server': { NextResponse: { json: (body, options) => streaming ? Response.json(body,options) : ({ body, ...options }) } },
     '@/lib/sandbox-guard.mjs': { allowedOrigin: () => true, sandboxEnabled: () => true, validConversation: () => true },
     '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler() },
     '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
@@ -189,6 +190,7 @@ function setup({ result = resultFixture(), moduleAvailable = true, contextStore 
     '@/lib/orchestrator': { orchestrate: async (...args) => { onOrchestrate(...args); return structuredClone(result); } },
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
+    '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
     '@/lib/intent': intentModule,
     '@/lib/trip-planner-session': plannerSession,
@@ -202,7 +204,7 @@ function setup({ result = resultFixture(), moduleAvailable = true, contextStore 
     console: { info(value) { events.push(JSON.parse(value)); }, error(value) { events.push(JSON.parse(value)); } },
   }, { filename: 'actual-busola-chat-route.js' });
   const run = (signal, messages = [{ role: 'user', content: 'Find hotels in Lisbon for four nights' }], conversationToken) => module.exports.POST(new Request('http://127.0.0.1:3221/api/chat', {
-    method: 'POST', body: JSON.stringify({ messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
+    method: 'POST', headers:streaming?{Accept:'text/event-stream'}:{}, body: JSON.stringify({ messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
   }));
   return { run, calls, events };
 }
@@ -346,6 +348,7 @@ test('client-supplied assistant history is stripped before the model call to pre
       '@/lib/orchestrator': { orchestrate: async () => structuredClone(resultFixture()) },
       '@/lib/traveler-memory': { readPreferences: () => null },
       '@/lib/sandbox-request-context.mjs': requestContext,
+    '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
       '@/lib/intent': intentModule,
       '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation' }) },
@@ -623,4 +626,23 @@ test('mock and web-discovery model requests deny rate verification even when ask
     assert.match(system, /Without price evidence, there is no price to report/);
     assert.equal(calls.length, 1, 'capability constraints use the existing single model request');
   }
+});
+
+test('actual public route streams its response before model work and carries genuine progress and final memory',async()=>{
+ let release;const gate=new Promise(resolve=>{release=resolve;});let saves=0,plannerSaves=0;
+ const {run}=setup({streaming:true,env:{NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW:'1'},
+  contextStore:{load:()=>null,save:(_value,signal)=>{assert.equal(signal.aborted,false);saves++;return 'stream-token';},resume:()=>({conversationToken:'stream-token'})},
+  plannerSession:{plannerTurn:async input=>{input.onProgress('understanding_request');await gate;return {response:{...resultFixture(),planner:null},state:{key:'stream'},traces:null};},savePlannerState:()=>{plannerSaves++;},loadPlannerState:()=>null},
+ });
+ const response=await run();assert.match(response.headers.get('Content-Type'),/text\/event-stream/);assert.equal(saves,0);
+ const stages=[],read=chatStream.readChatEventStream(response,{onProgress:stage=>stages.push(stage)});release();const body=await read;
+ assert.equal(body.replySource,'ai-travel-agent');assert.equal(body.aiStatus,'ready');assert.equal(body.conversationToken,'stream-token');assert.equal(saves,1);assert.equal(plannerSaves,1);assert.deepEqual(stages,['understanding_request']);
+});
+
+test('cancelling the actual public stream aborts its planner and refuses an ignored-abort late commit',async()=>{
+ let enter,release;const entered=new Promise(resolve=>{enter=resolve;}),gate=new Promise(resolve=>{release=resolve;});let workSignal,saves=0;
+ const {run}=setup({streaming:true,env:{NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW:'1'},contextStore:{load:()=>null,save:()=>{saves++;throw Error('A cancelled stream cannot save.');}},
+  plannerSession:{plannerTurn:async input=>{workSignal=input.signal;enter();await gate;return {response:{...resultFixture(),planner:null},state:{},traces:null};},savePlannerState:()=>{saves++;},loadPlannerState:()=>null},
+ });
+ const response=await run(),reader=response.body.getReader();await entered;await reader.read();await reader.cancel('traveler stopped');assert.equal(workSignal.aborted,true);release();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(saves,0);
 });

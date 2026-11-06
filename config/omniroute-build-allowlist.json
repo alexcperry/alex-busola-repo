@@ -67,6 +67,11 @@
       },
       "artifactManifestSHA256": "2454e9da195fd3926dd637bd8c7cc386512d515ae814aaa831975ef9410abe36",
       "qualificationScope": "Exact intended router artifact with historical passive activation and verified rollback evidence. Current runtime qualification is required separately at activation. No inference or provider availability claim."
+    },
+    {
+      "build": "b1f73d08+union-aaf682b1d59f",
+      "qualifiedAt": "2026-11-06T15:15:21.325Z",
+      "evidence": "evidence/gateway-qualification-2026-11-06T15-15-21-325Z.json"
     }
   ]
 }

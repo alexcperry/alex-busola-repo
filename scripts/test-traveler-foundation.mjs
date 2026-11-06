@@ -111,7 +111,7 @@ function load(name, parent = join(root, 'src/lib')) {
 }
 const apiDir = mkdtempSync(join(tmpdir(), 'busola-api-'));
 process.env.NODE_ENV = 'test'; process.env.BUSOLA_STATE_DB_PATH = join(apiDir, 'api.sqlite');
-Object.assign(process.env, { DEMO_ENV: 'sandbox', SANDBOX_PORT: '3221', LOCAL_LLM_URL: 'http://127.0.0.1:8791/v1/messages', LOCAL_LLM_MODEL: 'busola-ai-local-zero-cost' });
+Object.assign(process.env, { DEMO_ENV: 'sandbox', SANDBOX_PORT: '3221', LOCAL_LLM_URL: 'http://127.0.0.1:20128/v1/chat/completions', LOCAL_LLM_MODEL: 'busola-ai-local-zero-cost' });
 const session = load('@/lib/traveler-session');
 const api = load('@/app/api/trip/route'), memory = load('@/app/api/memory/route');
 after(() => { session.travelerRepository().close(); rmSync(apiDir, { recursive: true, force: true }); });

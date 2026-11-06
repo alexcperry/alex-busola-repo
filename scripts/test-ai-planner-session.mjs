@@ -34,11 +34,16 @@ const first='We would like to travel from Helsinki to Seville. We eat vegetarian
 const details='Two adults, one room, June 9 to June 12, 2027, with €1300 for the whole trip including flights, hotel, airport travel and a food tour.';
 const cut='Cut our budget by €250, but keep the exact same food tour.';
 const brief={origin:'Helsinki',destination:'Seville',startDate:'2027-06-09',endDate:'2027-06-12',adults:2,children:0,rooms:1,budget:1300,currency:'EUR',interests:['food tour'],pinnedInterests:[],preferences:['vegetarian food','quiet room']};
-function option(component,title,unitPrice,basis,tags=[]){return {
- component,title,url:'https://supplier.example.org/'+title.toLowerCase().replace(/[^a-z]+/g,'-'),observedAt:new Date().toISOString(),sourceHost:'supplier.example.org',
+function option(component,title,unitPrice,basis,tags=[]){
+ const url='https://supplier.example.org/'+title.toLowerCase().replace(/[^a-z]+/g,'-'),observedAt=new Date().toISOString();
+ return {component,title,url,observedAt,sourceHost:'supplier.example.org',
  unitPrice,currency:'EUR',basis,quantity:null,estimatedTotal:null,match:'advertised',assumptions:['Published price; dates, final availability and taxes are unverified.'],
  evidenceText:title+' published source rate.',fromPrice:true,tags,
-};}
+ // This injected reader result qualifies integration behavior, never live page comprehension.
+ semanticProof:{contract:'public-source-semantics-v1',sourceUrl:url,productUrl:url,observedAt,priceRole:'base_product',basis,
+  productQuote:title,priceQuote:'EUR '+unitPrice,unitQuote:basis,applicabilityQuote:'Offline fixture adult product.',readerProvider:'offline-injected-source-reader'}
+ };}
+
 function sourceReport(){return {components:{
  flight:[option('flight','Helsinki to Seville return fare',225,'roundtrip_per_person')],
  stay:[option('stay','Seville quiet courtyard room',170,'per_room_night'),option('stay','Seville simpler quiet room',110,'per_room_night')],
@@ -146,7 +151,46 @@ test('a saved decision checkpoint preserves cumulative budget changes when recom
  const tourId=catalog(report)['Seville vegetarian food tour'],edit=amount=>decision('revise',{budgetChange:{kind:'reduce_by',amount,currency:'EUR',evidence:amount===250?'Cut our budget by €250':'Trim another €100'},keepOfferIds:[tourId]});
  let pending=null;await assert.rejects(plannerTurn(baseInput([user(first),user(initial),user(cut)],{savedState:{...baseline.state,token:'checkpoint'},runModel:queueModel([edit(250),new Error('model down after its decision')]),onCheckpoint:state=>{pending=structuredClone(state);},readSources:async()=>{throw Error('Fresh evidence should be reused.');}})),e=>e.code==='model_unavailable');
  assert.ok(pending);assert.equal(pending.view.brief.budget,1550);assert.equal(pending.view.plan,null);assert.equal(pending.previousPlan.lines.find(l=>l.kind==='activity').offer.id,tourId);assert.equal(pending.offers.length,5);
+ const middleQuestion='Is that same food tour still the priority?';
+ const middle=await plannerTurn(baseInput([user(first),user(initial),user(cut),user(middleQuestion)],{savedState:{...pending,token:'pending'},runModel:queueModel([decision('answer',{reply:'Yes, I have kept your chosen food tour as the priority.',reason:'Retain the traveler’s explicit preference.',keepOfferIds:[tourId]})]),readSources:async()=>{throw Error('An answer should not source again.');}}));
+ assert.equal(middle.state.view.plan,null);assert.equal(middle.state.previousPlan.lines.find(l=>l.kind==='activity').offer.id,tourId);assert.equal(middle.state.view.brief.budget,1550);
  const next='Trim another €100 and keep that same food tour.';
- const recovered=await plannerTurn(baseInput([user(first),user(initial),user(cut),user(next)],{savedState:{...pending,token:'pending'},runModel:queueModel([edit(100),selection(report)]),readSources:async()=>{throw Error('Checkpoint prices are still fresh.');}}));
+ const recovered=await plannerTurn(baseInput([user(first),user(initial),user(cut),user(middleQuestion),user(next)],{savedState:{...middle.state,token:'middle'},runModel:queueModel([edit(100),selection(report)]),readSources:async()=>{throw Error('Checkpoint prices are still fresh.');}}));
  assert.equal(recovered.response.planner.brief.budget,1450);assert.equal(recovered.response.planner.plan.subtotal,1132);assert.equal(recovered.response.planner.plan.selectedOfferIds.activity,tourId);assert.equal(recovered.response.planner.plan.lines.find(l=>l.kind==='activity').locked,true);
+});
+
+test('retrying an already applied failed budget edit does not subtract it twice',async()=>{
+ const report=sourceReport(),initial=details.replace('€1300','€1800');
+ const initialDecision={...setBriefDecision(),briefPatch:{...brief,budget:1800},evidence:{...setBriefDecision().evidence,budget:'€1800',currency:'€1800'}};
+ const baseline=await plannerTurn(baseInput([user(first),user(initial)],{runModel:queueModel([initialDecision,selection(report)]),readSources:async()=>report}));
+ const id=catalog(report)['Seville vegetarian food tour'];
+ const edit=decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[id]});
+ let pending;await assert.rejects(plannerTurn(baseInput([user(first),user(initial),user(cut)],{savedState:{...baseline.state,token:'before'},runModel:queueModel([edit,Error('selection unavailable')]),onCheckpoint:state=>{pending=structuredClone(state);}})),e=>e.code==='model_unavailable');
+ assert.equal(pending.view.brief.budget,1550);assert.equal(pending.pendingOperation.userText,cut);
+ const calls=[];const result=await plannerTurn(baseInput([user(first),user(initial),user(cut),user(cut)],{savedState:{...pending,token:'failed'},runModel:queueModel([edit,decision('revise',{budgetChange:null,keepOfferIds:[id]}),selection(report)],calls),readSources:async()=>{throw Error('A retry reuses fresh evidence.');}}));
+ assert.equal(result.response.planner.brief.budget,1550);assert.equal(result.state.pendingOperation,undefined);assert.equal(result.response.planner.plan.selectedOfferIds.activity,id);
+ const feedback=JSON.parse(calls[1][1].content.slice('DATA\n'.length)).toolValidationFeedback;assert.ok(/already|retry|applied/i.test(feedback));
+});
+
+test('upgrading legacy price memory retains traveler facts and selected identities while retiring unsupported totals',async()=>{
+ const report=sourceReport();
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const legacy={...structuredClone(baseline.state),token:'legacy-price-token'};delete legacy.priceContract;
+ legacy.view.brief.budget=1050;
+ legacy.pendingOperation={userText:cut,budgetBefore:1300,budgetAfter:1050};
+ const before=JSON.stringify(legacy),key='dialogue:legacy-upgrade:web-plan-v1';
+ rows.set(key,structuredClone(legacy));
+ const recovered=loadPlannerState('legacy-upgrade','legacy-price-token');
+ assert.equal(recovered.priceContract,'public-source-semantics-v1');
+ assert.deepEqual(recovered.view.brief,legacy.view.brief);assert.deepEqual(recovered.view.notes,legacy.view.notes);
+ assert.deepEqual(recovered.pendingOperation,legacy.pendingOperation);
+ assert.equal(recovered.view.plan,null);assert.equal(recovered.view.pricesReadAt,null);assert.equal(recovered.offers.length,0);
+ assert.deepEqual(recovered.previousPlan.lines.map(l=>l.offer?.id),legacy.view.plan.lines.map(l=>l.offer?.id));
+ assert.ok(recovered.previousPlan.lines.every(l=>l.total===null&&(!l.offer||l.offer.amount===null&&l.offer.currency===null&&l.offer.basis==='unknown')));
+ assert.equal(recovered.previousPlan.complete,false);assert.equal(recovered.previousPlan.withinBudget,null);assert.equal(recovered.previousPlan.reply,'');
+ assert.equal(JSON.stringify(rows.get(key)),before,'reading a legacy checkpoint never rewrites its durable record');
+ savePlannerState('legacy-upgrade','new-price-token',recovered);
+ const reloaded=loadPlannerState('legacy-upgrade','new-price-token');
+ assert.equal(JSON.stringify(reloaded.previousPlan),JSON.stringify(recovered.previousPlan));assert.deepEqual(reloaded.view.brief,legacy.view.brief);
+ clearPlannerState('legacy-upgrade');
 });

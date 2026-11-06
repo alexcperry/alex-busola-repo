@@ -15,7 +15,7 @@ function compile(relative, resolve) {
   const output = ts.transpileModule(fs.readFileSync(source, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } });
   const module = new Module(file); module.filename = file; module.paths = [path.join(root, 'node_modules')];
   const native = Module.createRequire(file);
-  module.require = name => resolve?.(name) ?? native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
+  module.require = name => name==='@/lib/chat-stream' ? native(path.join(root,'src/lib/chat-stream.ts')) : resolve?.(name) ?? native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
   module._compile(output.outputText, file); return module.exports;
 }
 let conversation, voiceProps, panelCallbacks, hookValue, fakeVoice, adminProps, tripProps, resultProps;
@@ -60,7 +60,7 @@ globalThis.fetch = (url, init = {}) => {
   return fetchImpl(url, init);
 };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-const response = data => ({ ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data });
+const response = data => ({ ok: true, status: 200, headers:new Headers(), text: async () => JSON.stringify(data), json: async () => data });
 const chatReply = reply => response({ reply, spokenReply: reply, options: [], byCategory: {}, memoryUsed: [], clarifyingQuestions: [], activeAgents: [], timing: { totalMs: 1, phases: {} }, intent: { destination: '', origin: '', travelerCount: 1, categories: [], missing: [], confidence: 0 }, dataModeSummary: { live: 0, mock: 0 }, trip: null });
 async function mount(Component, props = {}) {
  if (Component === Page) publicPageMounted = true;
@@ -101,7 +101,7 @@ test('voice Stop preserves an unrelated typed request; an old voice completion c
 });
 test('clear aborts pending chat and ignores a body that finishes afterward', async () => {
  const body = deferred(); let init;
- fetchImpl = async (_url, options) => { init = options; return { ok: true, text: () => body.promise }; };
+ fetchImpl = async (_url, options) => { init = options; return { ok: true, headers:new Headers(), text: () => body.promise }; };
  const close = await mount(Page);
  try {
   await beginTyped(); await act(async () => conversation.onClear());
@@ -183,7 +183,7 @@ for (const lateFailure of [false, true]) test(`cancelled response body does not 
  const body = deferred(); let signal;
  const originalTrip = { tripId: 'original', components: [], events: [] };
  fetchImpl = async (url, init) => {
-  if (url === '/api/chat') { signal = init.signal; return { ok: !lateFailure, status: lateFailure ? 500 : 200, text: () => body.promise }; }
+  if (url === '/api/chat') { signal = init.signal; return { ok: !lateFailure, status: lateFailure ? 500 : 200, headers:new Headers(), text: () => body.promise }; }
   const data = { '/api/memory': { pendingConsent: [] }, '/api/trip': originalTrip, '/api/admin': { agentsEnabled: {} }, '/api/monitor': [] };
   assert.ok(Object.hasOwn(data, url), `Unexpected fixture request: ${url}`); return response(data[url]);
  };

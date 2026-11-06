@@ -77,7 +77,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const issues:SelectionIssue[]=[];const {brief:b,selection:s}=x;
   const issue=(code:string,message:string,kind?:PlannerKind,offerId?:string)=>issues.push({code,message,...kind?{kind}:{},...offerId?{offerId}:{}});
   if(!s||typeof s!=='object'||!s.offerIds||typeof s.offerIds!=='object'||Array.isArray(s.offerIds)||!Array.isArray(s.days))return {ok:false,issues:[{code:'selection_shape',message:'Return offerIds and a model-written days array.'}]};
-  if(!validDate(b.startDate)||!validDate(b.endDate)||b.endDate<=b.startDate||!b.destination?.trim()||!Number.isInteger(b.adults)||!b.adults||b.adults<1)return {ok:false,issues:[{code:'brief_incomplete',message:'Dates, destination and adult party information are needed before assembling a priced itinerary.'}]};
+  if(!validDate(b.startDate)||!validDate(b.endDate)||b.endDate<=b.startDate||(Date.parse(b.endDate)-Date.parse(b.startDate))/86400000>365||!b.destination?.trim()||!Number.isInteger(b.adults)||!b.adults||b.adults<1)return {ok:false,issues:[{code:'brief_incomplete',message:'Dates, destination and adult party information are needed before assembling a priced itinerary.'}]};
   const wanted=[...new Set(b.categories?.length?b.categories:KINDS)];
   const pool=new Map<string,PlannerOffer>();
   for(const o of x.offers){if(pool.has(o.id)){if(JSON.stringify(pool.get(o.id))!==JSON.stringify(o))issue('ambiguous_offer_id','The source pool contains conflicting data for one ID.',o.kind,o.id);}else pool.set(o.id,o);}
@@ -113,6 +113,9 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     days.push({date:d.date,description:clean(d.description)});
   }
   if(!days.length)issue('itinerary_missing','Write the proposed itinerary; do not rely on a server template.');
+  const missingDates:string[]=[];
+  for(let ms=Date.parse(b.startDate+'T12:00:00Z'),end=Date.parse(b.endDate+'T12:00:00Z');ms<=end;ms+=86400000){const date=new Date(ms).toISOString().slice(0,10);if(!seenDates.has(date))missingDates.push(date);}
+  if(missingDates.length)issue('missing_calendar_days',`Write a suggested day for every calendar date of this trip. Missing: ${missingDates.slice(0,8).join(', ')}${missingDates.length>8?'…':''}. Do not fill dates outside the trip.`);
   const subtotal=lines.reduce((total,l)=>total+(l.total===null?0:cents(l.total)),0)/100;
   const complete=lines.length===wanted.length&&lines.every(l=>l.total!==null);
   const budget=typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0?b.budget:null,currency=(b.currency??'').toUpperCase();

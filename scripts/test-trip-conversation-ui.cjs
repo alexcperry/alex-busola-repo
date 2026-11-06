@@ -8,6 +8,7 @@ let conversation,voice,controls,results,tripPanel,fetcher;
 const file=path.resolve(__dirname,'../src/app/page.tsx'),compiled=new Module(file),native=Module.createRequire(file);
 compiled.filename=file;compiled.paths=Module._nodeModulePaths(path.dirname(file));
 compiled.require=name=>{
+ if(name==='@/lib/chat-stream')return native('../lib/chat-stream.ts');
  if(name==='@/lib/contract')return{SANDBOX_NOTICE:'Offline test'};
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{hotel:'Hotel'},optionId:o=>o.result.supplierProductId};
  const capture={'@/components/ConversationPanel':p=>conversation=p,'@/components/VoiceAvatarPanel':p=>voice=p,'@/components/LivingTripControls':p=>controls=p,'@/components/ExecutiveDecisionView':p=>results=p,'@/components/TripWorkspacePanel':p=>tripPanel=p};
@@ -18,7 +19,7 @@ compiled.require=name=>{
 compiled._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,file);
 const Page=compiled.exports.default;
 const deferred=()=>{let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no});return{promise,resolve,reject}};
-const response=(value,status=200)=>({ok:status===200,status,statusText:'Offline fixture',text:async()=>JSON.stringify(value)});
+const response=(value,status=200)=>({ok:status===200,status,statusText:'Offline fixture',headers:new Headers(),text:async()=>JSON.stringify(value)});
 const trip=id=>({tripId:id,title:id,destination:id,components:[],events:[],version:1});
 const recovered=(name,token)=>({conversationToken:token,messages:[{role:'user',content:`${name} question`},{role:'assistant',content:`${name} answer`}],acceptedMessages:[{role:'user',content:`${name} question`}]});
 const payload=(reply,token)=>({reply,spokenReply:reply,conversationToken:token,options:[],byCategory:{},memoryUsed:[],clarifyingQuestions:[],activeAgents:[],timing:{totalMs:1,phases:{}},intent:{destination:'',origin:'',travelerCount:0,categories:[],missing:[],confidence:0},dataModeSummary:{live:0,mock:0},trip:null});

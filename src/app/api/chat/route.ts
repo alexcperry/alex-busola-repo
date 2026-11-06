@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { createChatEventStream } from '@/lib/chat-stream';
 import { allowedOrigin, sandboxEnabled, validConversation } from '@/lib/sandbox-guard.mjs';
 import { store } from '@/lib/store';
 import { orchestrate } from '@/lib/orchestrator';
@@ -207,42 +208,49 @@ async function respond(request: Request) {
   try {
     request.signal.throwIfAborted();
     if (process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1' || process.env.BUSOLA_SUPPLIER_MODE === 'live') {
-      const {plannerTurn,savePlannerState,loadPlannerState}=await import('@/lib/trip-planner-session');
-      // Retain every traveler fact, and only assistant replies recorded by this server.
-      const recorded=prior?.exchanges??[],offset=userTexts.length-1-recorded.length;
-      const messages=userTexts.flatMap((content,index)=>{
-        const exchange=recorded[index-offset];
-        return index<userTexts.length-1 && exchange?.user===content
-          ? [{role:'user' as const,content},{role:'assistant' as const,content:exchange.assistant}]
-          : [{role:'user' as const,content}];
-      });
-      let planned;
-      let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
-      try {
-        const signal=AbortSignal.any([request.signal,AbortSignal.timeout(90000)]);
-        planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;}}));
-      } catch(error) {
-        request.signal.throwIfAborted();
-        // A failed AI turn still retains traveler-authored facts. It is explicitly
-        // unavailable, never a rule-written plan passed off as an AI answer.
-        const reply='The conversational AI is temporarily unavailable. I’ve kept your trip details; please try your last request again.';
-        const intent=parseIntentFromMessages(messages);
-        const old=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
-        const token=conversationContextStore.save({userTexts,reply,prior,generation,options:[],intent,searchStatus:'unavailable'},request.signal);
-        if(!token)return json({error:'The conversation changed. Reopen it and try again.'},409);
-        const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
-        if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
-        console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown'}));
-        return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,sandbox:true,transactions:'disabled'});
-      }
-      if(planned){
-        const r=planned.response;
-        const token=conversationContextStore.save({userTexts,reply:r.reply,prior,generation,options:[],intent:r.intent,searchStatus:r.searchStatus!},request.signal);
-        if(!token)return json({error:'The conversation changed before this plan could be saved. Reopen the conversation and try again.'},409);
-        if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
-        console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
-        return json({...r,conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
-      }
+      const execute = async (workSignal:AbortSignal,emitProgress:(stage:string)=>void):Promise<Response> => {
+        const {plannerTurn,savePlannerState,loadPlannerState}=await import('@/lib/trip-planner-session');
+        // Retain every traveler fact, and only assistant replies recorded by this server.
+        const recorded=prior?.exchanges??[],offset=userTexts.length-1-recorded.length;
+        const messages=userTexts.flatMap((content,index)=>{
+          const exchange=recorded[index-offset];
+          return index<userTexts.length-1 && exchange?.user===content
+            ? [{role:'user' as const,content},{role:'assistant' as const,content:exchange.assistant}]
+            : [{role:'user' as const,content}];
+        });
+        let planned;
+        let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
+        try {
+          const signal=AbortSignal.any([workSignal,AbortSignal.timeout(210000)]);
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+        } catch(error) {
+          workSignal.throwIfAborted();
+          // A failed AI turn still retains traveler-authored facts. It is explicitly
+          // unavailable, never a rule-written plan passed off as an AI answer.
+          const reply='The conversational AI is temporarily unavailable. I’ve kept your trip details; please try your last request again.';
+          const intent=parseIntentFromMessages(messages);
+          const old=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
+          const token=conversationContextStore.save({userTexts,reply,prior,generation,options:[],intent,searchStatus:'unavailable'},workSignal);
+          if(!token)return json({error:'The conversation changed. Reopen it and try again.'},409);
+          const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
+          if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
+          console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
+          return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,sandbox:true,transactions:'disabled'});
+        }
+        workSignal.throwIfAborted();
+        if(planned){
+          const r=planned.response;
+          const token=conversationContextStore.save({userTexts,reply:r.reply,prior,generation,options:[],intent:r.intent,searchStatus:r.searchStatus!},workSignal);
+          if(!token)return json({error:'The conversation changed before this plan could be saved. Reopen the conversation and try again.'},409);
+          if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
+          console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
+          return json({...r,conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
+        }
+        return json({error:'The travel request did not produce a response.'},503);
+      };
+      return request.headers.get('accept')?.includes('text/event-stream')
+        ? createChatEventStream(request.signal,execute)
+        : await execute(request.signal,()=>{});
     }
     // Step 1: deterministic orchestrator — intent, structured options, scores.
     const response = await orchestrate(parsed.messages, effectiveProfile, store.getConfig(), {

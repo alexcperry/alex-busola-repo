@@ -29,7 +29,7 @@ export async function withTravelerSession(request: Request, handler: () => Promi
   const session = repository.session(sessionCookie(request), options.tenantId ?? serverTenantId());
   const response = await contexts.run({ scope: session.scope, repository }, handler);
   const headers = new Headers(response.headers);
-  headers.set('Cache-Control', 'no-store');
+  headers.set('Cache-Control', response.headers.get('Content-Type')?.startsWith('text/event-stream') ? 'no-store, no-transform' : 'no-store');
   if (session.created) {
     const secure = new URL(request.url).protocol === 'https:' || process.env.NODE_ENV === 'production';
     headers.append('Set-Cookie', `${SESSION_COOKIE}=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${secure ? '; Secure' : ''}`);

@@ -8,8 +8,8 @@ import { SPEECH_MODELS } from '../src/lib/sandbox-speech-profile.mjs';
  *    3100. Both are prohibited here so the two sandboxes can never collide.
  *  - BUSOLA_SUPPLIER_MODE is allowed because every supplier adapter ships a
  *    mock implementation and the admin surface switches modes (spec 16).
- *  - A Busola-only central combo confines requests to the existing native-local
- *    model/account and retains final-dispatch zero-additional-cost admission.
+ *  - A model-free Busola central combo delegates task-fit selection and
+ *    final-dispatch account/cost admission to OmniRoute.
  */
 export const ALLOWED_KEYS = new Set([
   'DEMO_ENV',
@@ -25,7 +25,7 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_SUPPLIER_MODE',
 ]);
 
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:20128/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 export const PORT_MIN = 3220;
 export const PORT_MAX = 3239;
@@ -45,7 +45,7 @@ export function parseConfig(text) {
   if (!/^\d+$/.test(config.SANDBOX_PORT || '') || port < PORT_MIN || port > PORT_MAX) {
     throw Error(`Sandbox port must be ${PORT_MIN}-${PORT_MAX}; Pressed ports 3100 and 3113-3199 are prohibited.`);
   }
-  if (config.LOCAL_LLM_URL !== SANDBOX_GATEWAY) throw Error('Only the existing loopback Headroom/OmniRoute endpoint is permitted.');
+  if (config.LOCAL_LLM_URL !== SANDBOX_GATEWAY) throw Error('Only the existing loopback OmniRoute endpoint is permitted.');
   if (config.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) throw Error('Only the approved zero-additional-cost gateway route is permitted.');
   if (config.SANDBOX_VOICE_ENABLED && !['0', '1'].includes(config.SANDBOX_VOICE_ENABLED)) throw Error('Invalid voice flag');
   if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW)) throw Error('Invalid public preview flag');

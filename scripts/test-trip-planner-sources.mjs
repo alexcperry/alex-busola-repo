@@ -9,6 +9,11 @@ function load(name){if(modules.has(name))return modules.get(name);const exports=
  const file=new URL('../src/lib/'+name+'.ts',import.meta.url);const js=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
 const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
+const {verifyPlannerBatchExtraction:verifySemantic}=load('trip-planner-extract');
+const semanticFixture=(batch,values)=>verifySemantic(batch,JSON.stringify({offers:values.map(v=>{
+ const index=batch.pages.findIndex(p=>p.page.url===v.url),page=batch.pages[index].page,quote=page.markdown.replace(/\s+/g,' ').trim();
+ return {pageRef:'p'+index,kind:v.kind,productTitle:page.title,productUrl:page.url,priceRole:'base_product',relevance:'requested_component',amount:v.amount,currency:v.currency,amountText:String(v.amount),currencyText:v.currency,productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,basis:v.basis,direction:v.direction??'not_applicable',cabin:v.cabin??'unknown',fromPrice:false,appliesToParty:'general_adult',scope:{startDate:null,endDate:null,adults:null,children:null,rooms:null},assumptions:[]};
+})}));
 // Hermetic examples deliberately use another route from the public acceptance trip.
 const trip={origin:'Oslo',destination:'Lyon',startDate:'2027-08-16',endDate:'2027-08-19',travelers:2,currency:'EUR',interests:['food tour']};
 const page=(title,text,url='https://transport.example.org/fare')=>({title,markdown:text,html:'',url,observedAt:'2026-11-06T16:30:00Z'});
@@ -31,7 +36,7 @@ test('protected food interest excludes other activities and does not silently us
 });
 test('search prices must be attached to freshly read pages, not search snippets; FX origin and rate travel with the offer',async()=>{
  const item={url:'https://food.example.org/tours/lyon',title:'Lyon Food Tour',description:'Promotional unrelated snippet amount EUR 2'};
- const deps={search:async()=>({ok:true,results:[item]}),read:async()=>({ok:true,page:page(item.title,'# Lyon Food Tour\nAdult price GBP 70 per person',item.url)}),browser:async()=>{throw Error('no browser allowed');},fx:async()=>({date:'2026-11-06',rates:{EUR:1,GBP:.875}})};
+ const deps={search:async()=>({ok:true,results:[item]}),read:async()=>({ok:true,page:page(item.title,'# Lyon Food Tour\nAdult price GBP 70 per person',item.url)}),browser:async()=>{throw Error('no browser allowed');},semantic:async batch=>semanticFixture(batch,[{url:item.url,kind:'activity',amount:70,currency:'GBP',basis:'per_person'}]),fx:async()=>({date:'2026-11-06',rates:{EUR:1,GBP:.875}})};
  const result=await sourceTripComponents({...trip,categories:['activity']},{},deps);const row=toPlannerOffers(result).find(x=>x.amount!==null);assert.equal(row.amount,80);assert.equal(row.currency,'EUR');assert.match(row.note,/Source GBP 70/);assert.match(row.note,/ECB reference/);assert.equal(row.matched,false);
  const empty=await sourceTripComponents({...trip,categories:['activity']},{},{...deps,read:async()=>({ok:false,code:'web_page_restricted',message:'blocked'})});assert.equal(toPlannerOffers(empty).every(o=>o.amount===null),true);assert.ok(empty.traces.some(t=>t.outcome==='web_page_restricted'));
 });
@@ -42,8 +47,8 @@ test('same day+party must be on the actual offer, and cents alone never make a v
 });
 test('separate priced one-way flights require both source directions and aggregate into round-trip planning estimate',async()=>{
  const make=(reverse)=>{const route=reverse?'Lyon to Oslo':'Oslo to Lyon';return {url:`https://air.example.org/${reverse?'return':'outbound'}`,title:`Flights from ${route}`,description:''};};
- const deps={search:async(q)=>({ok:true,results:[make(q.includes('Lyon to Oslo'))]}),read:async url=>{const reverse=url.endsWith('/return'),p=make(reverse);return url.includes('air.example')?{ok:true,page:page(p.title,`# ${p.title}\nEconomy one-way fare EUR ${reverse?61:58} per passenger`,url)}:{ok:false,code:'no_web',message:''}},browser:async()=>{throw Error('invalid browser');},fx:async()=>null};
- const report=await sourceTripComponents({...trip,categories:['flight']},{},deps);const flight=report.components.flight.find(f=>f.tags.includes('separate one-way fares'));assert.ok(flight);assert.equal(flight.unitPrice,119);assert.equal(flight.estimatedTotal,238);assert.equal(flight.relatedUrls.length,1);
+ const deps={search:async(q)=>({ok:true,results:[make(q.includes('Lyon to Oslo'))]}),read:async url=>{const reverse=url.endsWith('/return'),p=make(reverse);return url.includes('air.example')?{ok:true,page:page(p.title,`# ${p.title}\nEconomy one-way fare EUR ${reverse?61:58} per passenger`,url)}:{ok:false,code:'no_web',message:''}},browser:async()=>{throw Error('invalid browser');},semantic:async batch=>semanticFixture(batch,[{url:make(false).url,kind:'flight',amount:58,currency:'EUR',basis:'oneway_per_person',direction:'outbound',cabin:'economy'},{url:make(true).url,kind:'flight',amount:61,currency:'EUR',basis:'oneway_per_person',direction:'inbound',cabin:'economy'}]),fx:async()=>null};
+ const report=await sourceTripComponents({...trip,categories:['flight']},{},deps);const flight=report.components.flight.find(f=>f.tags.includes('separate one-way fares'));assert.ok(flight);assert.equal(flight.unitPrice,119);assert.equal(flight.estimatedTotal,238);assert.equal(flight.relatedUrls.length,1);assert.equal(flight.semanticProof.components.length,2);assert.equal(toPlannerOffers(report).find(o=>o.tags.includes('separate one-way fares')).amount,119);
 });
 test('transfers respect each passenger vs whole vehicle, and a one-sided tariff with unknown return stays unpriced',()=>{
  const cases=[['Fixed rate one-way airport transfer EUR 20 per person','transfer_oneway_per_person',80],['Fixed price airport transfer EUR 58 per vehicle','transfer_oneway_party',116],['One-way airport transfer EUR 58','unknown',null]];
@@ -92,4 +97,20 @@ test('an unlabeled Metro journey from stored-value pricing cannot become the air
  const p=page('Lyon Airport Metro','# Lyon Airport Metro\n## Tickets\nZapping\nPrepaid credit is needed.\nValid in the network.\nTicket prices.\nMetro journey EUR 1.72\nBank card Metro journey EUR 1.92');
  const r=qualifyTripPage(trip,{kind:'transfer'},p);
  assert.ok(!r.some(x=>x.unitPrice===1.72));assert.equal(r.find(x=>x.unitPrice===1.92)?.estimatedTotal,7.68);
+});
+
+test('legacy regex discoveries cannot become public priced inventory without semantic proof',async()=>{
+ const rows=qualifyTripPage(trip,{kind:'stay'},page('Arbour Hotel Lyon','# Arbour Hotel Lyon\nDouble room EUR91 per night'));assert.ok(rows.some(r=>r.unitPrice!==null));
+ const report={components:{flight:[],stay:rows,transfer:[],activity:[]},traces:[],elapsedMs:0,cached:false};assert.ok(toPlannerOffers(report).every(o=>o.amount===null&&o.basis==='unknown'));
+ const item={url:'https://hotel.example.org/lyon',title:'Arbour Hotel Lyon',description:'Room EUR1'};const deps={search:async()=>({ok:true,results:[item]}),read:async()=>({ok:true,page:page(item.title,'Arbour Hotel Lyon Double room EUR91 per night',item.url)}),browser:async()=>{throw Error('no browser')},fx:async()=>null};const out=await sourceTripComponents({...trip,categories:['stay']},{},deps);assert.ok(toPlannerOffers(out).every(o=>o.amount===null));
+});
+
+test('mixed-currency one-way pairing occurs after evidenced FX and preserves both original proofs',async()=>{
+ const entries=[{url:'https://air.example.org/go',kind:'flight',amount:58,currency:'GBP',basis:'oneway_per_person',direction:'outbound',cabin:'economy'},{url:'https://air.example.org/back',kind:'flight',amount:61,currency:'USD',basis:'oneway_per_person',direction:'inbound',cabin:'economy'}];
+ const deps={search:async q=>({ok:true,results:[{url:entries[q.includes('Lyon to Oslo')?1:0].url,title:'Airline route',description:''}]}),read:async url=>{const e=entries.find(e=>e.url===url);return {ok:true,page:page('Airline '+(e.direction==='outbound'?'Oslo to Lyon':'Lyon to Oslo'),'Airline '+(e.direction==='outbound'?'Oslo to Lyon':'Lyon to Oslo')+' one-way economy '+e.currency+' '+e.amount+' per passenger',url)};},browser:async()=>{throw Error('no browser')},fx:async()=>({date:'2026-11-06',rates:{EUR:1,GBP:.8,USD:1.2}}),semantic:async batch=>semanticFixture(batch,entries)};
+ const report=await sourceTripComponents({...trip,categories:['flight']},{},deps);const pair=toPlannerOffers(report).find(o=>o.tags.includes('separate one-way fares'));assert.equal(pair.amount,123.33);assert.equal(pair.currency,'EUR');assert.match(pair.note,/Source GBP 58/);assert.match(pair.note,/Source USD 61/);assert.equal(pair.semanticProof.components.length,2);assert.equal(pair.semanticProof.components[0].conversion.originalCurrency,'GBP');assert.equal(pair.semanticProof.components[1].conversion.originalCurrency,'USD');assert.equal(pair.semanticProof.calculation.amount,123.33);
+});
+
+test('adult-only one-way evidence never becomes an unverified whole-party child fare through pairing',async()=>{
+ const entries=[{url:'https://air.example.org/go',kind:'flight',amount:58,currency:'EUR',basis:'oneway_per_person',direction:'outbound',cabin:'economy'},{url:'https://air.example.org/back',kind:'flight',amount:61,currency:'EUR',basis:'oneway_per_person',direction:'inbound',cabin:'economy'}];const deps={search:async q=>({ok:true,results:[{url:entries[q.includes('Lyon to Oslo')?1:0].url,title:'Airline route',description:''}]}),read:async url=>{const e=entries.find(e=>e.url===url);return {ok:true,page:page('Airline route','Airline route adult one-way economy EUR '+e.amount+' per passenger',url)};},browser:async()=>{throw Error('no browser')},fx:async()=>null,semantic:async batch=>semanticFixture(batch,entries)};const report=await sourceTripComponents({...trip,travelers:3,adults:2,children:1,categories:['flight']},{},deps);assert.equal(report.components.flight.some(o=>o.tags.includes('separate one-way fares')),false);assert.ok(report.components.flight.every(o=>o.estimatedTotal===null));
 });

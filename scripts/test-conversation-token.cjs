@@ -19,6 +19,7 @@ const output = ts.transpileModule(source, { fileName: file, compilerOptions: { m
 const compiled = new Module(file); compiled.filename = file; compiled.paths = [path.join(root, 'node_modules')];
 const native = Module.createRequire(file);
 compiled.require = name => {
+  if(name==='@/lib/chat-stream') return native('../lib/chat-stream.ts');
   if (name === '@/lib/contract') return { SANDBOX_NOTICE: 'Offline fixture' };
   if (name === '@/components/OptionCard') return { CATEGORY_TEXT: { hotel: 'Hotel' }, optionId: option => option.result.supplierProductId };
   if (name === '@/components/ConversationPanel') return { default: props => { conversation = props; return React.createElement('div', { 'data-testid': 'conversation' }, JSON.stringify({ messages: props.messages, loading: props.loading, error: props.error })); }, __esModule: true };
@@ -42,7 +43,7 @@ function loadCacheModule(name) {
 const { createConversationContextStore } = loadCacheModule('./conversation-context');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const payload = (reply, token) => ({ reply, spokenReply: reply, options: [], byCategory: {}, memoryUsed: [], clarifyingQuestions: [], activeAgents: [], timing: { totalMs: 1, phases: {} }, intent: { destination: '', origin: '', travelerCount: 1, categories: [], missing: [], confidence: 0 }, dataModeSummary: { live: 0, mock: 0 }, trip: null, ...(token === undefined ? {} : { conversationToken: token }) });
-const response = (data, status = 200) => ({ ok: status === 200, status, statusText: 'Fixture response', text: async () => JSON.stringify(data) });
+const response = (data, status = 200) => ({ ok: status === 200, status, statusText: 'Fixture response', headers:new Headers(), text: async () => JSON.stringify(data) });
 globalThis.fetch = (url, init = {}) => {
   if (!init.method && url === '/api/trip') return Promise.resolve(response(null));
   if (!init.method && url === '/api/memory') return Promise.resolve(response({pendingConsent:[],memoryEnabled:false}));
@@ -105,7 +106,7 @@ for (const rejected of [false, true]) test(`voice Stop preserves accepted contex
   const close = await mount();
   try {
     await adopted(); const old = await voiceTurn('Pending voice'); tokenIs(old.request, 'accepted-a');
-    const body = deferred(); await settle(old.request, { ok: true, status: 200, text: () => body.promise });
+    const body = deferred(); await settle(old.request, { ok: true, status: 200, headers:new Headers(), text: () => body.promise });
     await act(async () => voice.onVoiceStop()); assert.equal(old.request.init.signal.aborted, true);
     await settle(body, rejected ? Error('Late canceled body') : JSON.stringify(payload('Obsolete answer', 'poison-token')), rejected); await old.result;
     assert.equal(conversation.error, null); assert.equal(conversation.loading, false);

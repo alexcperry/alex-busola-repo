@@ -1,4 +1,4 @@
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:20128/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 
 export function sandboxEnabled(env) {

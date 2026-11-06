@@ -3,27 +3,53 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';import vm from 'node:vm';import ts from 'typescript';
 const native=createRequire(import.meta.url),modules=new Map();
 function load(n){if(modules.has(n))return modules.get(n);const exp={};modules.set(n,exp);const js=ts.transpileModule(readFileSync(new URL('../src/lib/'+n+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(js,{exports:exp,module:{exports:exp},URL,URLSearchParams,AbortController,AbortSignal,console,performance,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')?native(id):id.endsWith('firecrawl-key')?{}:load(id.split('/').at(-1))});return exp;}
-const {verifyPlannerPageExtraction:verify,plannerPageEvidence:doc}=load('trip-planner-extract');
-const input={origin:'Oslo',destination:'Valencia',startDate:'2027-04-07',endDate:'2027-04-11',travelers:2,currency:'EUR',interests:['food tour']};
-const title='Orange Grove Hotel';const quote='Orange Grove Hotel | Double room | 128,50 € por quarto por noite';
-const page={title:'Valencia accommodation: hotel rates',url:'https://operator.example.org/stays',markdown:'# Valencia stay\n'+quote+'\nOther non-priced amenities.',html:'',observedAt:'2026-11-06T12:00:00Z'};
-const ctx=(p={})=>({input,kind:'stay',signal:new AbortController().signal,page,...p});
-const proposal=(patch={})=>({kind:'stay',title,priceText:'128,50 €',amount:128.5,currency:'EUR',basis:'per_room_night',quote,...patch});
-const run=(r={},c=ctx())=>verify(c,JSON.stringify({offers:[proposal(r)]}));
-test('structured location validates a product rate and extends its unit for the party without fabricating a booking match',()=>{
- const [v]=run();assert.ok(v.title.endsWith(title));assert.equal(v.basis,'per_room_night');assert.equal(v.unitPrice,128.5);assert.equal(v.estimatedTotal,514);assert.equal(v.match,'advertised');assert.equal(v.url,page.url);
+const {verifyPlannerBatchExtraction:verify,extractPlannerBatchOffers:extract,plannerComponentRequests:componentRequests,plannerPageEvidence:doc}=load('trip-planner-extract');
+const fixture=JSON.parse(readFileSync(new URL('./fixtures/semantic-source-injected.json',import.meta.url),'utf8'));
+// Correctly labelled injected responses test the evidence verifier, not model comprehension.
+for(const c of fixture.cases)test('semantic evidence contract: '+c.id,()=>{
+ const context={input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal};
+ const rows=verify(context,JSON.stringify(c.injectedSemanticResponse));assert.equal(rows.length,c.expectedAccepted.length);
+ for(const [i,e] of c.expectedAccepted.entries()){const row=rows[i];assert.equal(row.unitPrice,e.amount);assert.equal(row.currency,e.currency);assert.equal(row.basis,e.basis);assert.equal(row.match,e.match);assert.equal(row.estimatedTotal,e.estimatedTotal);assert.equal(row.semanticProof.contract,'public-source-semantics-v1');if(e.url)assert.equal(row.url,e.url);}
 });
-test('invented amounts, product, basis, quote, currency, multiple rates and malformed output cannot become offers',()=>{
- for(const r of [{amount:12},{currency:'USD'},{priceText:'€128.50'},{basis:'party_total'},{title:'Fabricated Inn'},{quote:'Orange Grove Hotel €120 per night.'}])assert.equal(run(r).length,0,JSON.stringify(r));
- assert.equal(verify(ctx(),'Please click the link').length,0);const mixed=quote+'; previously EUR 295';assert.equal(run({quote:mixed},ctx({page:{...page,markdown:mixed}})).length,0);
+test('source token spans, currency, actual URLs and literal quotations cannot be invented',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),context={input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal},wire=c.injectedSemanticResponse.offers[0];
+ for(const patch of [{amount:12,amountText:'12'},{amount:126,amountText:'126'},{currency:'USD',currencyText:'EUR'},{productUrl:'https://unread.example.org/fake'},{priceQuote:'Invented nightly price EUR125'}])assert.equal(verify(context,JSON.stringify({offers:[{...wire,...patch}]})).length,0);
+ assert.equal(verify(context,'not JSON').length,0);
 });
-test('fees, guide averages, a different destination and an unrelated route are never substituted',()=>{
- for(const prefix of ['deposit','city tax','average']) {const line=quote+' '+prefix;assert.equal(run({quote:line},ctx({page:{...page,markdown:line}})).length,0);}
- assert.equal(run({},ctx({input:{...input,destination:'Athens'}})).length,0);
- const flights='Flights from Oslo to Madrid, EUR 119 round-trip per person';
- const c=ctx({kind:'flight',page:{...page,title:'Flights from Oslo to Valencia',markdown:'Oslo to Valencia\n'+flights}});
- const row={kind:'flight',title:'Flights from Oslo to Madrid',priceText:'EUR 119',currency:'EUR',amount:119,basis:'roundtrip_per_person',quote:flights};assert.equal(verify(c,JSON.stringify({offers:[row]})).length,0);
+test('one typed batch covers actual read pages with a separate final natural task and no model pin',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');let calls=0,wire;
+ const rows=await extract({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal},async(messages,_signal,options)=>{calls++;wire={messages,options};return {content:JSON.stringify(c.injectedSemanticResponse),provider:'offline-injected-reader',model:'fixture-only'};});
+ assert.equal(calls,1);assert.equal(rows.length,1);assert.equal(rows[0].semanticProof.readerProvider,'offline-injected-reader');assert.equal(wire.options.maxTokens,2000);assert.equal(wire.options.reasoningEffort,'low');assert.equal(wire.options.jsonSchema.type,'object');assert.match(wire.messages[1].content,/PUBLIC SOURCE DATA/);assert.match(wire.messages.at(-1).content,/Analyze these retrieved stay product pages/);assert.ok(!Object.hasOwn(wire.options,'model'));
 });
-test('large pages send at most 12k characters and preserve a literal priced block following a long navigation section',()=>{
- const p={...page,markdown:'Navigation group. '.repeat(1300)+quote};const t=doc(p);assert.ok(t.length<=12000);assert.ok(t.includes(quote));
+test('semantic reader failure returns no priced fallback',async()=>{const c=fixture.cases[0];const rows=await extract({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal},async()=>{throw Error('offline model unavailable');});assert.equal(rows.length,0);});
+test('large pages preserve whole local price neighborhoods within the request bound',()=>{const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');const original=c.page.markdown,p={...c.page,markdown:'Navigation and unrelated material. '.repeat(900)+original};const text=doc(p);assert.ok(text.length<=6500);assert.ok(text.includes('125'));});
+
+test('currency and amount are an actual pair, including numbers followed by sentence punctuation',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),quote='Hotel del Patio Valencia Double room per night: USD 100 or EUR 90.',page={...c.page,markdown:quote,html:''},ctx={input:c.input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal};const base={...c.injectedSemanticResponse.offers[0],productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:100,amountText:'100',currency:'EUR',currencyText:'EUR'};
+ assert.equal(verify(ctx,JSON.stringify({offers:[base]})).length,0);const rows=verify(ctx,JSON.stringify({offers:[{...base,amount:90,amountText:'90'}]}));assert.equal(rows.length,1);assert.equal(rows[0].unitPrice,90);
+});
+test('currency symbols with unique ISO meanings and JSON-LD remain exact source evidence',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ for(const [currencyText,currency] of [['Kč','CZK'],['zł','PLN'],['Ft','HUF']]){const quote='Hotel del Patio Valencia habitación doble 125 '+currencyText+' por noche.',ctx={input:c.input,pages:[{page:{...c.page,markdown:quote},kinds:['stay']}],signal:new AbortController().signal},row={...c.injectedSemanticResponse.offers[0],productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,currencyText,currency};assert.equal(verify(ctx,JSON.stringify({offers:[row]}))[0].currency,currency);}
+ const raw='{"name":"Hotel del Patio Valencia","offers":{"price":"125","priceCurrency":"EUR"}}',ctx={input:c.input,pages:[{page:{...c.page,markdown:'Hotel del Patio Valencia habitación doble por noche.',html:'<script type="application/ld+json">'+raw+'</script>'},kinds:['stay']}],signal:new AbortController().signal},row={...c.injectedSemanticResponse.offers[0],productQuote:raw,priceQuote:raw,unitQuote:'habitación doble por noche.',applicabilityQuote:'Hotel del Patio Valencia habitación doble por noche.'};assert.equal(verify(ctx,JSON.stringify({offers:[row]})).length,1);
+});
+
+test('all serialized component request content, links and schema fit the real central context calculation',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),body='Primary product Hotel del Patio Valencia habitación doble EUR125 por noche.',links=Array.from({length:180},(_,n)=>'<a href="https://inventory.example.org/'+n+'?detail='+('x'.repeat(1600))+'">Hotel del Patio Valencia</a>').join('');
+ const pages=['flight','stay','transfer','activity'].map((kind,n)=>({page:{...c.page,url:'https://source'+n+'.example.org/product',markdown:'Navigation. '.repeat(600),html:'<nav>'+links+'</nav><main>'+body+'</main>'},kinds:[kind]}));const context={input:c.input,pages,signal:new AbortController().signal},requests=componentRequests(context);assert.equal(requests.length,4);
+ for(const r of requests){const actual=JSON.stringify({messages:r.messages,response_format:{type:'json_schema',json_schema:{name:'busola_reply',schema:r.options.jsonSchema}}}).length;assert.ok(actual+512<=24000);assert.ok(Math.ceil((actual+512)/4)+r.options.maxTokens<=8000);assert.ok(r.messages[1].content.includes('EUR125'));assert.ok(r.messages[1].content.includes('https://source'));}
+ let active=0,maxActive=0,calls=0;await extract(context,async()=>{calls++;active++;maxActive=Math.max(maxActive,active);await new Promise(r=>setTimeout(r,5));active--;return {content:'{"offers":[]}',provider:'offline-fixture'};});assert.equal(calls,4);assert.equal(maxActive,2);
+});
+test('full actual HTML below the abbreviated markdown supplies pricing and product metadata evidence',()=>{const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),late='Hotel del Patio Valencia habitación doble EUR125 por noche.',p={...c.page,markdown:'Navigation. '.repeat(600),html:'<main>'+('Unpriced article context. '.repeat(500))+'<h2>Hotel del Patio Valencia</h2><p>'+late+'</p></main>'};const text=doc(p);assert.ok(text.includes(late));assert.ok(text.includes(c.page.title));});
+test('requested dates copied from the request cannot make a generic quoted price dated',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),row={...c.injectedSemanticResponse.offers[0],appliesToParty:'requested_party',scope:{startDate:c.input.startDate,endDate:c.input.endDate,adults:2,children:0,rooms:1}};const out=verify({input:c.input,pages:[{page:c.page,kinds:['stay']}],signal:new AbortController().signal},JSON.stringify({offers:[row]}));assert.equal(out.length,1);assert.equal(out[0].match,'advertised');
+});
+
+test('quote verification uses the exact immutable evidence snapshot sent to the model',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),page={...c.page,html:Array.from({length:9},(_,n)=>'<section><h2>Other property '+n+'</h2><p>Room EUR '+(40+n)+' per night. '+('Other context. '.repeat(90))+'</p></section>').join(''),markdown:c.page.markdown+' Additional factual source context. '.repeat(8)};
+ const request=componentRequests({input:c.input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal})[0],sent=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));assert.equal(request.context.pages[0].evidenceText,sent.pages[0].text);
+ // The original actual page is the source of the snapshot. Later changes to a
+ // mutable retrieval object cannot change what the model actually received.
+ page.markdown='Later retrieval object without the original price';page.html='';
+ const out=verify(request.context,JSON.stringify(c.injectedSemanticResponse));assert.equal(out.length,1);assert.equal(out[0].unitPrice,125);
 });

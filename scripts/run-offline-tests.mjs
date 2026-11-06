@@ -8,6 +8,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-harness.mjs',
   'scripts/test-chat-route.mjs',
+  'scripts/test-chat-stream.mjs',
   'scripts/test-conversation-followups.mjs',
   'scripts/test-conversation-context.mjs',
   'scripts/test-conversation-token.cjs',

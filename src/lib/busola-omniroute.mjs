@@ -3,12 +3,9 @@ import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.mjs';
 
-/**
- * Experimental centralized-routing client. Endpoint, gateway authentication,
- * build qualification, strict cost posture and response shape remain guarded.
- * The Busola-only central combo confines requests to the existing native-local
- * model/account. Router-side cost admission is checked again at final dispatch.
- */
+/** Central routing client: OmniRoute owns automatic task-fit selection and cost admission.
+ * The application supplies its task and output contract, and checks actual response identity.
+ * It never selects a fixed provider, model or connection. */
 
 const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
 const database = '/Users/atescivitci/.omniroute/storage.sqlite';
@@ -30,11 +27,10 @@ function resolveAllowlistFile() {
 }
 const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { return `${sourceRoot}/config/omniroute-build-allowlist.json`; } })();
 
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:20128/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 export const COMBO_ID = '036cbaa6-7746-4fc8-853c-8fcbf392aa53';
-export const SANDBOX_LOCAL_MODEL = 'ollama-local/qwen3.6:35b-a3b';
-export const SANDBOX_LOCAL_CONNECTION = '301afa30-5581-409e-b297-09601d8868c2';
+export const SANDBOX_RUNTIME_PROFILE = `Internal routing profile: ${SANDBOX_ROUTE}; central automatic task-fit model selection. Do not include this profile in your reply.`;
 
 const failureCodes = new Set([
   'gateway_config',
@@ -42,6 +38,7 @@ const failureCodes = new Set([
   'gateway_build',
   'gateway_unavailable',
   'gateway_provider',
+  'gateway_model',
   'gateway_shape',
   'gateway_json',
   'reply_json',
@@ -95,54 +92,26 @@ export function assertBuildQualified(build, allowlist) {
   }
 }
 
-/**
- * Read-only drift guard, not a billing estimator. The confined native-local
- * centrally admitted account and router-owned fail-closed policy are the cost
- * boundary, so every field below is a cost-relevant invariant.
- */
+/** The central router owns candidate eligibility, cost admission and task-fit selection. */
 export function assertRoutePolicy(snapshot) {
   const c = snapshot?.combo;
-  const target = c?.models?.[0];
-  const local = snapshot?.localConnection;
+  const validProviders = values => Array.isArray(values) && values.length > 0 &&
+    values.every(value => typeof value === 'string' && /^[a-z0-9_-]{1,100}$/i.test(value)) &&
+    new Set(values).size === values.length;
   if (
-    c?.id !== COMBO_ID ||
-    c.autoConfig !== undefined ||
-    c.config?.auto !== undefined ||
-    c?.name !== SANDBOX_ROUTE ||
-    c?.strategy !== 'auto' ||
-    !Array.isArray(c.models) ||
-    c.models.length !== 1 ||
-    target?.kind !== 'model' ||
-    target?.model !== SANDBOX_LOCAL_MODEL ||
-    target?.providerId !== 'ollama-local' ||
-    target?.connectionId !== SANDBOX_LOCAL_CONNECTION ||
-    !Array.isArray(c.allowedProviders) ||
-    c.allowedProviders.length !== 1 ||
-    c.allowedProviders[0] !== 'ollama-local' ||
-    c.context_length !== 131072 ||
-    c.config?.selectionPolicy !== 'fit-first-free' ||
-    c.config?.localFallbackPolicy !== 'last' ||
-    !Array.isArray(c.config?.zeroAdditionalCostProviders) ||
-    c.config.zeroAdditionalCostProviders.length !== 1 ||
-    c.config.zeroAdditionalCostProviders[0] !== 'ollama-local' ||
-    c.config?.hostedTrialUsage !== undefined ||
+    c?.id !== COMBO_ID || c?.name !== SANDBOX_ROUTE || c?.strategy !== 'auto' ||
+    c.autoConfig !== undefined || c.config?.auto !== undefined ||
+    !Array.isArray(c.models) || c.models.length !== 0 ||
+    (c.allowedProviders != null && !validProviders(c.allowedProviders)) ||
+    (c.context_length != null && (!Number.isInteger(c.context_length) || c.context_length <= 0)) ||
+    c.config?.selectionPolicy !== 'fit-first-free' || c.config?.localFallbackPolicy !== 'last' ||
+    !validProviders(c.config?.zeroAdditionalCostProviders) ||
+    ![undefined, 'prototype-development'].includes(c.config?.hostedTrialUsage) ||
     c.config?.finalLocalFallbackModel !== undefined ||
-    c.config?.compatFilterFailOpen !== false ||
-    c.config?.explorationRate !== 0 ||
+    c.config?.compatFilterFailOpen !== false || c.config?.explorationRate !== 0 ||
     c.config?.budgetFallback !== 'strict' ||
-    c.config?.maxRetries !== 0 ||
-    c.config?.maxSetRetries !== 0 ||
-    c.config?.hedging !== false ||
-    local?.id !== SANDBOX_LOCAL_CONNECTION ||
-    local?.provider !== 'ollama-local' ||
-    local?.is_active !== 1 ||
-    local?.base_url !== 'http://127.0.0.1:11434/v1' ||
-    ![null, 'openai'].includes(local?.target_format) ||
-    snapshot.globalFallback ||
-    snapshot.routingOverrides !== 0
-  ) {
-    throw new SandboxReplyError('gateway_policy');
-  }
+    snapshot.globalFallback || snapshot.routingOverrides !== 0
+  ) throw new SandboxReplyError('gateway_policy');
 }
 
 export function parseGatewayToken(text) {
@@ -158,10 +127,6 @@ export function parseGatewayToken(text) {
 
 const POLICY_SQL = `SELECT json_object(
  'combo',json((SELECT data FROM combos WHERE name='${SANDBOX_ROUTE}')),
- 'localConnection',json((SELECT json_object('id',id,'provider',provider,'is_active',is_active,
-  'base_url',json_extract(provider_specific_data,'$.baseUrl'),
-  'target_format',json_extract(provider_specific_data,'$.targetFormat'))
-  FROM provider_connections WHERE id='${SANDBOX_LOCAL_CONNECTION}')),
  'globalFallback',coalesce((SELECT value FROM key_value WHERE namespace='settings' AND key='globalFallbackModel'),''),
  'routingOverrides',(SELECT count(*) FROM reasoning_routing_rules)+(SELECT count(*) FROM middleware_hooks)+
   (SELECT count(*) FROM key_value WHERE namespace='settings' AND key='taskRouting' AND json_extract(value,'$.enabled')=1)
@@ -199,12 +164,14 @@ export function authorizeGateway() {
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900 } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | undefined} */ (undefined) } = {},
 ) {
   if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
     throw new SandboxReplyError('gateway_config');
   }
   if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
+  if (jsonSchema !== undefined && (!jsonSchema || typeof jsonSchema !== 'object' || Array.isArray(jsonSchema))) throw new SandboxReplyError('gateway_config');
+  if (reasoningEffort !== undefined && reasoningEffort !== 'low') throw new SandboxReplyError('gateway_config');
 
   const policyStart = performance.now();
   let token;
@@ -224,20 +191,22 @@ export async function requestSandboxLLM(
     signal,
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': token,
-      'anthropic-version': '2023-06-01',
-      'x-headroom-base-url': 'http://127.0.0.1:20128',
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({
       model: SANDBOX_ROUTE,
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
-      // Existing Claude→OpenAI translation maps this to Ollama's supported
-      // reasoning_effort:none, reserving the bounded output for the reply.
-      output_config: { effort: 'none' },
-      system: messages.filter(m => m.role === 'system').map(m => m.content).join('\n'),
-      messages: messages.filter(m => m.role !== 'system'),
+      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'busola_reply', schema: jsonSchema } } }),
+      // Task effort is optional; central routing owns provider/model compatibility.
+      ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
+      // JSON schema is a decoder constraint, not an API tool or thinking request.
+      // System content also records the exact central model/connection profile.
+      messages: [
+        { role: 'system', content: [...messages.filter(m => m.role === 'system').map(m => m.content), SANDBOX_RUNTIME_PROFILE].join('\n\n') },
+        ...messages.filter(m => m.role !== 'system'),
+      ],
     }),
   })
     .catch(() => {
@@ -250,8 +219,9 @@ export async function requestSandboxLLM(
     throw new SandboxReplyError('gateway_unavailable', { kind: 'http', status: response.status });
   }
   // Defense in depth only: a response check cannot prevent an upstream charge.
-  const provider = response.headers.get('x-omniroute-provider');
-  if (provider !== 'ollama-local') {
+  const provider = response.headers.get('x-omniroute-provider') || '';
+  // Identity is supplied by the authenticated central router, not an app provider list.
+  if (!/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(provider)) {
     throw new SandboxReplyError('gateway_provider');
   }
 
@@ -265,28 +235,45 @@ export async function requestSandboxLLM(
     .finally(() => recordSandboxPhase('bodyMs', bodyStart));
 
   const validationStart = performance.now();
+  const message = result?.choices?.[0]?.message;
   if (
-    result?.stop_reason !== 'end_turn' ||
-    !Array.isArray(result.content) ||
-    !result.content.length ||
-    result.content.some(
-      block =>
-        !block ||
-        !['text', 'thinking', 'redacted_thinking'].includes(block.type) ||
-        (block.type === 'text' && typeof block.text !== 'string'),
-    )
+    !Array.isArray(result?.choices) || result.choices.length !== 1 ||
+    result.choices[0]?.finish_reason !== 'stop' ||
+    message?.role !== 'assistant' || typeof message.content !== 'string' ||
+    (message.tool_calls !== undefined && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+    message.function_call !== undefined
   ) {
     throw new SandboxReplyError('gateway_shape');
   }
-  // Reasoning metadata is ignored completely: never spoken, logged, persisted
-  // or fed back. Tool and unknown blocks remain rejected.
-  const content = result.content.filter(block => block.type === 'text').map(block => block.text).join(' ').trim();
+  // Reasoning metadata is never spoken, logged, persisted or fed back.
+  const content = message.content.trim();
   if (!content) throw new SandboxReplyError('gateway_shape');
 
   const upstreamId = response.headers.get('x-omniroute-request-id');
-  const model = response.headers.get('x-omniroute-model') || result.model;
-  // Canonical short names for log/observability; provider is returned to caller.
-  const canonicalProvider = provider;
+  const headerModel = response.headers.get('x-omniroute-model');
+  const providerAlias = { 'ollama-local': 'ollama', gh: 'github', cc: 'claude', cx: 'codex' };
+  const canonicalProvider = providerAlias[provider] || provider;
+  const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
+  const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(value) ? value : undefined;
+  const headerIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
+  const bodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
+  if ((headerModel !== null && !headerIdentity) || (result.model !== undefined && !bodyIdentity) ||
+      (!headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
+  let model = headerIdentity || bodyIdentity;
+  if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
+    const withoutTransportPrefix = value => {
+      const slash = value.indexOf('/');
+      return slash > 0 && providerPrefixes.has(value.slice(0, slash)) ? value.slice(slash + 1) || undefined : undefined;
+    };
+    const headerSuffix = withoutTransportPrefix(headerIdentity);
+    const bodySuffix = withoutTransportPrefix(bodyIdentity);
+    // Preserve native namespaces (for example nvidia/nemotron). Only reconcile
+    // an extra known transport prefix when the two supplied identities differ.
+    if (headerSuffix === bodyIdentity) model = bodyIdentity;
+    else if (bodySuffix === headerIdentity) model = headerIdentity;
+    else if (headerSuffix && bodySuffix && headerSuffix === bodySuffix) model = headerSuffix;
+    else throw new SandboxReplyError('gateway_model');
+  }
   recordSandboxPhase('gatewayValidationMs', validationStart);
   console.info(
     JSON.stringify({
@@ -298,7 +285,7 @@ export async function requestSandboxLLM(
       appRequestId: sandboxRequestId(),
     }),
   );
-  return { content, provider: canonicalProvider };
+  return { content, provider: canonicalProvider, model, route: SANDBOX_ROUTE, requestId: upstreamId || undefined };
 }
 
 /** Accept the two observed serialization styles, never extract JSON from prose. */

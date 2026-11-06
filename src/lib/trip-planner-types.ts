@@ -8,7 +8,19 @@ export interface PlannerBrief {
   categories?: PlannerKind[]; noExtras?: boolean; preferences?: string[];
 }
 export type PlannerBasis = 'party_total' | 'roundtrip_per_person' | 'oneway_per_person' | 'per_room_night' | 'per_person' | 'transfer_oneway_per_person' | 'transfer_oneway_party' | 'unknown';
+/** Server-verified citations from AI interpretation of actually retrieved public pages. */
+export interface PlannerSemanticProof {
+  contract:'public-source-semantics-v1';sourceUrl:string;productUrl:string;observedAt:string;
+  priceRole:'base_product';basis:PlannerBasis;amount:number;currency:string;
+  conversion?:{originalAmount:number;originalCurrency:string;targetCurrency:string;rate:number;date:string;sourceUrl:string};
+  components?:PlannerSemanticProof[];
+  calculation?:{operation:'sum_one_way_fares';amount:number;currency:string};
+  facts?:{tag:string;quote:string}[];
+  productQuote:string;priceQuote:string;unitQuote:string;applicabilityQuote:string;
+  readerProvider?:string;readerModel?:string;
+}
 export interface PlannerOffer {
+  semanticProof?:PlannerSemanticProof;
   id: string; kind: PlannerKind; title: string; url: string; observedAt: string;
   amount: number | null; currency: string | null; basis: PlannerBasis;
   /** Date/party match relates only to a public price; none of these represent booking confirmation. */

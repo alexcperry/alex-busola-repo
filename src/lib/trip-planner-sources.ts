@@ -4,7 +4,7 @@ import { directTripPage } from './trip-planner-public-read';
 import { readPlannerPage } from './planner-browser';
 import { publicWebUrl, readPublicBrowserPage, scrapePublicPage, searchPublicPages, type PublicPage, type PublicSearchRow } from './firecrawl-page';
 import { explicitAmount, extractWebPrices } from './web-price-evidence';
-import type { PlannerBasis, PlannerKind, PlannerOffer } from './trip-planner-types';
+import type { PlannerBasis, PlannerKind, PlannerOffer, PlannerSemanticProof } from './trip-planner-types';
 
 export interface TripSourceInput {
   origin: string; destination: string; startDate: string; endDate: string; travelers: number;
@@ -16,11 +16,12 @@ export interface TripSourceOption {
   match: 'dated'|'advertised'|'unpriced'; assumptions: string[]; evidenceText: string; fromPrice: boolean;
   cabin?: 'economy'|'business'; tags: string[]; relatedUrls?: string[];
   originalPrice?: {amount:number; currency:string; rate:number; date:string; sourceUrl:string};
-  fare?: PlannerOffer['fare'];
+  fare?: PlannerOffer['fare']; semanticProof?:PlannerSemanticProof;
 }
 export interface SourceTrace {kind: PlannerKind; phase:'search'|'read'|'direct'|'browser'|'conversion'|'reuse'; url?:string; query?:string; elapsedMs:number; outcome:string}
 export interface TripSourceReport {components:Record<PlannerKind,TripSourceOption[]>;traces:SourceTrace[];elapsedMs:number;cached:boolean}
-type Transport = { search:typeof searchPublicPages; read:typeof scrapePublicPage; browser:typeof readPublicBrowserPage; fx:typeof euroRates };
+type SemanticReader=(x:import('./trip-planner-extract').PlannerBatchInput)=>Promise<TripSourceOption[]>;
+type Transport = { search:typeof searchPublicPages; read:typeof scrapePublicPage; browser:typeof readPublicBrowserPage; fx:typeof euroRates;semantic?:SemanticReader };
 const categories = ['flight','stay','transfer','activity'] as const;
 const cat = {flight:'flight', stay:'hotel', transfer:'transfer', activity:'activity'} as const;
 const safe = (s:string) => s.replace(/[\r\n]/g,' ').replace(/(?:-?site|inurl|allinurl|intitle|allintitle|filetype)\s*:\s*\S+/gi,'').slice(0,120).trim();
@@ -231,7 +232,7 @@ async function euroRates(signal:AbortSignal):Promise<{date:string;rates:Record<s
     return {date,rates};
   } catch{return null;}
 }
-const transport:Transport={search:searchPublicPages,read:scrapePublicPage,browser:readPublicBrowserPage,fx:euroRates};
+const transport:Transport={search:searchPublicPages,read:scrapePublicPage,browser:readPublicBrowserPage,fx:euroRates,semantic:async x=>(await import('./trip-planner-extract')).extractPlannerBatchOffers(x)};
 export function normalizedPreferenceHints(preferences?:string[]):string[] {return categories.map(k=>lookupHints({preferences},k));}
 let activeWebCalls=0;
 const webWaiting:Array<()=>void>=[];
@@ -282,10 +283,12 @@ function pairFlights(i:TripSourceInput,rows:TripSourceOption[],reverse:TripSourc
   const pairs:TripSourceOption[]=[];
   for(const go of rows.filter(x=>x.basis==='oneway_per_person'&&!x.tags.includes('inbound'))){
     for(const back of reverse.filter(x=>x.basis==='oneway_per_person')){
+      if((i.children??0)>0&&(go.match!=='dated'||back.match!=='dated'))continue;
       if(!go.unitPrice||!back.unitPrice||!go.currency||go.currency!==back.currency||go.cabin!==back.cabin||go.url===back.url)continue;
       const price=money(go.unitPrice+back.unitPrice);
       pairs.push({...go,title:`${i.origin} → ${i.destination} and return · two one-way fares`,basis:'roundtrip_per_person',match:'advertised',unitPrice:price,quantity:i.travelers,estimatedTotal:money(price*i.travelers),relatedUrls:[back.url],fromPrice:go.fromPrice||back.fromPrice,
-        assumptions:[`Outbound: ${go.title}, ${go.currency} ${go.unitPrice} per passenger. Return: ${back.title}, ${back.currency} ${back.unitPrice} per passenger. These are separate advertised fares, not a through ticket or confirmed dates.`],evidenceText:`Outbound: ${go.evidenceText} • Return: ${back.evidenceText}`,tags:unique([...go.tags,'separate one-way fares'])});
+        semanticProof:go.semanticProof&&back.semanticProof?{...go.semanticProof,basis:'roundtrip_per_person',amount:price,currency:go.currency,components:[go.semanticProof,back.semanticProof],calculation:{operation:'sum_one_way_fares',amount:price,currency:go.currency}}:undefined,
+        originalPrice:undefined,assumptions:unique([...go.assumptions,...back.assumptions,`Outbound: ${go.title}, ${go.currency} ${go.unitPrice} per passenger. Return: ${back.title}, ${back.currency} ${back.unitPrice} per passenger. These are separate advertised fares, not a through ticket or confirmed dates.`]),evidenceText:`Outbound: ${go.evidenceText} • Return: ${back.evidenceText}`,tags:unique([...go.tags,'separate one-way fares'])});
     }
   }
   return pairs;
@@ -298,7 +301,7 @@ async function publicHtmlDiscovery(query:string,signal:AbortSignal):Promise<Publ
   }return rows;
 }
 const reportCache=new Map<string,{at:number;report:TripSourceReport}>();
-export async function sourceTripComponents(input:TripSourceInput,options:{signal?:AbortSignal;currency?:string;forceRefresh?:boolean}={}, deps:Transport=transport):Promise<TripSourceReport>{
+export async function sourceTripComponents(input:TripSourceInput,options:{signal?:AbortSignal;currency?:string;forceRefresh?:boolean;semanticReader?:SemanticReader}={}, deps:Transport=transport):Promise<TripSourceReport>{
   const began=performance.now(), components:TripSourceReport['components']={flight:[],stay:[],transfer:[],activity:[]}, traces:SourceTrace[]=[];
   if(((!input.categories?.length||input.categories.includes('flight'))&&!input.origin?.trim())||!input.destination?.trim()||!dateOK(input.startDate)||!dateOK(input.endDate)||nights(input)<1||nights(input)>365||!Number.isInteger(input.travelers)||input.travelers<1||input.travelers>60)throw new Error('Trip sourcing requires a route, valid stay dates, and traveler count.');
   const i={...input,origin:safe(input.origin??''),destination:safe(input.destination),currency:cur(options.currency??input.currency)};
@@ -306,9 +309,14 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const previous=deps===transport?reportCache.get(key):null;
   if(options.signal?.aborted)throw options.signal.reason;
   if(!options.forceRefresh&&previous&&Date.now()-previous.at<240_000)return {...previous.report,cached:true,elapsedMs:Math.round(performance.now()-began),traces:[...previous.report.traces,{kind:'flight',phase:'reuse',elapsedMs:0,outcome:'Reused the same route, dates, party, currency and interests within four minutes; original observation timestamps retained.'}]};
-  const deadline=AbortSignal.timeout(34_000);const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
+  const deadline=AbortSignal.timeout(25_000);const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
   const readCache=new Map<string,Promise<Awaited<ReturnType<typeof scrapePublicPage>>>>(); const httpCache=new Map<string,Promise<PublicPage|null>>();
-  let browserReads=0,modelRead=false;const localKinds=new Set<PlannerKind>();
+  let browserReads=0;const localKinds=new Set<PlannerKind>();
+  const pages=new Map<string,{page:PublicPage;kinds:Set<PlannerKind>;lanes:Set<string>;priority:number}>();
+  const remember=(page:PublicPage,l:Lane,priority=0)=>{const lane=l.kind+':'+(l.reverse?'inbound':l.cabin==='business'?'business':'outbound'),prior=pages.get(page.url);if(prior){prior.kinds.add(l.kind);prior.lanes.add(lane);prior.priority=Math.max(prior.priority,priority);}else pages.set(page.url,{page,kinds:new Set([l.kind]),lanes:new Set([lane]),priority});};
+  // Fetch conversion evidence in parallel with public retrieval; semantic interpretation gets its own deadline.
+  const fxSignal=AbortSignal.any([options.signal??new AbortController().signal,AbortSignal.timeout(3200)]);
+  const fxTask=deps.fx(fxSignal).catch(()=>null);
   async function lane(l:Lane):Promise<TripSourceOption[]>{
     if(signal.aborted)return [];
     const query=deps===transport&&l.kind==='stay'?`${i.destination} hotel rooms official "from" "per night" double room`:deps===transport&&l.kind==='activity'&&wordsFood.test(interest(i))?`${i.destination} "food tour" operator official price per person adults ${i.currency}`:buildTripSourceQuery(i,l),start=performance.now();
@@ -323,25 +331,25 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     async function read(r:PublicSearchRow,mayBrowser:boolean,directOnly=false):Promise<TripSourceOption[]>{
       if(signal.aborted)return [];
       const t=performance.now();
-      if(deps===transport){let net=httpCache.get(r.url);if(!net){net=directTripPage(r.url,signal);httpCache.set(r.url,net);}const actual=await net;let direct=actual?qualifyTripPage(i,l,actual):[];
+      if(deps===transport){let net=httpCache.get(r.url);if(!net){net=directTripPage(r.url,signal);httpCache.set(r.url,net);}const actual=await net;if(actual)remember(actual,l,rankHit(i,l,r));let direct=actual?qualifyTripPage(i,l,actual):[];
         traces.push({kind:l.kind,phase:'direct',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:actual?`${direct.length} priced options on ${actual.title.slice(0,90)}`:'No admissible public HTML'});
         if(direct.some(v=>v.estimatedTotal!==null))return direct;
         if(actual&&l.kind==='transfer'&&/metro|airport|aeroport|transit/i.test(new URL(actual.url).hostname)){
           const destHost=new URL(actual.url).hostname.replace(/^www\./,'');const ds=publicLinks(actual).filter(x=>x.url!==actual.url&&/airport|aeroporto|aeropuerto/i.test(x.label+' '+new URL(x.url).pathname)&&new URL(x.url).hostname.replace(/^www\./,'')===destHost).sort((a,b)=>Number(/metro.*airport|airport.*metro/i.test(b.url+b.label))-Number(/metro.*airport|airport.*metro/i.test(a.url+a.label))).slice(0,2);
-          const linked=await Promise.all(ds.map(async x=>{let t=httpCache.get(x.url);if(!t){t=directTripPage(x.url,signal);httpCache.set(x.url,t);}const page=await t,found=page?qualifyTripPage(i,l,page):[];traces.push({kind:l.kind,phase:'direct',url:x.url,elapsedMs:Math.round(performance.now()-start),outcome:`${found.length} priced options from linked operator airport page`});return found;}));direct=linked.flat();if(direct.some(v=>v.estimatedTotal!==null))return direct;
+          const linked=await Promise.all(ds.map(async x=>{let t=httpCache.get(x.url);if(!t){t=directTripPage(x.url,signal);httpCache.set(x.url,t);}const page=await t;if(page)remember(page,l,rankHit(i,l,r)+2);const found=page?qualifyTripPage(i,l,page):[];traces.push({kind:l.kind,phase:'direct',url:x.url,elapsedMs:Math.round(performance.now()-start),outcome:`${found.length} priced options from linked operator airport page`});return found;}));direct=linked.flat();if(direct.some(v=>v.estimatedTotal!==null))return direct;
         }
-        if(!directOnly&&actual&&l.kind==='stay'&&!modelRead&&!editorialOrStale(actual.title,actual.url)&&/[€£]|\bEUR\b/i.test(actual.markdown)&&performance.now()-began<20000){modelRead=true;const md=performance.now();try{const rows=await (await import('./trip-planner-extract')).extractPlannerPageOffers({input:i,kind:l.kind,page:actual,signal,reverse:l.reverse,cabin:l.cabin});traces.push({kind:l.kind,phase:'read',url:actual.url,elapsedMs:Math.round(performance.now()-md),outcome:`${rows.length} verified semantic candidates`});if(rows.some(v=>v.estimatedTotal!==null))return rows;}catch{traces.push({kind:l.kind,phase:'read',url:actual.url,elapsedMs:Math.round(performance.now()-md),outcome:'Semantic price reader unavailable; deterministic readers continue.'});}}
+
 
         // A full, readable page has already been inspected: don't scrape the same HTML again or spend a browser slot on it.
         if(directOnly||actual&&actual.markdown.trim().length>1000&&!/enable javascript|turn on javascript|loading availability/i.test(actual.markdown.slice(0,450)))return direct;
-        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});const parsed=br.ok?qualifyTripPage(i,l,br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from local browser`:br.code});if(br.ok)return parsed;}
+        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});if(br.ok)remember(br.page,l,rankHit(i,l,r));const parsed=br.ok?qualifyTripPage(i,l,br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from local browser`:br.code});if(br.ok)return parsed;}
       }
       let task=readCache.get(r.url);if(!task){task=withinWebLimit(signal,()=>deps.read(r.url,{signal,timeoutMs:6200}));readCache.set(r.url,task);}
-      const out=await task;let rows=out.ok?qualifyTripPage(i,l,out.page):[];
+      const out=await task;if(out.ok)remember(out.page,l,rankHit(i,l,r));let rows=out.ok?qualifyTripPage(i,l,out.page):[];
       traces.push({kind:l.kind,phase:'read',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:out.ok?`${rows.length} priced options`:out.code});
-      if(!rows.some(v=>v.quantity!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok)rows=[...rows,...qualifyTripPage(i,l,br.page)];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from local browser`:br.code});}
+      if(!rows.some(v=>v.quantity!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...qualifyTripPage(i,l,br.page)];}traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from local browser`:br.code});}
       if(!rows.some(v=>v.quantity!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted){
-        browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok)rows=[...rows,...qualifyTripPage(i,l,br.page)];
+        browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...qualifyTripPage(i,l,br.page)];}
         traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-bt),outcome:br.ok?`${rows.length} priced options`:br.code});
       }
       return rows;
@@ -349,7 +357,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     const extra=deps===transport&&!l.reverse?(async()=>{const q=l.kind==='stay'?buildTripSourceQuery(i,l):alternateQuery(i,l);const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6500}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} additional source candidates`:x.code});return x.ok?x.results:[];})():Promise.resolve([] as PublicSearchRow[]);
     const targeted=deps===transport&&(l.kind==='stay'||l.kind==='transfer')?(async()=>{const q=l.kind==='stay'?`${i.destination} hotel guesthouse official double room "from" "per night" ${i.currency}`: `${i.destination} by metro from the airport official metro contactless price per journey`;const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6000}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} targeted source candidates`:x.code});return x.ok?x.results:await publicHtmlDiscovery(q,signal);})():Promise.resolve([] as PublicSearchRow[]);
     const extraRows=(await Promise.all([extra,targeted])).flat(); const uniqRows=new Map([...ordered,...extraRows.filter(r=>publicWebUrl(r.url))].map(r=>[r.url,r]));
-    ordered.splice(0,ordered.length,...[...uniqRows.values()].filter(r=>!editorialOrStale(r.title,r.url)).sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a)));
+    ordered.splice(0,ordered.length,...[...uniqRows.values()].sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a)));
     // Read a diverse set directly in the first wave. Don't hold operator sources behind paid scrape retries for blocked aggregators.
     let rows:TripSourceOption[]=[]; const recover=async(p:Promise<TripSourceOption[]>)=>{try{return await p;}catch{return [];}};
     if(deps===transport){
@@ -367,25 +375,42 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     return [...rows,...ranked.slice(0,2).map(discovery)];
   }
   const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
-  const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'business'}]:[{kind:k}]);
-  const tasks=jobs.map(async l=>{
-    try{const data=await lane(l);if(l.kind==='flight'&&l.cabin==='economy'&&!data.some(r=>r.basis==='roundtrip_per_person')&&data.some(r=>r.basis==='oneway_per_person')&&performance.now()-began<22000){
-      const inbound=await lane({kind:'flight',reverse:true});return [...pairFlights(i,data,inbound),...data];
-    }return data;}
-    catch(e){if(options.signal?.aborted)throw e;traces.push({kind:l.kind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Public lookup incomplete'});return [];}
-  });
+  const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'economy',reverse:true},{kind:'flight',cabin:'business'}]:[{kind:k}]);
+  const tasks=jobs.map(async l=>{try{return await lane(l);}catch(e){if(options.signal?.aborted)throw e;traces.push({kind:l.kind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Public lookup incomplete'});return [];}});
   const completed=await Promise.all(tasks);if(options.signal?.aborted)throw options.signal.reason;
-  completed.forEach((rows,ix)=>components[jobs[ix].kind].push(...rows));
+  // Regex outputs are discovery hints only. Neither their prices nor their unit guesses enter inventory.
+  const asDiscovery=(row:TripSourceOption):TripSourceOption=>({...row,unitPrice:null,currency:null,basis:'unknown',quantity:null,estimatedTotal:null,match:'unpriced',fromPrice:false,fare:undefined,semanticProof:undefined,assumptions:['Public discovery link; no semantic product/price evidence has been accepted.'],evidenceText:''});
+  completed.forEach((rows,ix)=>components[jobs[ix].kind].push(...rows.map(asDiscovery)));
+  const rankedPages=[...pages.values()].sort((a,b)=>b.priority-a.priority);
+  const selected:typeof rankedPages=[];
+  for(const kind of wanted){
+    if(kind==='flight')for(const lane of ['flight:outbound','flight:inbound','flight:business']){const row=rankedPages.find(p=>p.lanes.has(lane));if(row&&!selected.includes(row))selected.push(row);}
+    else for(const row of rankedPages.filter(p=>p.kinds.has(kind)).slice(0,2))if(!selected.includes(row))selected.push(row);
+  }
+  for(const row of rankedPages)if(selected.length<10&&!selected.includes(row))selected.push(row);
+  const batchPages=selected.slice(0,10).map(p=>({page:p.page,kinds:[...p.kinds]}));
+  const semanticReader=options.semanticReader??deps.semantic;
+  if(semanticReader&&batchPages.length){
+    const start=performance.now();let semantic:TripSourceOption[]=[];
+    try{semantic=await semanticReader({input:i,pages:batchPages,signal:options.signal??new AbortController().signal});}catch(error){if(options.signal?.aborted)throw error;}
+    const proven=semantic.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product');
+    for(const row of proven)if(wanted.includes(row.component))components[row.component].push(row);
+    for(const kind of wanted)traces.push({kind,phase:'read',elapsedMs:Math.round(performance.now()-start),outcome:`${proven.filter(row=>row.component===kind).length} semantically verified base product rates from one shared central AI batch; absent components remain unpriced.`});
+  }
   const all=Object.values(components).flat();
-  if(all.some(v=>v.unitPrice&&v.currency!==i.currency)&&!signal.aborted){
-    const ft=performance.now(),fx=await deps.fx(signal);traces.push({kind:'flight',phase:'conversion',url:ecbUrl,elapsedMs:Math.round(performance.now()-ft),outcome:fx?`ECB reference rates ${fx.date}`:'No current ECB exchange rate; original currencies retained.'});
+  if(all.some(v=>v.unitPrice&&v.currency!==i.currency)&&!options.signal?.aborted){
+    const ft=performance.now(),fx=await fxTask;traces.push({kind:'flight',phase:'conversion',url:ecbUrl,elapsedMs:Math.round(performance.now()-ft),outcome:fx?`ECB reference rates ${fx.date}`:'No current ECB exchange rate; original currencies retained.'});
     if(fx)for(const v of all){
       if(!v.currency||v.currency===i.currency||v.unitPrice===null||!fx.rates[i.currency]||!fx.rates[v.currency])continue;
       const rate=fx.rates[i.currency]/fx.rates[v.currency],original=v.unitPrice;v.originalPrice={amount:original,currency:v.currency,rate,date:fx.date,sourceUrl:ecbUrl};
+      if(v.semanticProof)v.semanticProof={...v.semanticProof,conversion:{originalAmount:original,originalCurrency:v.currency,targetCurrency:i.currency,rate,date:fx.date,sourceUrl:ecbUrl}};
       v.assumptions.push(`Source ${v.currency} ${original}; converted at ECB reference ${rate.toFixed(6)} ${i.currency}/${v.currency} (${fx.date}; ${ecbUrl}). Card charges and later rate changes excluded.`);
       v.unitPrice=money(original*rate);v.currency=i.currency;if(v.quantity!==null)v.estimatedTotal=money(v.unitPrice*v.quantity);
     }
   }
+  // Combine only after any original currencies have been converted by the same evidenced FX tool.
+  const sourcedFlights=components.flight.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1');
+  components.flight.push(...pairFlights(i,sourcedFlights.filter(row=>row.tags.includes('outbound')),sourcedFlights.filter(row=>row.tags.includes('inbound'))));
   for(const k of categories){
     const sorted=[...new Map(components[k].map(v=>[priceIdentity(v),v])).values()].sort((a,b)=>Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
     // Keep distinct economy/business alternatives even when one category returns many public rate cards.
@@ -396,4 +421,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   if(deps===transport&&wanted.every(k=>components[k].some(v=>v.estimatedTotal!==null))){reportCache.set(key,{at:Date.now(),report});if(reportCache.size>60)reportCache.delete(reportCache.keys().next().value!);}
   return report;
 }
-export function toPlannerOffers(report:TripSourceReport):PlannerOffer[]{return Object.values(report.components).flat().map(v=>({id:createHash('sha256').update(priceIdentity(v)).digest('hex').slice(0,22),kind:v.component,title:v.title,url:v.url,observedAt:v.observedAt,amount:v.unitPrice,currency:v.currency,basis:v.basis,matched:v.match==='dated',fromPrice:v.fromPrice,note:[...v.assumptions,...(v.evidenceText?[`Source: ${v.evidenceText}`]:[])].join(' '),tags:v.tags,fare:v.fare,relatedUrls:v.relatedUrls}));}
+export function toPlannerOffers(report:TripSourceReport):PlannerOffer[]{return Object.values(report.components).flat().map(v=>{
+  const admitted=v.semanticProof?.contract==='public-source-semantics-v1'&&v.semanticProof.priceRole==='base_product';
+  return {id:createHash('sha256').update(priceIdentity(v)).digest('hex').slice(0,22),kind:v.component,title:v.title,url:v.url,observedAt:v.observedAt,amount:admitted?v.unitPrice:null,currency:admitted?v.currency:null,basis:admitted?v.basis:'unknown',matched:admitted&&v.match==='dated',fromPrice:admitted&&v.fromPrice,note:[...v.assumptions,...(admitted&&v.evidenceText?[`Source: ${v.evidenceText}`]:[])].join(' '),tags:v.tags,fare:admitted?v.fare:undefined,relatedUrls:v.relatedUrls,...admitted?{semanticProof:v.semanticProof}:{}};
+});}

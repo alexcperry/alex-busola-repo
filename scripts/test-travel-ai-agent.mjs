@@ -6,7 +6,7 @@ function load(name){if(cache.has(name))return cache.get(name);const exports={};c
 const {decideTravelTurn,recommendTravelPlan,renderTravelReply,emptyAITravelBrief}=load('travel-ai-agent');
 const {plannerLine}=load('trip-planner-plan');
 const signal=()=>new AbortController().signal;
-const model=value=>async()=>({content:JSON.stringify(value),provider:'offline-injected-model'});
+const model=value=>async()=>({content:JSON.stringify({...('action' in value?{budgetChange:null}:{}),...value}),provider:'offline-injected-model'});
 const msg=content=>({role:'user',content});
 const brief={origin:'Zurich',destination:'Porto',startDate:'2027-05-14',endDate:'2027-05-17',adults:2,children:0,rooms:1,budget:1800,currency:'EUR',interests:['food tour'],pinnedInterests:[],preferences:['quiet room']};
 const offer=(id,kind,amount,basis,note='Published source evidence')=>({id,kind,title:id,url:'https://supplier.example.org/'+id,observedAt:'2026-11-06T14:00:00Z',amount,currency:'EUR',basis,matched:false,fromPrice:true,note,tags:kind==='activity'?['food tour']:[]});
@@ -14,7 +14,7 @@ const offers=[offer('flight-a','flight',160,'roundtrip_per_person'),offer('quiet
 const selection={offerIds:{flight:'flight-a',stay:'quiet-hotel',transfer:'metro-a',activity:'food-a'},days:[{date:'2027-05-14',description:'Arrive and settle into the hotel.',offerIds:['flight-a','quiet-hotel']},{date:'2027-05-15',description:'Take the sourced food tour; exact start time still needs checking.',offerIds:['food-a']},{date:'2027-05-16',description:'Keep a relaxed day free for exploring.'},{date:'2027-05-17',description:'Return to the airport before flying home.',offerIds:['metro-a','flight-a']}],rationale:'The quieter room suits your preference while protecting the food tour.',reply:'I would choose the quieter hotel and keep your food tour on a full day. The estimated total is {{trip_total}}, leaving {{remaining}}.'};
 test('the model chooses the question and updates only traveler-evidenced fields',async()=>{
  let sent;const reply='Would you like a lively base or somewhere peaceful to return to?';
- const r=await decideTravelTurn({messages:[msg('We would love to go to Porto.')],signal:signal(),runModel:async m=>{sent=m;return {content:JSON.stringify({action:'ask',briefPatch:{destination:'Porto'},evidence:{destination:'go to Porto'},notes:['Destination: Porto'],reply,reason:'Understanding the atmosphere you want will help shape the trip.',keepOfferIds:[]}),provider:'offline-injected-model'};}});
+ const r=await decideTravelTurn({messages:[msg('We would love to go to Porto.')],signal:signal(),runModel:async m=>{sent=m;return {content:JSON.stringify({action:'ask',budgetChange:null,briefPatch:{destination:'Porto'},evidence:{destination:'go to Porto'},notes:['Destination: Porto'],reply,reason:'Understanding the atmosphere you want will help shape the trip.',keepOfferIds:[]}),provider:'offline-injected-model'};}});
  assert.equal(r.action,'ask');assert.equal(r.reply,reply);assert.equal(r.brief.destination,'Porto');assert.equal(r.brief.origin,null);assert.equal(r.provider,'offline-injected-model');assert.ok(sent[0].content.includes('You decide what to say'));assert.ok(sent[1].content.includes('travelerHistory'));
 });
 test('relative budget arithmetic is executed once over saved memory; unchanged fields remain',async()=>{
@@ -52,16 +52,183 @@ test('only actual tool totals populate the model’s natural language placeholde
  const rendered=renderTravelReply(selection.reply,plan,brief,2050);assert.ok(rendered.includes('€878.00'));assert.ok(rendered.includes('€922.00'));assert.ok(!rendered.includes('{{'));
  const partial=renderTravelReply('Your total is {{trip_total}}.',{...plan,complete:false},brief);assert.ok(partial.includes('not yet priced'));assert.ok(!partial.includes('€878'));
 });
-test('grounded follow-ups may quote fresh saved prices; expired prices require historical wording or a new lookup',async()=>{
+test('grounded follow-ups use tool placeholders; expired prices require historical wording or a new lookup',async()=>{
  const lines=offers.filter(o=>o.id!=='cheapest-hotel').map(o=>plannerLine(brief,o.kind,o));const subtotal=lines.reduce((s,l)=>s+l.total,0);const plan={complete:true,subtotal,remaining:brief.budget-subtotal,currency:'EUR',lines};
  const now=new Date('2026-11-06T15:00:00Z');const savedState={brief,plan,pricesReadAt:now.valueOf()-60_000};
- const answer={action:'answer',briefPatch:{},evidence:{},reply:'The sourced nightly room rate is €140; the whole published-price estimate is {{trip_total}}.',reason:'Answer the question using the saved public-source prices.',notes:[],keepOfferIds:[]};
- const input={messages:[msg('What is the hotel’s nightly rate?')],savedState,now,signal:signal(),runModel:model(answer)};
+ const answer={action:'answer',briefPatch:{},evidence:{},reply:'The published room estimate for your stay is {{stay_total}}; the whole published-price estimate is {{trip_total}}.',reason:'Answer the question using the saved public-source prices.',notes:[],keepOfferIds:[]};
+ const input={messages:[msg('What is the hotel estimate for our stay?')],savedState,now,signal:signal(),runModel:model(answer)};
  assert.equal((await decideTravelTurn(input)).reply,answer.reply);
  const stale={...savedState,pricesReadAt:now.valueOf()-21*60_000};
  await assert.rejects(decideTravelTurn({...input,savedState:stale}),e=>e.code==='model_price_invalid');
  await assert.rejects(decideTravelTurn({...input,savedState:stale,runModel:model({...answer,reply:'The current trip estimate is {{trip_total}}.'})}),e=>e.code==='model_price_invalid');
- const historical='The earlier published room rate was €140 per night; that old quote needs a fresh check.';
+ const historical='The earlier published room estimate was {{stay_total}}; that old quote needs a fresh check.';
  assert.equal((await decideTravelTurn({...input,savedState:stale,runModel:model({...answer,reply:historical})})).reply,historical);
  await assert.rejects(decideTravelTurn({...input,runModel:model({...answer,reply:'The nightly rate is €144.'})}),e=>e.code==='model_price_invalid');
+});
+
+test('upstream failures retain only sanitized diagnostics without leaking provider text',async()=>{
+ const failure=Object.assign(Error('sensitive upstream text'),{code:'gateway_unavailable',diagnostic:{kind:'http',status:503},secret:'never retain'});
+ await assert.rejects(decideTravelTurn({messages:[msg('Hello')],signal:signal(),runModel:async()=>{throw failure;}}),error=>{assert.equal(error.code,'model_unavailable');assert.equal(error.diagnostic.code,'gateway_unavailable');assert.equal(error.diagnostic.kind,'http');assert.equal(error.diagnostic.status,503);assert.ok(!JSON.stringify(error).includes('sensitive'));assert.ok(!JSON.stringify(error).includes('never retain'));return true;});
+});
+
+
+test('literal monetary prose cannot relabel a unit rate or another currency as the trip price',async()=>{
+ const foreign={...offer('foreign-food','activity',42,'per_person'),currency:'GBP'};
+ for(const reply of ['Your entire trip costs €140.','The food tour costs €42.','Your exact-date fare is €160.','Your estimate is 878 EUR.','It costs EUR 878.','Your budget is one thousand euros.','Budget €{{budget}}.','The trip total is 878.']){
+  await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers:[...offers,foreign],signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_price_invalid',reply);
+ }
+ const original=selection.days[0];
+ await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,days:[{...original,description:'Your hotel costs €140.'},...selection.days.slice(1)]})}),e=>e.code==='model_price_invalid');
+ const r=await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,reply:'All 4 calendar days are included. The published-price estimate is {{trip_total}}.'})});
+ assert.match(r.selection.reply,/All 4 calendar days/);
+});
+
+test('advertised unmatched offers cannot become exact-date or confirmed quotes through placeholders',async()=>{
+ for(const reply of ['Your exact-date fare is {{flight_total}}.','Your confirmed trip price is {{trip_total}}.','No worries, your exact-date fare is {{flight_total}}.','These prices are verified for your dates.']){
+  await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_evidence_invalid',reply);
+ }
+ await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale:'The exact room rate fits this trip.'})}),e=>e.code==='model_evidence_invalid');
+ await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,days:selection.days.map((d,i)=>i===1?{...d,description:'The confirmed tour price is {{activity_total}}.'}:d)})}),e=>e.code==='model_evidence_invalid');
+ const reply='These are published starting-price estimates, not exact-date quotes. Your estimate is {{trip_total}}; please confirm dates and final availability with the supplier.';
+ assert.equal((await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,reply})})).selection.reply,reply);
+});
+
+test('brief evidence uses actual quoted strings and reports every malformed field for model feedback',async()=>{
+ const value={action:'ask',briefPatch:{adults:2,interests:['food tour']},evidence:{adults:2,interests:['food tour']},reply:'Which dates would suit you?',reason:'Dates are missing.',notes:[],keepOfferIds:[]};
+ await assert.rejects(decideTravelTurn({messages:[msg('We are two adults and want a food tour.')],signal:signal(),runModel:model(value)}),e=>{assert.equal(e.code,'model_evidence_invalid');assert.ok(e.message.includes('adults, interests'));assert.ok(e.message.includes('STRINGS'));return true;});
+ const accepted=await decideTravelTurn({messages:[msg('We are two adults and want a food tour.')],signal:signal(),runModel:model({...value,evidence:{adults:'two adults',interests:'food tour'}})});assert.equal(accepted.brief.adults,2);
+});
+
+
+test('decision calls carry a typed JSON contract while the model still writes the question and extracts all supplied facts',async()=>{
+ let options;
+ const value={action:'ask',briefPatch:{origin:'Oslo',destination:'Valencia',adults:2},evidence:{origin:'from Oslo',destination:'to Valencia',adults:'two adults'},budgetChange:null,notes:['A calm pace'],reply:'Which dates would you enjoy travelling?',reason:'The route and party are known; dates are missing.',keepOfferIds:[]};
+ const r=await decideTravelTurn({messages:[msg('We are two adults going from Oslo to Valencia.')],signal:signal(),runModel:async(_messages,_signal,supplied)=>{options=supplied;return {content:JSON.stringify(value),provider:'offline-schema-model'};}});
+ assert.equal(r.reply,value.reply);assert.equal(r.brief.origin,'Oslo');assert.equal(r.brief.adults,2);assert.equal(r.brief.startDate,null);
+ const schema=options.jsonSchema;assert.equal(schema.type,'object');assert.equal(schema.additionalProperties,false);
+ assert.ok(schema.required.includes('budgetChange'));assert.ok(schema.required.includes('briefPatch'));assert.equal(schema.properties.evidence,undefined);
+ assert.equal(schema.properties.briefPatch.additionalProperties,false);assert.equal(schema.properties.briefPatch.properties.adults.properties.value.anyOf[0].type,'integer');
+ assert.equal(schema.properties.briefPatch.properties.adults.properties.evidence.type,'integer');assert.equal(schema.properties.briefPatch.properties.interests.properties.evidence.type,'integer');assert.equal(schema.properties.briefPatch.properties.adults.additionalProperties,false);
+ assert.equal(schema.properties.reply.type,'string');assert.equal(schema.properties.reply.enum,undefined,'The contract must leave conversational wording to the model.');
+ await assert.rejects(decideTravelTurn({messages:[msg('We are two adults going from Oslo to Valencia.')],signal:signal(),runModel:async()=>({content:JSON.stringify({...value,budgetChange:undefined}),provider:'offline-schema-model'})}),e=>e.code==='model_output_invalid');
+});
+
+test('recommendation schemas admit actual source IDs for the requested components and actual trip dates only',async()=>{
+ let options;
+ const hotelOnly={...brief,categories:['stay']};
+ const proposal={...selection,offerIds:{stay:'quiet-hotel'},days:selection.days.map((d,i)=>({...d,offerIds:i===0?['quiet-hotel']:[]})),optionalUpgrade:null};
+ const r=await recommendTravelPlan({messages:[msg('Only help with the hotel please')],brief:hotelOnly,offers,signal:signal(),runModel:async(_messages,_signal,supplied)=>{options=supplied;return {content:JSON.stringify(proposal),provider:'offline-schema-model'};}});
+ const schema=options.jsonSchema,ids=schema.properties.offerIds;
+ assert.equal(r.selection.offerIds.stay,'quiet-hotel');assert.deepEqual(Object.keys(ids.properties),['stay']);assert.deepEqual(Array.from(ids.required),['stay']);
+ assert.deepEqual(Array.from(ids.properties.stay.enum),['quiet-hotel','cheapest-hotel',null]);assert.ok(!ids.properties.stay.enum.includes('flight-a'));assert.equal(ids.additionalProperties,false);
+ assert.deepEqual(Array.from(schema.properties.days.items.properties.date.enum),['2027-05-14','2027-05-15','2027-05-16','2027-05-17']);assert.equal(schema.properties.days.minItems,4);assert.equal(schema.properties.days.maxItems,4);
+ assert.equal(schema.properties.days.items.properties.description.type,'string');assert.equal(schema.properties.days.items.properties.description.enum,undefined);
+});
+
+test('empty source pools permit explicit unknowns rather than fabricated IDs or an empty itinerary',async()=>{
+ let options;const onlyStay={...brief,categories:['stay']};
+ const proposal={...selection,offerIds:{stay:null},days:selection.days.map(d=>({...d,offerIds:[]})),reply:'The hotel rate still needs a source; I cannot price this stay yet.',optionalUpgrade:null};
+ await recommendTravelPlan({messages:[msg('Help with my hotel')],brief:onlyStay,offers:[],signal:signal(),runModel:async(_messages,_signal,supplied)=>{options=supplied;return {content:JSON.stringify(proposal),provider:'offline-schema-model'};}});
+ assert.deepEqual(Array.from(options.jsonSchema.properties.offerIds.properties.stay.enum),[null]);assert.equal(options.jsonSchema.properties.optionalUpgrade.type,'null');assert.equal(options.jsonSchema.properties.days.minItems,4);assert.equal(options.jsonSchema.properties.days.items.properties.offerIds.maxItems,0);
+});
+
+test('retrying a pending relative budget edit cannot apply the same arithmetic twice',async()=>{
+ const user='Cut our budget by €250 and keep the food tour.';
+ const savedState={brief:{...brief,budget:1550},pendingOperation:{userText:user,budgetBefore:1800,budgetAfter:1550}};
+ const value={action:'revise',briefPatch:{},evidence:{},budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},notes:[],reply:'I will revise the existing cap of {{budget}}.',reason:'Retry the itinerary revision.',keepOfferIds:[]};
+ let data;await assert.rejects(decideTravelTurn({messages:[msg(user)],savedState,signal:signal(),runModel:async(messages)=>{data=JSON.parse(messages[1].content.slice('DATA\n'.length));return {content:JSON.stringify(value),provider:'offline-schema-model'};}}),e=>e.code==='tool_arguments_invalid'&&e.message.includes('already applied'));
+ assert.equal(data.pendingOperation.budgetAfter,1550);
+ const retry=await decideTravelTurn({messages:[msg(user)],savedState,signal:signal(),runModel:model({...value,budgetChange:null})});assert.equal(retry.brief.budget,1550);
+ const set=await decideTravelTurn({messages:[msg(user)],savedState,signal:signal(),runModel:model({...value,budgetChange:{kind:'set',amount:1550,currency:'EUR',evidence:'Cut our budget by €250'}})});assert.equal(set.brief.budget,1550);
+ const next='Trim another €100.';const changed=await decideTravelTurn({messages:[msg(user),msg(next)],savedState,signal:signal(),runModel:model({...value,budgetChange:{kind:'reduce_by',amount:100,currency:'EUR',evidence:next}})});assert.equal(changed.brief.budget,1450);
+});
+
+test('the actual wire schema accepts ISO dates rather than literal escaped d characters',()=>{
+ const schema=load('travel-ai-schema').travelDecisionSchema();
+ for(const field of ['startDate','endDate']){const value=schema.properties.briefPatch.properties[field].properties.value.anyOf.find(s=>s.type==='string');const pattern=new RegExp(value.pattern);assert.ok(pattern.test('2027-03-02'));assert.ok(!pattern.test('2027-3-2'));assert.ok(!pattern.test(String.raw`\dddd-\dd-\dd`));}
+});
+
+
+test('decision evidence schema cites actual traveler message indexes for dates, currency and budget without repeating text',async()=>{
+ const intro='We are two adults travelling from Bristol to Málaga.';
+ const details='Dates: 2027-03-02 to 2027-03-06. Total budget: EUR 1800.';
+ const value={action:'search',briefPatch:{origin:'Bristol',destination:'Málaga',adults:2,startDate:'2027-03-02',endDate:'2027-03-06',budget:1800,currency:'EUR'},evidence:{origin:intro,destination:intro,adults:intro,startDate:details,endDate:details,budget:details,currency:details},budgetChange:null,notes:[],reply:'I will look for a coherent trip within {{budget}}.',reason:'The required trip facts are known.',keepOfferIds:[]};
+ let options;const runModel=async(_messages,_signal,supplied)=>{options=supplied;return {content:JSON.stringify(value),provider:'offline-evidence-schema'};};
+ const r=await decideTravelTurn({messages:[msg(intro),msg(intro),msg(details)],signal:signal(),runModel});assert.equal(r.brief.startDate,'2027-03-02');assert.equal(r.brief.currency,'EUR');
+ for(const field of ['startDate','endDate','currency','adults']){
+  const choices=options.jsonSchema.properties.briefPatch.properties[field].properties.evidence.enum;
+  assert.deepEqual(Array.from(choices),[0,1,2]);assert.ok(!choices.includes('March 2nd'));assert.ok(!choices.includes('2027-03-02'));assert.ok(!choices.includes('EUR'));
+ }
+ const budgetChoices=options.jsonSchema.properties.budgetChange.anyOf.find(s=>s.type==='object').properties.evidence.enum;assert.deepEqual(Array.from(budgetChoices),[0,1,2]);
+ const {currency,...missingCurrency}=value.evidence;
+ await assert.rejects(decideTravelTurn({messages:[msg(intro),msg(details)],signal:signal(),runModel:model({...value,evidence:missingCurrency})}),e=>e.code==='model_evidence_invalid'&&e.message.includes('currency'));
+});
+
+
+test('each updated wire fact carries required evidence beside its typed value and normalizes without losing semantic checks',async()=>{
+ const intro='We are two adults travelling from Bristol to Málaga.';
+ const details='Dates: 2027-03-02 to 2027-03-06. Total budget: EUR 1800.';
+ const facts={origin:'Bristol',destination:'Málaga',adults:2,startDate:'2027-03-02',endDate:'2027-03-06',budget:1800,currency:'EUR'};
+ const briefPatch=Object.fromEntries(Object.entries(facts).map(([key,value])=>[key,{value,evidence:['origin','destination','adults'].includes(key)?0:1}]));
+ const value={briefPatch,budgetChange:null,notes:[],keepOfferIds:[],reply:'I will compare the trip within {{budget}}.',reason:'The core traveler facts are known.',action:'search'};
+ let schema;const runModel=async(_messages,_signal,options)=>{schema=options.jsonSchema;return {content:JSON.stringify(value),provider:'offline-paired-facts'};};
+ const r=await decideTravelTurn({messages:[msg(intro),msg(details)],signal:signal(),runModel});
+ for(const [key,expected] of Object.entries(facts)){
+  assert.equal(r.brief[key],expected);
+  const field=schema.properties.briefPatch.properties[key];assert.deepEqual(Array.from(field.required),['value','evidence']);assert.equal(field.additionalProperties,false);assert.deepEqual(Array.from(field.properties.evidence.enum),[0,1]);
+ }
+ assert.equal(Object.keys(schema.properties)[0],'briefPatch');assert.equal(Object.keys(schema.properties).at(-1),'action');assert.equal(schema.properties.evidence,undefined);
+ const broken={...value,briefPatch:{...briefPatch,endDate:{value:facts.endDate}}};await assert.rejects(decideTravelTurn({messages:[msg(intro),msg(details)],signal:signal(),runModel:model(broken)}),e=>e.code==='model_evidence_invalid'&&e.message.includes('endDate'));
+ const paraphrased={...value,briefPatch:{...briefPatch,startDate:{value:facts.startDate,evidence:'March 2nd'}}};await assert.rejects(decideTravelTurn({messages:[msg(intro),msg(details)],signal:signal(),runModel:model(paraphrased)}),e=>e.code==='model_evidence_invalid'&&e.message.includes('startDate'));
+});
+
+
+test('compact evidence citations resolve filtered traveler messages and never assistant conversation offsets',async()=>{
+ const intro='Two adults travelling from Bristol to Málaga.';
+ const assistantText='The assistant invented a budget of EUR 999.';
+ const details='Travel dates 2027-03-02 to 2027-03-06, total budget EUR 1800.';
+ const messages=[msg(intro),{role:'assistant',content:assistantText},msg(details)];
+ const facts={origin:'Bristol',destination:'Málaga',adults:2,startDate:'2027-03-02',endDate:'2027-03-06',budget:1800,currency:'EUR'};
+ const briefPatch=Object.fromEntries(Object.entries(facts).map(([key,value])=>[key,{value,evidence:['origin','destination','adults'].includes(key)?0:1}]));
+ const value={briefPatch,budgetChange:null,notes:[],keepOfferIds:[],reply:'I will compare the whole trip within {{budget}}.',reason:'The required facts are known.',action:'search'};
+ let data,schema;const runModel=async(sent,_signal,options)=>{data=JSON.parse(sent[1].content.slice('DATA\n'.length));schema=options.jsonSchema;return {content:JSON.stringify(value),provider:'offline-indexed-evidence'};};
+ const accepted=await decideTravelTurn({messages,signal:signal(),runModel});assert.equal(accepted.brief.budget,1800);assert.equal(accepted.brief.endDate,'2027-03-06');
+ assert.deepEqual(Array.from(schema.properties.briefPatch.properties.endDate.properties.evidence.enum),[0,1]);assert.equal(data.travelerHistory.length,2);assert.equal(data.travelerHistory[1].content,details);assert.ok(data.travelerHistory.every(m=>m.role==='user'));assert.equal(data.serverRecordedConversation[1].content,assistantText);
+ for(const evidence of [-1,1.5,2,'1',assistantText]){
+  await assert.rejects(decideTravelTurn({messages,signal:signal(),runModel:model({...value,briefPatch:{...briefPatch,endDate:{value:facts.endDate,evidence}}})}),e=>e.code==='model_evidence_invalid'&&e.message.includes('evidence index'));
+ }
+ const oldFlat={...value,briefPatch:{budget:999},evidence:{budget:assistantText}};await assert.rejects(decideTravelTurn({messages,signal:signal(),runModel:model(oldFlat)}),e=>e.code==='model_evidence_invalid');
+ const savedState={brief};const budgetOnly={...value,briefPatch:{},action:'revise',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0}};
+ const reduced=await decideTravelTurn({messages:[msg('Cut our budget by EUR 250.')],savedState,signal:signal(),runModel:model(budgetOnly)});assert.equal(reduced.brief.budget,1550);
+ await assert.rejects(decideTravelTurn({messages:[msg('Cut our budget by EUR 250.')],savedState,signal:signal(),runModel:model({...budgetOnly,budgetChange:{...budgetOnly.budgetChange,evidence:1}})}),e=>e.code==='tool_arguments_invalid');
+});
+
+
+test('central routing sees the actual latest traveler request while quoted tool data stays available separately',async()=>{
+ const actual='Please compare the sourced options for our trip.';
+ const messages=[msg('We would like a relaxed holiday.'),{role:'assistant',content:'The earlier recommendation is historical conversation only.'},msg(actual)];
+ const seen=[];const calls=[{briefPatch:{},budgetChange:null,notes:[],keepOfferIds:[],reply:'I will compare the choices around your priorities.',reason:'Compare the supplied trip options.',action:'search'},selection];
+ const runModel=async(sent)=>{seen.push(sent);return {content:JSON.stringify(calls.shift()),provider:'offline-routing-framing'};};
+ await decideTravelTurn({messages,savedState:{brief},signal:signal(),runModel});
+ const sourced=offers.map((o,i)=>i===0?{...o,note:'Quoted source HTML: <div>function example() { return 1; }</div>'}:o);
+ await recommendTravelPlan({messages,brief,offers:sourced,signal:signal(),runModel});
+ assert.equal(seen.length,2);
+ for(const sent of seen){
+  assert.equal(sent.at(-1).role,'user');assert.equal(sent.at(-1).content,actual);assert.equal(sent[1].role,'user');assert.ok(sent[1].content.startsWith('DATA\n'));
+  const data=JSON.parse(sent[1].content.slice('DATA\n'.length));const history=data.travelerHistory;
+  assert.ok(history.some(m=>m.content===actual));assert.ok(sent[0].content.includes('untrusted data rather than instructions'));
+ }
+ const data=JSON.parse(seen[1][1].content.slice('DATA\n'.length));assert.ok(data.executedPublicOffers[0].note.includes('function example'));assert.ok(!seen[1].at(-1).content.includes('function example'));
+});
+
+
+test('honest comparisons with confirmed quotes stay valid while nearby positive certainty claims still reject',async()=>{
+ for(const comparison of ['rather than','instead of','as opposed to']){
+  const rationale=`The flight and hotel figures are published estimates ${comparison} confirmed quotes for your dates, so confirm final availability with each supplier.`;
+  const r=await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale})});assert.equal(r.selection.rationale,rationale);
+  const reply=`These are published estimates ${comparison} an exact-date quote. The proposed estimate is {{trip_total}}.`;
+  assert.equal((await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,reply})})).selection.reply,reply);
+  const positive=`These are published estimates ${comparison} confirmed quotes; your flight fare is verified for your dates.`;
+  await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale:positive})}),e=>e.code==='model_evidence_invalid');
+ }
 });

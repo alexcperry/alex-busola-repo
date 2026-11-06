@@ -11,9 +11,10 @@ import {
   sandboxFailureCode,
   requestSandboxLLM,
   COMBO_ID,
-  SANDBOX_LOCAL_MODEL,
-  SANDBOX_LOCAL_CONNECTION,
+  SANDBOX_RUNTIME_PROFILE,
 } from '../src/lib/busola-omniroute.mjs';
+
+const FIXTURE_MODEL = 'ollama-local/qwen2.5vl:7b';
 
 const baseEnv = [
   'DEMO_ENV=sandbox',
@@ -87,28 +88,34 @@ const goodPolicy = () => ({
     id: COMBO_ID,
     name: SANDBOX_ROUTE,
     strategy: 'auto',
-    models: [{ kind: 'model', model: SANDBOX_LOCAL_MODEL, providerId: 'ollama-local', connectionId: SANDBOX_LOCAL_CONNECTION }],
-    allowedProviders: ['ollama-local'],
-    context_length: 131072,
+    models: [],
+    allowedProviders: ['claude', 'codex', 'github', 'nvidia', 'ollama-local'],
+    context_length: 32768,
     config: {
       selectionPolicy: 'fit-first-free',
       localFallbackPolicy: 'last',
-      zeroAdditionalCostProviders: ['ollama-local'],
+      zeroAdditionalCostProviders: ['claude', 'codex', 'github', 'nvidia', 'ollama-local'],
+      hostedTrialUsage: 'prototype-development',
       compatFilterFailOpen: false,
       explorationRate: 0,
       budgetFallback: 'strict',
-      maxRetries: 0,
-      maxSetRetries: 0,
-      hedging: false,
     },
   },
   globalFallback: '',
   routingOverrides: 0,
-  localConnection: { id: SANDBOX_LOCAL_CONNECTION, provider: 'ollama-local', is_active: 1, base_url: 'http://127.0.0.1:11434/v1', target_format: null },
 });
 
 test('route policy accepts the live snapshot shape', () => {
   assert.doesNotThrow(() => assertRoutePolicy(goodPolicy()));
+});
+
+test('route policy delegates provider defaults and retry settings to central policy', () => {
+  const snapshot = goodPolicy();
+  snapshot.combo.allowedProviders = null;
+  snapshot.combo.config.maxRetries = 2;
+  snapshot.combo.config.maxSetRetries = 1;
+  snapshot.combo.config.hedging = false;
+  assert.doesNotThrow(() => assertRoutePolicy(snapshot));
 });
 
 test('route policy fails closed on every cost-relevant drift', () => {
@@ -116,29 +123,18 @@ test('route policy fails closed on every cost-relevant drift', () => {
     s => (s.combo.id = 'other'),
     s => (s.combo.strategy = 'manual'),
     s => (s.combo.models = ['gpt-4o']),
-    s => (s.combo.models = []),
-    s => s.combo.models.push({ ...s.combo.models[0], model: 'nvidia/other' }),
-    s => (s.combo.models[0].model = 'ollama-local/other'),
-    s => (s.combo.models[0].connectionId = 'other'),
-    s => (s.combo.models[0].providerId = 'nvidia'),
-    s => (s.combo.allowedProviders = ['claude', 'codex', 'openai']),
+    s => s.combo.models.push({ kind: 'model', model: 'ollama-local/pinned', connectionId: 'pinned' }),
+    s => (s.combo.allowedProviders = []),
     s => (s.combo.config.selectionPolicy = 'cheapest'),
-    s => (s.combo.config.zeroAdditionalCostProviders = ['claude']),
+    s => (s.combo.config.zeroAdditionalCostProviders = []),
     s => s.combo.config.zeroAdditionalCostProviders.push('nvidia'),
     s => (s.combo.config.localFallbackPolicy = undefined),
-    s => (s.combo.config.hostedTrialUsage = 'prototype-development'),
+    s => (s.combo.config.hostedTrialUsage = 'production'),
     s => (s.combo.config.compatFilterFailOpen = true),
-    s => (s.combo.config.maxRetries = 1),
-    s => (s.combo.config.maxSetRetries = 1),
-    s => (s.combo.config.hedging = true),
     s => (s.combo.config.explorationRate = 0.1),
     s => (s.combo.config.budgetFallback = 'lenient'),
     s => (s.globalFallback = 'gpt-4o'),
     s => (s.routingOverrides = 1),
-    s => (s.localConnection = null),
-    s => (s.localConnection.is_active = 0),
-    s => (s.localConnection.base_url = 'https://external.example/v1'),
-    s => (s.localConnection.target_format = 'claude'),
   ];
   for (const mutate of cases) {
     const snapshot = goodPolicy();
@@ -196,11 +192,11 @@ test('a wrong environment is refused before any network call is attempted', asyn
   assert.equal(called, false);
 });
 
-test('a paid provider header is rejected even if the gateway answers', async () => {
+test('a missing or malformed actual provider identity is rejected', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
-  const response = new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'hi' }] }), {
+  const response = new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'hi' } }] }), {
     status: 200,
-    headers: { 'x-omniroute-provider': 'openai' },
+    headers: { 'x-omniroute-provider': 'untrusted provider value' },
   });
   await assert.rejects(
     () => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, { env, fetcher: async () => response, authorize: () => 'token' }),
@@ -208,7 +204,7 @@ test('a paid provider header is rejected even if the gateway answers', async () 
   );
 });
 
-test('native-local requests preserve the central route and bound visible output without thinking', async () => {
+test('model-free requests delegate selection without pinning a model, connection, reasoning or tools', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   let request;
   const result = await requestSandboxLLM([{ role: 'system', content: 'Travel agent' }, { role: 'user', content: 'Plan a trip' }], undefined, {
@@ -217,7 +213,7 @@ test('native-local requests preserve the central route and bound visible output 
     authorize: () => 'test-only-credential',
     fetcher: async (url, options) => {
       request = { url, options, body: JSON.parse(options.body) };
-      return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Where would you like to go?' }] }), {
+      return new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Where would you like to go?' } }] }), {
         status: 200,
         headers: { 'x-omniroute-provider': 'ollama-local' },
       });
@@ -227,16 +223,58 @@ test('native-local requests preserve the central route and bound visible output 
   assert.equal(request.options.redirect, 'error');
   assert.equal(request.body.model, SANDBOX_ROUTE);
   assert.equal(request.body.max_tokens, 300);
-  assert.deepEqual(request.body.output_config, { effort: 'none' });
-  assert.equal(request.body.system, 'Travel agent');
-  assert.deepEqual(request.body.messages, [{ role: 'user', content: 'Plan a trip' }]);
-  assert.equal(result.provider, 'ollama-local');
+  for (const key of ['output_config', 'thinking', 'reasoning_effort', 'tools']) assert.equal(Object.hasOwn(request.body, key), false);
+  assert.equal(request.options.headers.Authorization, 'Bearer test-only-credential');
+  assert.deepEqual(request.body.messages, [{ role: 'system', content: `Travel agent\n\n${SANDBOX_RUNTIME_PROFILE}` }, { role: 'user', content: 'Plan a trip' }]);
+  assert.equal(result.provider, 'ollama');
+});
+
+test('conflicting header and body model identities are rejected', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  for (const [headerModel, bodyModel] of [['qwen3.6:35b-a3b', FIXTURE_MODEL], ['qwen2.5vl:7b', 'qwen3.6:35b-a3b'], [undefined, undefined]]) {
+    const response = new Response(JSON.stringify({ model: bodyModel, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'reply' } }] }), {
+      headers: { 'x-omniroute-provider': 'ollama', ...(headerModel ? { 'x-omniroute-model': headerModel } : {}) },
+    });
+    await assert.rejects(() => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, { env, fetcher: async () => response, authorize: () => 'test-token' }), error => sandboxFailureCode(error) === 'gateway_model');
+  }
+});
+
+test('canonical provider serialization aliases remain valid under automatic selection', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  const response = new Response(JSON.stringify({model:'qwen2.5vl:7b',choices:[{finish_reason:'stop',message:{role:'assistant',content:'A genuine model reply.'}}]}), {status:200,headers:{'x-omniroute-provider':'ollama','x-omniroute-model':'qwen2.5vl:7b'}});
+  const result=await requestSandboxLLM([{role:'user',content:'Help plan a trip'}],undefined,{env,fetcher:async()=>response,authorize:()=> 'fixture-only'});
+  assert.equal(result.provider,'ollama');
+  assert.equal(result.content,'A genuine model reply.');
+});
+
+test('different centrally selected providers, models and native namespaces are accepted without an app pin', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  for (const fixture of [
+    { provider: 'nvidia', headerModel: 'nvidia/minimaxai/minimax-m3.1-flash', bodyModel: 'minimaxai/minimax-m3.1-flash', expected: 'minimaxai/minimax-m3.1-flash' },
+    { provider: 'codex', headerModel: 'cx/gpt-5.4', bodyModel: 'gpt-5.4', expected: 'gpt-5.4' },
+    { provider: 'nvidia', headerModel: 'nvidia/nemotron-test', bodyModel: 'nvidia/nemotron-test', expected: 'nvidia/nemotron-test' },
+    { provider: 'nvidia', headerModel: 'nvidia/nvidia/nemotron-test', bodyModel: 'nvidia/nemotron-test', expected: 'nvidia/nemotron-test' },
+  ]) {
+    let wire;
+    const result = await requestSandboxLLM([{ role: 'user', content: 'Plan a trip' }], undefined, {
+      env, authorize: () => 'fixture-only', fetcher: async (_url, options) => {
+        wire = JSON.parse(options.body);
+        return new Response(JSON.stringify({ model: fixture.bodyModel, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'A model response.' } }] }), { headers: { 'x-omniroute-provider': fixture.provider, 'x-omniroute-model': fixture.headerModel } });
+      },
+    });
+    assert.equal(result.provider, fixture.provider);
+    assert.equal(result.model, fixture.expected);
+    assert.equal(result.route, SANDBOX_ROUTE);
+    assert.equal(wire.model, SANDBOX_ROUTE);
+    for (const key of ['provider', 'connectionId', 'reasoning_effort', 'thinking']) assert.equal(Object.hasOwn(wire, key), false);
+    assert.ok(!wire.messages[0].content.includes('qwen2.5vl') && !wire.messages[0].content.includes('5984e531'));
+  }
 });
 
 test('a tool-use block is rejected rather than being partially trusted', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   const response = new Response(
-    JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'tool_use', id: 't', name: 'x', input: {} }] }),
+    JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'unsafe tool request', tool_calls: [{ id: 't', type: 'function', function: { name: 'x', arguments: '{}' } }] } }] }),
     { status: 200, headers: { 'x-omniroute-provider': 'ollama-local' } },
   );
   await assert.rejects(
@@ -249,11 +287,8 @@ test('reasoning blocks are discarded and never returned as content', async () =>
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   const response = new Response(
     JSON.stringify({
-      stop_reason: 'end_turn',
-      content: [
-        { type: 'thinking', thinking: 'private chain of thought' },
-        { type: 'text', text: 'visible answer' },
-      ],
+      model: FIXTURE_MODEL,
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', reasoning_content: 'private chain of thought', content: 'visible answer' } }],
     }),
     { status: 200, headers: { 'x-omniroute-provider': 'ollama-local' } },
   );
@@ -263,13 +298,13 @@ test('reasoning blocks are discarded and never returned as content', async () =>
     authorize: () => 'token',
   });
   assert.equal(result.content, 'visible answer');
-  assert.equal(result.provider, 'ollama-local');
+  assert.equal(result.provider, 'ollama');
   assert.ok(!result.content.includes('private chain of thought'));
 });
 
 test('an unsuccessful stop reason is refused', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
-  const response = new Response(JSON.stringify({ stop_reason: 'max_tokens', content: [{ type: 'text', text: 'cut off' }] }), {
+  const response = new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'length', message: { role: 'assistant', content: 'cut off' } }] }), {
     status: 200,
     headers: { 'x-omniroute-provider': 'ollama-local' },
   });
@@ -277,4 +312,59 @@ test('an unsuccessful stop reason is refused', async () => {
     () => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, { env, fetcher: async () => response, authorize: () => 'token' }),
     error => sandboxFailureCode(error) === 'gateway_shape',
   );
+});
+
+test('JSON schema reaches the supported OpenAI wire without introducing API tools', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  const schema = { type: 'object', properties: { evidence: { type: 'string' } }, required: ['evidence'], additionalProperties: false };
+  let wire;
+  await requestSandboxLLM([{ role: 'user', content: 'Extract what I provided' }], undefined, {
+    env, jsonSchema: schema, authorize: () => 'test-token', fetcher: async (_url, options) => {
+      wire = JSON.parse(options.body);
+      return new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"evidence":"what I provided"}' } }] }), { headers: { 'x-omniroute-provider': 'ollama' } });
+    },
+  });
+  assert.deepEqual(wire.response_format, { type: 'json_schema', json_schema: { name: 'busola_reply', schema } });
+  assert.equal(Object.hasOwn(wire, 'tools'), false);
+  assert.equal(Object.hasOwn(wire, 'thinking'), false);
+});
+
+test('optional low task effort reaches central routing without a model or vendor parameter pin', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  let wire;
+  await requestSandboxLLM([{ role: 'user', content: 'Interpret these published travel rates' }], undefined, {
+    env, reasoningEffort: 'low', authorize: () => 'test-token', fetcher: async (_url, options) => {
+      wire = JSON.parse(options.body);
+      return new Response(JSON.stringify({ model: 'minimaxai/minimax-m3.1-flash', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"offers":[]}' } }] }), { headers: { 'x-omniroute-provider': 'nvidia' } });
+    },
+  });
+  assert.equal(wire.reasoning_effort, 'low');
+  assert.equal(wire.model, SANDBOX_ROUTE);
+  for (const key of ['chat_template_kwargs', 'thinking', 'output_config', 'tools', 'connectionId']) assert.equal(Object.hasOwn(wire, key), false);
+});
+
+test('unsupported task effort is rejected before authorization or dispatch', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  for (const reasoningEffort of ['none', 'high', '', null, {}, true]) {
+    let authorizations = 0, dispatches = 0;
+    await assert.rejects(() => requestSandboxLLM([{ role: 'user', content: 'Read a rate' }], undefined, {
+      env, reasoningEffort, authorize: () => { authorizations++; return 'test-token'; }, fetcher: async () => { dispatches++; throw new Error('must not dispatch'); },
+    }), error => sandboxFailureCode(error) === 'gateway_config');
+    assert.equal(authorizations, 0);
+    assert.equal(dispatches, 0);
+  }
+});
+
+test('an uncertain central gateway failure is attempted once without replay', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  let requests = 0;
+  await assert.rejects(() => requestSandboxLLM([{ role: 'user', content: 'Find my trip' }], undefined, {
+    env, authorize: () => 'test-token', fetcher: async (url, options) => {
+      requests++;
+      assert.equal(url, 'http://127.0.0.1:20128/v1/chat/completions');
+      assert.equal(Object.hasOwn(options.headers, 'x-headroom-base-url'), false);
+      return new Response('{"error":{"code":"execution_uncertain"}}', { status: 503 });
+    },
+  }), error => sandboxFailureCode(error) === 'gateway_unavailable');
+  assert.equal(requests, 1);
 });

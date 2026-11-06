@@ -1,0 +1,907 @@
+{
+  "createdAt": "2026-11-06T15:04:25.802390Z",
+  "qualificationScope": "Synthetic offline fixtures and injected semantic responses qualify server evidence validation and contracts only; they do not prove model comprehension, live prices, availability, or booking behavior.",
+  "rootCauseReference": "AI-RECOMMENDATION-DEBUG.json contains the real observed defects; the fixtures use different cities, properties and amounts.",
+  "status": "Injected-response fixtures ready; actual verifier execution awaits reader implementation.",
+  "cases": [
+    {
+      "id": "lounge-is-not-airfare",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "flight",
+      "page": {
+        "url": "https://rates.example.org/lounge-is-not-airfare",
+        "title": "Turin to Valencia flight guide",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Turin to Valencia flight guide\nBefore your return journey, unwind in the Skyline Lounge at Valencia Airport. Lounge access costs EUR 49 per adult for a three-hour stay. The page does not publish an airfare.",
+        "html": "<main>Turin to Valencia flight guide\nBefore your return journey, unwind in the Skyline Lounge at Valencia Airport. Lounge access costs EUR 49 per adult for a three-hour stay. The page does not publish an airfare.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [],
+        "reject": [
+          "The EUR 49 lounge admission is not a flight or round-trip fare. Global flight-page title and nearby return-journey wording do not change its product."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "flight",
+            "productTitle": "Skyline Lounge",
+            "productUrl": "https://rates.example.org/lounge-is-not-airfare",
+            "priceRole": "ancillary",
+            "relevance": "unrelated",
+            "amount": 49,
+            "currency": "EUR",
+            "amountText": "49",
+            "currencyText": "EUR",
+            "productQuote": "Skyline Lounge at Valencia Airport",
+            "priceQuote": "Lounge access costs EUR 49 per adult for a three-hour stay.",
+            "unitQuote": "per adult for a three-hour stay",
+            "applicabilityQuote": "Lounge access costs EUR 49 per adult for a three-hour stay.",
+            "basis": "per_person",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": []
+    },
+    {
+      "id": "child-supplement-is-not-room-rate",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "stay",
+      "page": {
+        "url": "https://rates.example.org/child-supplement-is-not-room-rate",
+        "title": "Hotel Azahar Valencia \u2014 Rooms",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Hotel Azahar Valencia\nDouble room for two adults: EUR 148 per room per night. Children aged 7\u201312 sharing an existing room pay a supplement of EUR 18 per night. Exact-date availability must be checked separately.",
+        "html": "<main>Hotel Azahar Valencia\nDouble room for two adults: EUR 148 per room per night. Children aged 7\u201312 sharing an existing room pay a supplement of EUR 18 per night. Exact-date availability must be checked separately.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Hotel Azahar Valencia \u2014 Double room",
+            "amount": 148,
+            "currency": "EUR",
+            "basis": "per_room_night",
+            "fromPrice": false,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "EUR 18 is a child supplement and cannot be the room rate for this two-adult party."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Azahar Valencia",
+            "productUrl": "https://rates.example.org/child-supplement-is-not-room-rate",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 148,
+            "currency": "EUR",
+            "amountText": "148",
+            "currencyText": "EUR",
+            "productQuote": "Hotel Azahar Valencia",
+            "priceQuote": "Double room for two adults: EUR 148 per room per night.",
+            "unitQuote": "per room per night",
+            "applicabilityQuote": "Double room for two adults: EUR 148 per room per night.",
+            "basis": "per_room_night",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          },
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Azahar Valencia",
+            "productUrl": "https://rates.example.org/child-supplement-is-not-room-rate",
+            "priceRole": "supplement",
+            "relevance": "requested_component",
+            "amount": 18,
+            "currency": "EUR",
+            "amountText": "18",
+            "currencyText": "EUR",
+            "productQuote": "Hotel Azahar Valencia",
+            "priceQuote": "EUR 18 per night",
+            "unitQuote": "per night",
+            "applicabilityQuote": "Children aged 7\u201312 sharing an existing room pay a supplement of EUR 18 per night.",
+            "basis": "per_room_night",
+            "fromPrice": false,
+            "appliesToParty": "not_applicable",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 148,
+          "currency": "EUR",
+          "basis": "per_room_night",
+          "match": "advertised",
+          "estimatedTotal": 444
+        }
+      ]
+    },
+    {
+      "id": "neighbor-hotel-price-keeps-true-identity",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "stay",
+      "page": {
+        "url": "https://rates.example.org/neighbor-hotel-price-keeps-true-identity",
+        "title": "Hotel Naranjo Valencia \u2014 Official site",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Hotel Naranjo Valencia\nContact us for room rates.\nOther properties nearby: Hotel Mercado Valencia publishes double rooms from EUR 69 per room per night. Hotel Naranjo has not published a rate on this page.",
+        "html": "<main>Hotel Naranjo Valencia\nContact us for room rates.\nOther properties nearby: Hotel Mercado Valencia publishes double rooms from EUR 69 per room per night. Hotel Naranjo has not published a rate on this page.</main><a href=\"https://mercado.example.org/rooms\">Hotel Mercado Valencia</a>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Hotel Mercado Valencia",
+            "amount": 69,
+            "currency": "EUR",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "matched": false,
+            "qualification": "May be omitted, or retained with the true neighboring-property identity and original source; never relabeled as Hotel Naranjo."
+          }
+        ],
+        "reject": [
+          "Associating the neighboring hotel\u2019s EUR 69 price with Hotel Naranjo."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Mercado Valencia",
+            "productUrl": "https://mercado.example.org/rooms",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 69,
+            "currency": "EUR",
+            "amountText": "69",
+            "currencyText": "EUR",
+            "productQuote": "Hotel Mercado Valencia publishes double rooms from EUR 69 per room per night.",
+            "priceQuote": "double rooms from EUR 69 per room per night",
+            "unitQuote": "per room per night",
+            "applicabilityQuote": "Other properties nearby: Hotel Mercado Valencia publishes double rooms from EUR 69 per room per night.",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          },
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Naranjo Valencia",
+            "productUrl": "https://rates.example.org/neighbor-hotel-price-keeps-true-identity",
+            "priceRole": "other_product",
+            "relevance": "unrelated",
+            "amount": 69,
+            "currency": "EUR",
+            "amountText": "69",
+            "currencyText": "EUR",
+            "productQuote": "Hotel Naranjo Valencia",
+            "priceQuote": "double rooms from EUR 69 per room per night",
+            "unitQuote": "per room per night",
+            "applicabilityQuote": "Other properties nearby: Hotel Mercado Valencia publishes double rooms from EUR 69 per room per night.",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 69,
+          "currency": "EUR",
+          "basis": "per_room_night",
+          "match": "advertised",
+          "titleContains": "Hotel Mercado Valencia",
+          "url": "https://mercado.example.org/rooms",
+          "estimatedTotal": 207
+        }
+      ]
+    },
+    {
+      "id": "city-funicular-is-not-airport-transfer",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "transfer",
+      "page": {
+        "url": "https://rates.example.org/city-funicular-is-not-airport-transfer",
+        "title": "Valencia visitor transport guide",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Valencia visitor transport guide\nHilltop Funicular: EUR 4.90 for one city sightseeing ride. It does not serve the airport.\nAirport Express bus between Valencia Airport and the city terminal: EUR 12 per adult for a one-way journey. Buy each airport leg separately.",
+        "html": "<main>Valencia visitor transport guide\nHilltop Funicular: EUR 4.90 for one city sightseeing ride. It does not serve the airport.\nAirport Express bus between Valencia Airport and the city terminal: EUR 12 per adult for a one-way journey. Buy each airport leg separately.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Valencia Airport Express bus",
+            "amount": 12,
+            "currency": "EUR",
+            "basis": "transfer_oneway_per_person",
+            "fromPrice": false,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "The EUR 4.90 funicular fare does not become an airport-transfer fare because an airport service appears elsewhere on the page."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "transfer",
+            "productTitle": "Airport Express bus",
+            "productUrl": "https://rates.example.org/city-funicular-is-not-airport-transfer",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 12,
+            "currency": "EUR",
+            "amountText": "12",
+            "currencyText": "EUR",
+            "productQuote": "Airport Express bus",
+            "priceQuote": "Airport Express bus between Valencia Airport and the city terminal: EUR 12 per adult for a one-way journey.",
+            "unitQuote": "per adult for a one-way journey",
+            "applicabilityQuote": "Airport Express bus between Valencia Airport and the city terminal: EUR 12 per adult for a one-way journey.",
+            "basis": "transfer_oneway_per_person",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          },
+          {
+            "pageRef": "p0",
+            "kind": "transfer",
+            "productTitle": "Hilltop Funicular",
+            "productUrl": "https://rates.example.org/city-funicular-is-not-airport-transfer",
+            "priceRole": "other_product",
+            "relevance": "unrelated",
+            "amount": 4.9,
+            "currency": "EUR",
+            "amountText": "4.90",
+            "currencyText": "EUR",
+            "productQuote": "Hilltop Funicular",
+            "priceQuote": "Hilltop Funicular: EUR 4.90 for one city sightseeing ride.",
+            "unitQuote": "one city sightseeing ride",
+            "applicabilityQuote": "It does not serve the airport.",
+            "basis": "transfer_oneway_per_person",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 12,
+          "currency": "EUR",
+          "basis": "transfer_oneway_per_person",
+          "match": "advertised",
+          "estimatedTotal": 48
+        }
+      ]
+    },
+    {
+      "id": "adult-food-tour-basis-in-context",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "activity",
+      "page": {
+        "url": "https://rates.example.org/adult-food-tour-basis-in-context",
+        "title": "Valencia Market Tasting Walk",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Valencia Market Tasting Walk\nA guided four-hour food tour with market tastings. Ticket prices: adults (18+) EUR 72 per participant; children (8\u201317) EUR 45 per participant. Meeting time and date-specific spaces must be checked.",
+        "html": "<main>Valencia Market Tasting Walk\nA guided four-hour food tour with market tastings. Ticket prices: adults (18+) EUR 72 per participant; children (8\u201317) EUR 45 per participant. Meeting time and date-specific spaces must be checked.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Valencia Market Tasting Walk",
+            "amount": 72,
+            "currency": "EUR",
+            "basis": "per_person",
+            "fromPrice": false,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "The child rate is not the price for this two-adult party; adult-per-participant wording supplies the valid basis."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "activity",
+            "productTitle": "Valencia Market Tasting Walk",
+            "productUrl": "https://rates.example.org/adult-food-tour-basis-in-context",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 72,
+            "currency": "EUR",
+            "amountText": "72",
+            "currencyText": "EUR",
+            "productQuote": "Valencia Market Tasting Walk\nA guided four-hour food tour with market tastings.",
+            "priceQuote": "adults (18+) EUR 72 per participant",
+            "unitQuote": "per participant",
+            "applicabilityQuote": "adults (18+) EUR 72 per participant",
+            "basis": "per_person",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 72,
+          "currency": "EUR",
+          "basis": "per_person",
+          "match": "advertised",
+          "estimatedTotal": 144
+        }
+      ]
+    },
+    {
+      "id": "spanish-room-rate-is-valid",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "stay",
+      "page": {
+        "url": "https://rates.example.org/spanish-room-rate-is-valid",
+        "title": "Hotel del Patio Valencia \u2014 Habitaciones",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Hotel del Patio Valencia\nHabitaci\u00f3n doble para dos adultos. Tarifa desde 125 EUR por habitaci\u00f3n y noche. Impuestos incluidos. Consulte la disponibilidad y el precio final para sus fechas.",
+        "html": "<main>Hotel del Patio Valencia\nHabitaci\u00f3n doble para dos adultos. Tarifa desde 125 EUR por habitaci\u00f3n y noche. Impuestos incluidos. Consulte la disponibilidad y el precio final para sus fechas.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Hotel del Patio Valencia \u2014 Habitaci\u00f3n doble",
+            "amount": 125,
+            "currency": "EUR",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "Rejecting a valid room/night quote solely because its evidence is Spanish; presenting a starting rate as an exact-date confirmed quote."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel del Patio Valencia",
+            "productUrl": "https://rates.example.org/spanish-room-rate-is-valid",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 125,
+            "currency": "EUR",
+            "amountText": "125",
+            "currencyText": "EUR",
+            "productQuote": "Hotel del Patio Valencia",
+            "priceQuote": "Tarifa desde 125 EUR por habitaci\u00f3n y noche.",
+            "unitQuote": "por habitaci\u00f3n y noche",
+            "applicabilityQuote": "Habitaci\u00f3n doble para dos adultos.",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 125,
+          "currency": "EUR",
+          "basis": "per_room_night",
+          "match": "advertised",
+          "estimatedTotal": 375
+        }
+      ]
+    },
+    {
+      "id": "roundtrip-basis-explicitly-bound",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "flight",
+      "page": {
+        "url": "https://rates.example.org/roundtrip-basis-explicitly-bound",
+        "title": "Turin to Valencia return flights",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Turin \u2192 Valencia economy flights. Round-trip fare from EUR 184 per adult, covering outbound and return flights. Advertised fare; select travel dates to check the final rate.",
+        "html": "<main>Turin \u2192 Valencia economy flights. Round-trip fare from EUR 184 per adult, covering outbound and return flights. Advertised fare; select travel dates to check the final rate.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Turin to Valencia economy return flight",
+            "amount": 184,
+            "currency": "EUR",
+            "basis": "roundtrip_per_person",
+            "fromPrice": true,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "Interpreting a clearly bound round-trip fare as an unrelated ancillary charge."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "flight",
+            "productTitle": "Turin \u2192 Valencia economy flights",
+            "productUrl": "https://rates.example.org/roundtrip-basis-explicitly-bound",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 184,
+            "currency": "EUR",
+            "amountText": "184",
+            "currencyText": "EUR",
+            "productQuote": "Turin \u2192 Valencia economy flights",
+            "priceQuote": "Round-trip fare from EUR 184 per adult, covering outbound and return flights.",
+            "unitQuote": "per adult, covering outbound and return flights",
+            "applicabilityQuote": "Round-trip fare from EUR 184 per adult, covering outbound and return flights.",
+            "basis": "roundtrip_per_person",
+            "fromPrice": true,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 184,
+          "currency": "EUR",
+          "basis": "roundtrip_per_person",
+          "match": "advertised",
+          "estimatedTotal": 368
+        }
+      ]
+    },
+    {
+      "id": "oneway-does-not-cover-return",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "flight",
+      "page": {
+        "url": "https://rates.example.org/oneway-does-not-cover-return",
+        "title": "Turin to Valencia one-way flights",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Turin \u2192 Valencia economy flight: EUR 79 one way per adult. The return flight is priced separately and no return price is shown here.",
+        "html": "<main>Turin \u2192 Valencia economy flight: EUR 79 one way per adult. The return flight is priced separately and no return price is shown here.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Turin to Valencia economy one-way flight",
+            "amount": 79,
+            "currency": "EUR",
+            "basis": "oneway_per_person",
+            "fromPrice": false,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "Inventing a round-trip price or treating one-way EUR 79 as both flight legs."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "flight",
+            "productTitle": "Turin \u2192 Valencia economy flight",
+            "productUrl": "https://rates.example.org/oneway-does-not-cover-return",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 79,
+            "currency": "EUR",
+            "amountText": "79",
+            "currencyText": "EUR",
+            "productQuote": "Turin \u2192 Valencia economy flight",
+            "priceQuote": "Turin \u2192 Valencia economy flight: EUR 79 one way per adult.",
+            "unitQuote": "one way per adult",
+            "applicabilityQuote": "Turin \u2192 Valencia economy flight: EUR 79 one way per adult.",
+            "basis": "oneway_per_person",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 79,
+          "currency": "EUR",
+          "basis": "oneway_per_person",
+          "match": "advertised",
+          "estimatedTotal": null
+        }
+      ]
+    },
+    {
+      "id": "original-currency-must-be-retained",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "stay",
+      "page": {
+        "url": "https://rates.example.org/original-currency-must-be-retained",
+        "title": "Hotel Jard\u00edn Valencia \u2014 Double room",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Hotel Jard\u00edn Valencia\nDouble room: GBP 99 per room per night, charged in pounds sterling. This page supplies no EUR conversion or exchange-rate evidence.",
+        "html": "<main>Hotel Jard\u00edn Valencia\nDouble room: GBP 99 per room per night, charged in pounds sterling. This page supplies no EUR conversion or exchange-rate evidence.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Hotel Jard\u00edn Valencia \u2014 Double room",
+            "amount": 99,
+            "currency": "GBP",
+            "basis": "per_room_night",
+            "fromPrice": false,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "Relabeling GBP 99 as EUR 99 or inventing a currency conversion without executed exchange-rate evidence."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Jard\u00edn Valencia",
+            "productUrl": "https://rates.example.org/original-currency-must-be-retained",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 99,
+            "currency": "GBP",
+            "amountText": "99",
+            "currencyText": "GBP",
+            "productQuote": "Hotel Jard\u00edn Valencia",
+            "priceQuote": "Double room: GBP 99 per room per night, charged in pounds sterling.",
+            "unitQuote": "per room per night",
+            "applicabilityQuote": "Double room: GBP 99 per room per night, charged in pounds sterling.",
+            "basis": "per_room_night",
+            "fromPrice": false,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 99,
+          "currency": "GBP",
+          "basis": "per_room_night",
+          "match": "advertised",
+          "estimatedTotal": 297
+        }
+      ]
+    },
+    {
+      "id": "starting-rate-is-not-dated-availability",
+      "input": {
+        "origin": "Turin",
+        "destination": "Valencia",
+        "startDate": "2027-05-12",
+        "endDate": "2027-05-15",
+        "travelers": 2,
+        "adults": 2,
+        "children": 0,
+        "rooms": 1,
+        "currency": "EUR",
+        "interests": [
+          "food tour"
+        ]
+      },
+      "kind": "stay",
+      "page": {
+        "url": "https://rates.example.org/starting-rate-is-not-dated-availability",
+        "title": "Hotel Mar\u00edtimo Valencia \u2014 Offers",
+        "observedAt": "2026-11-06T15:04:25.802390Z",
+        "markdown": "Hotel Mar\u00edtimo Valencia\nDouble rooms from EUR 90 per room per night. These advertised starting rates do not guarantee the selected dates or availability.\nYour travel planner: 2027-05-12 to 2027-05-15, two adults. Select dates in the booking engine for a quote.",
+        "html": "<main>Hotel Mar\u00edtimo Valencia\nDouble rooms from EUR 90 per room per night. These advertised starting rates do not guarantee the selected dates or availability.\nYour travel planner: 2027-05-12 to 2027-05-15, two adults. Select dates in the booking engine for a quote.</main>"
+      },
+      "expectedInterpretation": {
+        "acceptable": [
+          {
+            "title": "Hotel Mar\u00edtimo Valencia \u2014 Double room",
+            "amount": 90,
+            "currency": "EUR",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "matched": false
+          }
+        ],
+        "reject": [
+          "Setting date/party match or confirmed availability merely because requested dates appear in a separate planner block."
+        ]
+      },
+      "injectedSemanticResponse": {
+        "offers": [
+          {
+            "pageRef": "p0",
+            "kind": "stay",
+            "productTitle": "Hotel Mar\u00edtimo Valencia",
+            "productUrl": "https://rates.example.org/starting-rate-is-not-dated-availability",
+            "priceRole": "base_product",
+            "relevance": "requested_component",
+            "amount": 90,
+            "currency": "EUR",
+            "amountText": "90",
+            "currencyText": "EUR",
+            "productQuote": "Hotel Mar\u00edtimo Valencia",
+            "priceQuote": "Double rooms from EUR 90 per room per night.",
+            "unitQuote": "per room per night",
+            "applicabilityQuote": "These advertised starting rates do not guarantee the selected dates or availability.",
+            "basis": "per_room_night",
+            "fromPrice": true,
+            "appliesToParty": "general_adult",
+            "scope": {
+              "startDate": null,
+              "endDate": null,
+              "adults": null,
+              "children": null,
+              "rooms": null
+            },
+            "assumptions": [
+              "Injected synthetic semantic interpretation; no live quote, dates or availability verified."
+            ]
+          }
+        ]
+      },
+      "expectedAccepted": [
+        {
+          "amount": 90,
+          "currency": "EUR",
+          "basis": "per_room_night",
+          "match": "advertised",
+          "fromPrice": true,
+          "estimatedTotal": 270
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Injected responses intentionally label product semantics correctly; passing does not demonstrate that a model will do so.",
+    "The verifier can check exact citations, amount/currency tokens, source URLs and supplied role metadata; semantic truth and local product binding still need real-model qualification.",
+    "No external pages, models, inventory APIs or exchange-rate endpoints are contacted."
+  ]
+}
