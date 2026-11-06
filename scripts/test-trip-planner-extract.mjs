@@ -59,3 +59,12 @@ test('quote verification uses the exact immutable evidence snapshot sent to the 
  page.markdown='Later retrieval object without the original price';page.html='';
  const out=verify(request.context,JSON.stringify(c.injectedSemanticResponse));assert.equal(out.length,1);assert.equal(out[0].unitPrice,125);
 });
+
+ test('separate public pages are independent bounded source analyses',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ const pages=[0,1,2].map(n=>({page:{...c.page,url:'https://source'+n+'.example.org/product'},kinds:['stay']}));
+ const tasks=componentRequests({input:c.input,pages,signal:new AbortController().signal});
+ assert.equal(tasks.length,2);
+ for(const task of tasks){assert.equal(task.context.pages.length,1);const data=JSON.parse(task.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));assert.equal(data.pages.length,1);assert.equal(data.pages[0].url,task.context.pages[0].page.url);assert.match(task.messages.at(-1).content,/at most one relevant base offer/);}
+ assert.notEqual(tasks[0].context.pages[0].page.url,tasks[1].context.pages[0].page.url);
+ });
