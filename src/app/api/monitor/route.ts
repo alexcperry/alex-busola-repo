@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sandboxEnabled, allowedOrigin } from '@/lib/sandbox-guard.mjs';
 import { store } from '@/lib/store';
+import { withTravelerSession } from '@/lib/traveler-session';
 import { createMonitor, checkAll, simulateProviderValue, type MonitorKind } from '@/lib/monitoring';
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -15,11 +16,23 @@ function guard(request: Request) {
 export async function GET(request: Request) {
   const refused = guard(request);
   if (refused) return refused;
+  return withTravelerSession(request, () => handleGET(request));
+}
+
+async function handleGET(request: Request) {
+  const refused = guard(request);
+  if (refused) return refused;
   const tripId = new URL(request.url).searchParams.get('tripId') ?? undefined;
   return json(store.listMonitors(tripId));
 }
 
 export async function POST(request: Request) {
+  const refused = guard(request);
+  if (refused) return refused;
+  return withTravelerSession(request, () => handlePOST(request));
+}
+
+async function handlePOST(request: Request) {
   const refused = guard(request);
   if (refused) return refused;
   if (process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1' || process.env.BUSOLA_SUPPLIER_MODE === 'live') {

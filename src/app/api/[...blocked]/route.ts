@@ -13,7 +13,7 @@ function blocked() {
     {
       sandbox: true,
       error:
-        'Disabled in the Busola sandbox: no payments, no real bookings, no customer records, no outbound email and no supplier writes.',
+        'This endpoint is not implemented. Use the available trip and supplier checkout flows.',
     },
     { status: 403, headers: { 'Cache-Control': 'no-store' } },
   );

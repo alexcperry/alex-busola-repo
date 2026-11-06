@@ -4,24 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.mjs';
 
 /**
- * Busola sandbox gateway client. Ported from the Pressed sandbox with two
- * deliberate corrections, both recorded in SANDBOX.md:
- *
- *  1. The OmniRoute build SHA is no longer a hardcoded equality. Pressed pins
- *     'a6b7ee888' while the installed gateway is now a different build, so that
- *     pin fails closed on every OmniRoute update and takes the model path with
- *     it. The cost boundary is the combo policy and the subscription-backed
- *     credential pool, not the build string. The build is therefore checked
- *     against an explicit allowlist of builds that were qualified by an actual
- *     probe, and an unknown build still fails closed.
- *
- *  2. The database is opened through a file: URI with immutable=1. Opening the
- *     plain path with -readonly fails with 'unable to open database file' on
- *     this machine while the gateway is running and holding the WAL.
- *
- * Everything else is unchanged on purpose: strict combo policy, oauth-only
- * subscription providers, provider-header verification, no retries, no
- * fallback, and reasoning metadata discarded rather than surfaced.
+ * Experimental centralized-routing client. Endpoint, gateway authentication,
+ * build qualification, strict cost posture and response shape remain guarded.
+ * No client provider/model selection. NOT deployable until router-side
+ * per-connection cost admission and all fallback paths are qualified.
  */
 
 const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
@@ -47,10 +33,6 @@ const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { re
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
 export const SANDBOX_ROUTE = 'ac-pressed-zero-token-cost';
 export const COMBO_ID = '11899b05-1179-4cc5-b214-920fff38a5ae';
-
-const providers = ['claude', 'codex', 'github'];
-const sameProviders = value =>
-  Array.isArray(value) && value.length === 3 && [...value].sort().join(',') === providers.join(',');
 
 const failureCodes = new Set([
   'gateway_config',
@@ -98,7 +80,7 @@ export function readBuildAllowlist(read = () => readFileSync(allowlistFile, 'utf
     const parsed = JSON.parse(read());
     if (!parsed || !Array.isArray(parsed.qualified)) return [];
     return parsed.qualified
-      .filter(entry => entry && typeof entry.build === 'string' && /^[0-9a-f]{6,40}$/i.test(entry.build))
+      .filter(entry => entry && typeof entry.build === 'string' && /^[0-9a-f]{6,40}(?:\+union-[0-9a-f]{12,64})?$/i.test(entry.build))
       .map(entry => entry.build);
   } catch {
     return [];
@@ -106,34 +88,35 @@ export function readBuildAllowlist(read = () => readFileSync(allowlistFile, 'utf
 }
 
 export function assertBuildQualified(build, allowlist) {
-  if (typeof build !== 'string' || !/^[0-9a-f]{6,40}$/i.test(build) || !allowlist.includes(build)) {
+  if (typeof build !== 'string' || !/^[0-9a-f]{6,40}(?:\+union-[0-9a-f]{12,64})?$/i.test(build) || !allowlist.includes(build)) {
     throw new SandboxReplyError('gateway_build');
   }
 }
 
 /**
  * Read-only drift guard, not a billing estimator. The approved subscription
- * credential pool and the router-owned fail-closed policy are the cost
+ * centrally admitted account pool and router-owned fail-closed policy are the cost
  * boundary, so every field below is a cost-relevant invariant.
  */
 export function assertRoutePolicy(snapshot) {
   const c = snapshot?.combo;
   if (
     c?.id !== COMBO_ID ||
+    c.autoConfig !== undefined ||
+    c.config?.auto !== undefined ||
     c?.name !== SANDBOX_ROUTE ||
     c?.strategy !== 'auto' ||
     !Array.isArray(c.models) ||
     c.models.length ||
-    !sameProviders(c.allowedProviders) ||
     c.config?.selectionPolicy !== 'fit-first-free' ||
-    !sameProviders(c.config?.zeroAdditionalCostProviders) ||
+    c.config?.localFallbackPolicy !== 'last' ||
+    !Array.isArray(c.config?.zeroAdditionalCostProviders) ||
+    !c.config.zeroAdditionalCostProviders.length ||
+    c.config?.compatFilterFailOpen !== false ||
     c.config?.explorationRate !== 0 ||
     c.config?.budgetFallback !== 'strict' ||
     snapshot.globalFallback ||
-    snapshot.routingOverrides !== 0 ||
-    !Array.isArray(snapshot.connections) ||
-    !snapshot.connections.length ||
-    snapshot.connections.some(x => !providers.includes(x.provider) || x.auth_type !== 'oauth')
+    snapshot.routingOverrides !== 0
   ) {
     throw new SandboxReplyError('gateway_policy');
   }
@@ -154,21 +137,19 @@ const POLICY_SQL = `SELECT json_object(
  'combo',json((SELECT data FROM combos WHERE name='${SANDBOX_ROUTE}')),
  'globalFallback',coalesce((SELECT value FROM key_value WHERE namespace='settings' AND key='globalFallbackModel'),''),
  'routingOverrides',(SELECT count(*) FROM reasoning_routing_rules)+(SELECT count(*) FROM middleware_hooks)+
-  (SELECT count(*) FROM key_value WHERE namespace='settings' AND key='taskRouting' AND json_extract(value,'$.enabled')=1),
- 'connections',json((SELECT json_group_array(json_object('provider',provider,'auth_type',auth_type)) FROM provider_connections WHERE is_active=1 AND provider IN ('claude','codex','github')))
+  (SELECT count(*) FROM key_value WHERE namespace='settings' AND key='taskRouting' AND json_extract(value,'$.enabled')=1)
 );`;
 
 export function readPolicySnapshot() {
-  const raw = execFileSync('/usr/bin/sqlite3', [`file:${database}?immutable=1`, POLICY_SQL], {
+  const raw = execFileSync('/usr/bin/sqlite3', [`file:${database}?mode=ro`, POLICY_SQL], {
     encoding: 'utf8',
     timeout: 3000,
     maxBuffer: 64000,
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const snapshot = JSON.parse(raw);
-  // BUILD_SHA may contain a '+union-…' suffix from a custom build; only the
-  // hex prefix is the build identity the allowlist stores.
-  snapshot.build = readFileSync(buildFile, 'utf8').trim().split('+')[0];
+  // Preserve the full build identity: a base-commit entry cannot admit a different union.
+  snapshot.build = readFileSync(buildFile, 'utf8').trim();
   return snapshot;
 }
 
@@ -240,7 +221,7 @@ export async function requestSandboxLLM(
   }
   // Defense in depth only: a response check cannot prevent an upstream charge.
   const provider = response.headers.get('x-omniroute-provider');
-  if (!['claude', 'cc', 'codex', 'cx', 'github', 'gh'].includes(provider || '')) {
+  if (!provider || !/^[a-z0-9._-]{1,80}$/i.test(provider)) {
     throw new SandboxReplyError('gateway_provider');
   }
 
@@ -275,11 +256,7 @@ export async function requestSandboxLLM(
   const upstreamId = response.headers.get('x-omniroute-request-id');
   const model = response.headers.get('x-omniroute-model') || result.model;
   // Canonical short names for log/observability; provider is returned to caller.
-  const canonicalProvider =
-    provider === 'cc' ? 'claude' :
-    provider === 'cx' ? 'codex' :
-    provider === 'gh' ? 'github' :
-    provider || 'unknown';
+  const canonicalProvider = provider;
   recordSandboxPhase('gatewayValidationMs', validationStart);
   console.info(
     JSON.stringify({

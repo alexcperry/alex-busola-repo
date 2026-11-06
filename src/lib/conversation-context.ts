@@ -201,3 +201,7 @@ export function createConversationContextStore(config: StoreConfig = {}) {
 
 // In-process only: restart discards context; it is not traveler memory or a log.
 export const conversationContextStore = createConversationContextStore();
+
+// Shared validation/snapshot helpers for the separately scoped durable wrapper.
+// The original in-memory store above retains its fixed 15-minute semantics.
+export { historyDigest as conversationHistoryDigest, querySnapshot as snapshotConversationQuery, optionSnapshots as snapshotConversationOptions };

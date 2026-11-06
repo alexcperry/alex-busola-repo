@@ -76,7 +76,7 @@ export default function AgentStrip({
 
         {!agents.length && !waiting.length ? (
           <p className="bu-empty">
-            No specialist agent has run yet. Describe a trip to dispatch the agents.
+            I’ll gather your trip details before checking public travel sources.
           </p>
         ) : (
           <ul className="bu-agents">

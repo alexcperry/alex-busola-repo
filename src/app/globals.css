@@ -196,7 +196,7 @@ html {
 body {
   margin: 0;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   background-color: var(--bu-bg);
   background-image: radial-gradient(
     120% 80% at 50% 0%,
@@ -266,3 +266,5 @@ button {
     transition-duration: 0.001ms !important;
   }
 }
+
+.trip-planner header .bu-h {margin: .2rem 0 .7rem}.bu-plan-cost{display:flex;flex-wrap:wrap;gap:.35rem 1.2rem;align-items:baseline;padding:.8rem 1rem;margin:1rem 0;background:#eef4fb;color:#12355a;border-left:3px solid #c3953d;border-radius:4px}.bu-plan-cost span,.bu-plan-parts small{font-size:.84rem}.bu-plan-parts,.bu-plan-days{list-style:none;padding:0;margin:0 0 1rem}.bu-plan-parts li{display:flex;justify-content:space-between;gap:1rem;padding:.85rem 0;border-bottom:1px solid #c6d2df}.bu-plan-parts li div{min-width:0;overflow-wrap:anywhere}.bu-plan-parts li div>*{display:block}.bu-plan-parts a{font-size:.84rem;color:#175887}.bu-plan-days li{padding:.35rem 0}.bu-plan-parts small{color:#3a4a5a}.bu-plan-parts li>b{white-space:nowrap}

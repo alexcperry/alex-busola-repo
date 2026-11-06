@@ -43,7 +43,11 @@ const { createConversationContextStore } = loadCacheModule('./conversation-conte
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const payload = (reply, token) => ({ reply, spokenReply: reply, options: [], byCategory: {}, memoryUsed: [], clarifyingQuestions: [], activeAgents: [], timing: { totalMs: 1, phases: {} }, intent: { destination: '', origin: '', travelerCount: 1, categories: [], missing: [], confidence: 0 }, dataModeSummary: { live: 0, mock: 0 }, trip: null, ...(token === undefined ? {} : { conversationToken: token }) });
 const response = (data, status = 200) => ({ ok: status === 200, status, statusText: 'Fixture response', text: async () => JSON.stringify(data) });
-globalThis.fetch = (url, init) => {
+globalThis.fetch = (url, init = {}) => {
+  if (!init.method && url === '/api/trip') return Promise.resolve(response(null));
+  if (!init.method && url === '/api/memory') return Promise.resolve(response({pendingConsent:[],memoryEnabled:false}));
+  if (String(url).startsWith('/api/chat') && !init.method) return Promise.resolve(response(null));
+  if (String(url).startsWith('/api/chat') && init.method === 'DELETE') return Promise.resolve(response({cleared:true}));
   assert.equal(url, '/api/chat', 'Only the stubbed chat transport is allowed');
   const pending = deferred(); requests.push({ ...pending, init, body: JSON.parse(init.body) }); return pending.promise;
 };

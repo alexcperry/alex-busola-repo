@@ -4,7 +4,7 @@ import './globals.css';
 import './sandbox.css';
 
 export const metadata: Metadata = {
-  title: 'Busola Demo Sandbox',
+  title: 'Busola | Your travel team',
   description: SANDBOX_NOTICE,
   robots: { index: false, follow: false },
 };
@@ -31,8 +31,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             {SANDBOX_NOTICE}
             <br />
             <span className="bu-banner-sub">
-              Nothing on this screen is a confirmed reservation. No card is charged and no supplier
-              is contacted.
+              Your itinerary, preferences and supplier confirmations, together in one place.
             </span>
           </p>
         </div>

@@ -250,7 +250,7 @@ export default function ExecutiveDecisionView({
             </div>
 
             <div>
-              <p className="bu-label">{anyWebSources ? 'Package total' : 'Recommended package total'}</p>
+              <p className="bu-label">{anyWebSources ? 'Package total' : 'Combined itinerary estimate'}</p>
               {!packagePricesQuoted ? (
                 <p className="bu-sm">Price on request. A package total requires a complete total quote for every included option. Published web prices and unit rates are not added.</p>
               ) : sameCurrency ? (

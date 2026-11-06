@@ -1,0 +1,95 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+import ts from 'typescript';
+const native=createRequire(import.meta.url), modules=new Map();
+function load(name){if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
+ const file=new URL('../src/lib/'+name+'.ts',import.meta.url);const js=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
+const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
+// Hermetic examples deliberately use another route from the public acceptance trip.
+const trip={origin:'Oslo',destination:'Lyon',startDate:'2027-08-16',endDate:'2027-08-19',travelers:2,currency:'EUR',interests:['food tour']};
+const page=(title,text,url='https://transport.example.org/fare')=>({title,markdown:text,html:'',url,observedAt:'2026-11-06T16:30:00Z'});
+const query=l=>buildTripSourceQuery(trip,l);
+test('lookup scope preserves travel dates, travelers, return route, interests and class search',()=>{
+ for(const k of ['flight','stay','activity']){const q=query({kind:k});assert.match(q,/Lyon/);assert.match(q,/Aug 16, 2027/);assert.match(q,/Aug 19, 2027/);assert.match(q,/2 travelers/);}
+ assert.match(query({kind:'activity'}),/food (walking )?tour/);assert.match(query({kind:'flight',cabin:'business'}),/round trip business class/);assert.match(query({kind:'flight',reverse:true}),/Lyon to Oslo/);
+});
+test('dimensions and price basis prevent a misleading party total from a directional flight or room rate',()=>{
+ const rows=qualifyTripPage(trip,{kind:'flight'},page('Airline flights from Oslo to Lyon','# Airline flights from Oslo to Lyon\n## Economy return airfare\nRound-trip per passenger EUR 82'));
+ const fare=rows.find(v=>v.unitPrice===82);assert.equal(fare.estimatedTotal,164);assert.equal(fare.match,'advertised');assert.equal(fare.cabin,'economy');
+ const one=qualifyTripPage(trip,{kind:'flight'},page('Flights from Oslo to Lyon','# Flights from Oslo to Lyon\nOne-way fare EUR 39')).find(v=>v.basis==='oneway_per_person');assert.equal(one.estimatedTotal,null);
+ const hotel=qualifyTripPage(trip,{kind:'stay'},page('Arbour Hotel Lyon','# Arbour Hotel Lyon\nClassic Double Room Rate: EUR 91 per room per night')).find(v=>v.basis==='per_room_night');assert.equal(hotel.estimatedTotal,273);assert.equal(hotel.quantity,3);
+ const unrelated=qualifyTripPage(trip,{kind:'flight'},page('Flights from Rome to Milan','# Flights from Rome to Milan\nReturn fare EUR 45'));assert.equal(unrelated.length,0);
+});
+test('protected food interest excludes other activities and does not silently use child or fee-only amounts',()=>{
+ const food=qualifyTripPage(trip,{kind:'activity'},page('Lyon Food Tour','# Lyon Food Tour\nAdult price: EUR 65 per person')).find(v=>v.unitPrice===65);assert.equal(food.estimatedTotal,130);assert.ok(food.tags.includes('food tour'));
+ const ride=qualifyTripPage(trip,{kind:'activity'},page('Lyon Boat Tour','# Lyon Boat Tour\nAdult price EUR 40 per person'));assert.equal(ride.length,0);
+ const fee=qualifyTripPage(trip,{kind:'activity'},page('Lyon Food Tour','# Lyon Food Tour\nBooking fee EUR 9 per person'));assert.equal(fee.length,0);
+});
+test('search prices must be attached to freshly read pages, not search snippets; FX origin and rate travel with the offer',async()=>{
+ const item={url:'https://food.example.org/tours/lyon',title:'Lyon Food Tour',description:'Promotional unrelated snippet amount EUR 2'};
+ const deps={search:async()=>({ok:true,results:[item]}),read:async()=>({ok:true,page:page(item.title,'# Lyon Food Tour\nAdult price GBP 70 per person',item.url)}),browser:async()=>{throw Error('no browser allowed');},fx:async()=>({date:'2026-11-06',rates:{EUR:1,GBP:.875}})};
+ const result=await sourceTripComponents({...trip,categories:['activity']},{},deps);const row=toPlannerOffers(result).find(x=>x.amount!==null);assert.equal(row.amount,80);assert.equal(row.currency,'EUR');assert.match(row.note,/Source GBP 70/);assert.match(row.note,/ECB reference/);assert.equal(row.matched,false);
+ const empty=await sourceTripComponents({...trip,categories:['activity']},{},{...deps,read:async()=>({ok:false,code:'web_page_restricted',message:'blocked'})});assert.equal(toPlannerOffers(empty).every(o=>o.amount===null),true);assert.ok(empty.traces.some(t=>t.outcome==='web_page_restricted'));
+});
+test('same day+party must be on the actual offer, and cents alone never make a verifiable cabin upgrade',()=>{
+ const p=page('Airline: Oslo to Lyon','# Airline Oslo to Lyon\nEconomy round-trip fare EUR 99 per passenger for 2 adults; 2027-08-16 to 2027-08-19; non-refundable; no checked bag; no changes permitted; all taxes and mandatory fees included; AB105 AB106');
+ const fare=qualifyTripPage(trip,{kind:'flight'},p).find(x=>x.match==='dated');assert.ok(fare);assert.equal(fare.fare.cabin,'economy');assert.equal(fare.fare.feesIncluded,true);assert.equal(fare.fare.itineraryKey,'AB105|AB106');
+ const noMatches=qualifyTripPage(trip,{kind:'flight'},page('Oslo to Lyon flights','# Oslo to Lyon flights\nRound-trip fare EUR 67 per passenger'));assert.equal(noMatches.some(f=>f.fare),false);assert.equal(noMatches.some(f=>f.cabin),false);
+});
+test('separate priced one-way flights require both source directions and aggregate into round-trip planning estimate',async()=>{
+ const make=(reverse)=>{const route=reverse?'Lyon to Oslo':'Oslo to Lyon';return {url:`https://air.example.org/${reverse?'return':'outbound'}`,title:`Flights from ${route}`,description:''};};
+ const deps={search:async(q)=>({ok:true,results:[make(q.includes('Lyon to Oslo'))]}),read:async url=>{const reverse=url.endsWith('/return'),p=make(reverse);return url.includes('air.example')?{ok:true,page:page(p.title,`# ${p.title}\nEconomy one-way fare EUR ${reverse?61:58} per passenger`,url)}:{ok:false,code:'no_web',message:''}},browser:async()=>{throw Error('invalid browser');},fx:async()=>null};
+ const report=await sourceTripComponents({...trip,categories:['flight']},{},deps);const flight=report.components.flight.find(f=>f.tags.includes('separate one-way fares'));assert.ok(flight);assert.equal(flight.unitPrice,119);assert.equal(flight.estimatedTotal,238);assert.equal(flight.relatedUrls.length,1);
+});
+test('transfers respect each passenger vs whole vehicle, and a one-sided tariff with unknown return stays unpriced',()=>{
+ const cases=[['Fixed rate one-way airport transfer EUR 20 per person','transfer_oneway_per_person',80],['Fixed price airport transfer EUR 58 per vehicle','transfer_oneway_party',116],['One-way airport transfer EUR 58','unknown',null]];
+ for(const [line,basis,total] of cases){const r=qualifyTripPage(trip,{kind:'transfer'},page('Lyon airport transfer','# Lyon airport transfer\n'+line));const row=r.find(x=>x.unitPrice);assert.equal(row?.basis??'unknown',basis);assert.equal(row?.estimatedTotal??null,total);}
+});
+test('hotel-only request does not require origin or start a flight lookup',async()=>{
+ const q=[];const noTrips={...trip,origin:'',categories:['stay']};const out=await sourceTripComponents(noTrips,{}, {search:async v=>{q.push(v);return {ok:false,code:'web_rate_limited',message:'unavailable'};},read:async()=>{throw Error('unexpected read')},browser:async()=>{throw Error('unexpected browser')},fx:async()=>null});assert.equal(q.length,1);assert.deepEqual(Object.keys(out.components),['flight','stay','transfer','activity']);assert.ok(q[0].includes('Lyon'));assert.ok(!q[0].includes('flight'));
+});
+test('component-specific preference search uses only whitelisted public wording, not private traveler text',()=>{
+ const i={...trip,preferences:['direct flights only; my private email is private@member.example', 'walkable center and vegan food', 'wheelchair access']};const flight=buildTripSourceQuery(i,{kind:'flight'}),stay=buildTripSourceQuery(i,{kind:'stay'}),tour=buildTripSourceQuery(i,{kind:'activity'});
+ assert.match(flight,/nonstop direct flight/);assert.match(stay,/walkable location/);assert.match(tour,/vegan options/);assert.match(tour,/step-free accessible/);assert.ok(![flight,stay,tour].some(s=>s.includes('private')||s.includes('@')));
+});
+test('a route page cannot lend its fare to an unrelated flight subsection; a party total is counted only once',()=>{
+ const unrelated=page('Flights from Oslo to Lyon','# Flights from Oslo to Lyon\n## Flights from Oslo to Madrid\nRound-trip fare per person EUR 45');
+ assert.equal(qualifyTripPage(trip,{kind:'flight'},unrelated).filter(o=>o.unitPrice===45).length,0);
+ const party=page('Flights from Oslo to Lyon','# Flights from Oslo to Lyon\nReturn fare for both travelers EUR 300 (total party price)');
+ const options=qualifyTripPage(trip,{kind:'flight'},party);assert.ok(options.some(o=>o.basis==='party_total'&&o.estimatedTotal===300));assert.ok(!options.some(o=>o.estimatedTotal===600));
+});
+test('city guide incidental amount cannot become a food tour, even if page title contains the phrase; negative inclusions remain negative',()=>{
+ const guide=page('Lyon Food Tour & City Guide','# Lyon Food Tour & City Guide\n## Culinary record\nEUR 35 per adult','https://guide.example.org/city-guides/lyon');assert.equal(qualifyTripPage(trip,{kind:'activity'},guide).length,0);
+ const bad=page('Flights from Oslo to Lyon','# Flights from Oslo to Lyon\nBusiness class round-trip fare per person EUR 99 for 2 adults; 2027-08-16 to 2027-08-19. Not all taxes and fees included. No lounge access. AB105 AB106');const option=qualifyTripPage(trip,{kind:'flight',cabin:'business'},bad).find(x=>x.fare);assert.ok(option);assert.equal(option.fare.feesIncluded,false);assert.equal(option.fare.benefit,undefined);
+});
+test('community forum stories, visitor guides and old conferences cannot become supplier offers',()=>{
+ const cases=[['Lyon Food and Wine Walking Tour - Travel Forum','https://community.operator.example.org/travel-forum/foodtour'],['Hotel room to accommodate 3 people - Lyon Forum','https://destination.example.org/ShowTopic-2-Hotel-Lyon'],['Lyon Room Prices 2026: what a room really costs','https://destination.example.org/hotel-price-guide.html'],['Hotel and accomodation - DH2025','https://dh2025.example.org/hotel-and-accomodation/']];
+ for(const [title,url] of cases){const r=qualifyTripPage(trip,{kind:title.includes('Tour')?'activity':'stay'},page(title,'# '+title+'\nPrice EUR 78 per night per person',url));assert.equal(r.length,0,title);}
+});
+test('single room occupancy is not scaled across a two-adult party when only one room was requested',()=>{
+ const bad=page('Arbour Hotel Lyon','# Arbour Hotel Lyon\n### Single room\nFrom EUR 39 per room per night. Maximum 1 guest.');assert.equal(qualifyTripPage(trip,{kind:'stay'},bad).length,0);
+});
+
+test('adult age-band prices and public metro per-trip fares preserve the actual unit',()=>{
+ const tour=qualifyTripPage(trip,{kind:'activity'},page('Lyon Food Tour','# Lyon Food Tour\n#### Adult (From 18)\nFrom EUR 62\n#### Child (4-12)\nFrom EUR 49','https://operator.example.org/lyon/food-tour'));
+ assert.equal(tour.find(x=>x.unitPrice===62)?.estimatedTotal,124);
+ assert.ok(!tour.some(x=>x.unitPrice===49&&x.estimatedTotal!==null));
+ const metro=qualifyTripPage(trip,{kind:'transfer'},page('Lyon Airport Metro','# Lyon Airport Metro\n## Contactless\nEUR 2.20\nPer trip - Valid across the whole network\nEach passenger uses their own card.'));
+ assert.equal(metro.find(x=>x.unitPrice===2.2)?.estimatedTotal,8.8);
+});
+
+test('multiline adult headings never borrow youth or child prices',()=>{
+ const rows=qualifyTripPage(trip,{kind:'activity'},page('Lyon Food Tour',"# Lyon Food Tour\n####\nAdult\n(From 18)\nFrom EUR 69\n####\nYouth\n(13-17)\nFrom EUR 62\n####\nChild\n(4-12)\nFrom EUR 55",'https://operator.example.org/lyon/food-tour'));
+ assert.equal(rows.find(x=>x.unitPrice===69)?.estimatedTotal,138);
+ assert.ok(!rows.some(x=>[62,55].includes(x.unitPrice)&&x.estimatedTotal!==null));
+});
+
+test('an unlabeled Metro journey from stored-value pricing cannot become the airport fare',()=>{
+ const p=page('Lyon Airport Metro','# Lyon Airport Metro\n## Tickets\nZapping\nPrepaid credit is needed.\nValid in the network.\nTicket prices.\nMetro journey EUR 1.72\nBank card Metro journey EUR 1.92');
+ const r=qualifyTripPage(trip,{kind:'transfer'},p);
+ assert.ok(!r.some(x=>x.unitPrice===1.72));assert.equal(r.find(x=>x.unitPrice===1.92)?.estimatedTotal,7.68);
+});

@@ -32,7 +32,7 @@ export { formatMoney } from '@/lib/price-display';
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso || 'Date not set';
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', ...(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? { timeZone: 'UTC' } : {}) });
 }
 
 export function formatDateTime(iso: string): string {
@@ -145,11 +145,11 @@ export function bookingActionLabel(type: BookingActionType): string {
 export function bookingActionNote(type: BookingActionType): string {
   switch (type) {
     case 'request_to_book':
-      return 'Sends a request to the supplier. The supplier confirms separately.';
+      return 'Open the supplier’s booking page to choose and pay there.';
     case 'quote_request':
-      return 'Asks the supplier for a quote. No price is locked.';
+      return 'Open the supplier’s page to request a current quote.';
     default:
-      return 'Records a handoff to the supplier. No reservation is created here.';
+      return 'Complete your booking with the supplier, then keep the confirmation in your Living Trip.';
   }
 }
 

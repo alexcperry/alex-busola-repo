@@ -9,3 +9,18 @@ Published prices retain the exact currency, amount, From qualifier, basis, condi
 Each public request has bounded work. Search cannot cover every page on the internet, bypass access restrictions, or guarantee a price exists. Dynamic checkout/date selection and authenticated booking are outside this implementation. Read-only browser escalation does not purchase or log in.
 
 Build and start only through `node scripts/sandbox.mjs build|start`. The build receipt guards source/public-flag identity. Do not edit an active build. The implementation/review/cutover packet is `/Users/atescivitci/cammy/_artifacts/busola-real-pricing-20261029`.
+
+
+## Public web itinerary release — 6 November 2026
+
+Branch: `ates/trip-planner-20261106`. Public sandbox: https://busola-sandbox.simplesmartai.io/
+
+The public conversation collects only missing trip details and folds traveler-authored corrections into a persistent browser-scoped brief. It assembles flight, stay, airport travel and activity costs from actual public pages, preserves a protected activity during a budget revision, and restores the conversation and plan after reload. Search eligibility is not limited to named suppliers. Existing API integration interfaces remain available; Coral is not required for this demo.
+
+Prices are evidence-backed advertised planning estimates unless the public source establishes exact dates and party. One-way fares, whole-party rates, room/night quantities and exchange rates retain their distinct bases. Forums, supplements, city guides and unknown prices must not become whole-trip quotes. A saved plan is not a reservation. Traveler checkout takes place with the supplier.
+
+Public pages can be read directly and, when needed, through an isolated system Chrome worker (`scripts/public-price-browser.mjs`), which uses no traveler browser profile. An optional structured locator uses the existing qualified model route and accepts only locally verified literal page evidence; model failure does not invent a price. A business upgrade requires genuinely comparable supported fares and keeps the whole estimated trip within budget.
+
+Run `npm test`, `npm run typecheck`, then the existing supported `npm run sandbox:build` / `npm run sandbox:start` lifecycle with a separately provisioned `.env.sandbox`. Node26 was used for the deployed SQLite runtime. The existing host configuration supplies routing and provider credentials; none are included here. Chrome must be installed for the optional rendered-page reader. Four inherited router fixtures remain explicitly tracked in `docs/WATCH-LIST.md`; do not call the entire suite green.
+
+Exact deployment and live source/timing proof is recorded outside the app in `/Users/atescivitci/cammy/_artifacts/busola-trip-planner-20261106`. Preserve the previous frozen release and stable SQLite state for rollback.

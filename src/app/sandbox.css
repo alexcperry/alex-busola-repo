@@ -9,7 +9,7 @@
 /* ---------- Sandbox banner ---------- */
 
 .bu-banner {
-  position: fixed;
+  position: sticky;
   inset-block-start: 0;
   inset-inline: 0;
   z-index: 60;
@@ -55,7 +55,7 @@
 }
 
 .bu-banner-offset {
-  padding-block-start: var(--bu-banner-h);
+  padding-block-start: 0;
 }
 
 /* ---------- Shell ---------- */

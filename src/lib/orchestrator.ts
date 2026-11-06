@@ -12,6 +12,7 @@
 
 import type { TripIntent, Category, ScoredOption, InventoryResult, SpecialistAgent, AgentRunOptions, AgentRunResult, TravelerProfile, PlaceIntelligence, OptionLabel } from '@/lib/contract';
 import { parseIntentFromMessages } from '@/lib/intent';
+import { getTravelClarifications } from '@/lib/travel-constraints';
 import { classifyTurnPurpose, conversationFallback } from '@/lib/turn-purpose';
 import { nearbyPlaces, resolvePlace } from '@/lib/place-intelligence';
 import {
@@ -247,7 +248,8 @@ export async function orchestrate(
   const parsedIntent = parseIntentFromMessages(tripMessages, { profile });
   const intent = options.realData ? publicSearchIntent(parsedIntent, tripMessages.map(message => message.content)) : parsedIntent;
   phases.parseIntent = Date.now() - parseStarted;
-  const clarifyingQuestions = generateClarifyingQuestions(intent);
+  const focusedQuestions = getTravelClarifications(intent, { purpose: 'discovery', maxQuestions: 1 }).map(item => item.question);
+  const clarifyingQuestions = focusedQuestions.length ? focusedQuestions : generateClarifyingQuestions(intent).slice(0, 1);
 
   if (purpose !== 'search' || intent.missing.length > 0) {
     const isConversation = purpose !== 'search';

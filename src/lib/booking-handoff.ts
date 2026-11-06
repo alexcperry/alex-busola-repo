@@ -40,7 +40,7 @@ export const INITIAL_STATUS_BY_ACTION: Record<BookingActionType, HandoffStatus> 
 };
 
 /** Statuses that must never be rendered as a confirmed booking. */
-export const UNCONFIRMED_STATUSES: readonly HandoffStatus[] = ['handed_off', 'quote_requested', 'awaiting_supplier'];
+export const UNCONFIRMED_STATUSES: readonly HandoffStatus[] = ['handed_off', 'quote_requested', 'awaiting_supplier', 'traveler_reported'];
 
 /**
  * The single confirmation guard. True ONLY for a supplier confirmation. Do not
@@ -60,6 +60,8 @@ export function statusLabel(status: HandoffStatus): string {
       return 'Awaiting the supplier response, not confirmed';
     case 'confirmed_by_supplier':
       return 'Confirmed by the supplier';
+    case 'traveler_reported':
+      return 'Booking reference saved; awaiting supplier verification';
     default:
       return 'Status unknown, treat as not confirmed';
   }
@@ -198,12 +200,26 @@ export function handoffSummary(trip: TripWorkspace): HandoffSummary {
     quote_requested: 0,
     awaiting_supplier: 0,
     confirmed_by_supplier: 0,
+    traveler_reported: 0,
   };
 
-  for (const event of trip.bookingEvents) counts[event.status] += 1;
+  const latest = new Map<string, BookingHandoffEvent>();
+  for (const event of trip.bookingEvents) latest.set(event.componentId, event);
+  // Current supplier outcomes belong to components. A booking may have been
+  // completed outside Busola, and repeated checkout visits are still one item.
+  for (const component of trip.components) {
+    if (component.status === 'confirmed' && component.confirmationReference &&
+        (!component.bookingVerification || component.bookingVerification.status === 'confirmed')) {
+      counts.confirmed_by_supplier += 1;
+    } else if (component.bookingVerification?.status !== 'cancelled') {
+      const event = latest.get(component.componentId);
+      if (component.bookingProof === 'traveler_reported') counts.traveler_reported += 1;
+      else if (event) counts[event.status === 'confirmed_by_supplier' ? 'awaiting_supplier' : event.status] += 1;
+    }
+  }
 
   const confirmed = counts.confirmed_by_supplier;
-  const pending = counts.handed_off + counts.quote_requested + counts.awaiting_supplier;
+  const pending = counts.handed_off + counts.quote_requested + counts.awaiting_supplier + counts.traveler_reported;
   const statement =
     confirmed === 0
       ? `No booking on this trip is confirmed. ${pending} handoff or handoffs are recorded, which is not the same as a booking.`

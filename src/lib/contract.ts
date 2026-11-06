@@ -112,6 +112,8 @@ export interface PlaceIntelligence {
 
 /** Spec 3.1 — traveler profile. Consent-gated (spec 5.2, 15.1). */
 export interface TravelerProfile {
+  /** Storage revision for compare-and-swap; distinct from profile schema version. */
+  storageVersion?: number;
   version: number;
   updatedAt: string;
   memoryEnabled: boolean;
@@ -138,6 +140,8 @@ export interface TravelerProfile {
 
 /** One scored, explainable option (spec 3.2, 10.2, 14.3). */
 export interface ScoredOption {
+  /** Opaque server-owned receipt, never proof supplied by a browser. */
+  selectionToken?: string;
   result: InventoryResult;
   place: PlaceIntelligence | null;
   total: number;
@@ -183,8 +187,58 @@ export const OPTION_LABELS = [
 ] as const;
 export type OptionLabel = (typeof OPTION_LABELS)[number];
 
+/** Client v3.2: explicit, correctable constraints; null means unknown, not a default. */
+export type TravelProduct = Category | 'dining' | 'event' | 'package';
+export type TravelBoard = 'room_only' | 'breakfast' | 'half_board' | 'full_board' | 'all_inclusive';
+export type TravelConstraintField = 'origin' | 'destination' | 'startDate' | 'endDate' | 'nights'
+  | 'travelerCount' | 'adults' | 'children' | 'childAges' | 'rooms' | 'board' | 'pace'
+  | 'dietaryRequirements' | 'accessibilityNeeds' | 'noEarlyDepartures' | 'departureNotBefore'
+  | 'directOnly' | 'budget' | 'cabinClass' | 'luxury' | 'requestedProducts';
+export interface TravelConstraintEvidence {
+  source: 'user';
+  text: string;
+  turn: number;
+}
+export interface TravelConstraintIssue {
+  field: TravelConstraintField;
+  code: 'invalid' | 'ambiguous' | 'conflict';
+  message: string;
+}
+export interface TravelConstraints {
+  version: 1;
+  origin: string | null;
+  destination: string | null;
+  startDate: string | null;
+  endDate: string | null;
+  /** An explicitly supplied stay length; never a category default. */
+  nights: number | null;
+  dateWindow: string | null;
+  travelerCount: number | null;
+  adults: number | null;
+  children: number | null;
+  childAges: number[] | null;
+  rooms: number | null;
+  board: TravelBoard | null;
+  pace: 'relaxed' | 'balanced' | 'packed' | null;
+  dietaryRequirements: string[];
+  accessibilityNeeds: string[];
+  noEarlyDepartures: boolean | null;
+  departureNotBefore: string | null;
+  directOnly: boolean | null;
+  budget: { amount: number; currency: string | null } | null;
+  cabinClass: string | null;
+  luxury: boolean | null;
+  requestedProducts: TravelProduct[];
+  /** Explicit restriction to a component, not authority to overwrite a whole trip. */
+  editScope: { component: 'dining' | 'hotel' | 'flight' | 'activity'; reference: string } | null;
+  evidence: Partial<Record<TravelConstraintField, TravelConstraintEvidence>>;
+  issues: TravelConstraintIssue[];
+}
+
 /** Parsed trip request the orchestrator hands to specialist agents (spec 5.1). */
 export interface TripIntent {
+  /** Explicit traveler facts only; legacy default dates/counts are not evidence. */
+  constraints?: TravelConstraints;
   rawText: string;
   categories: Category[];
   origin: string;
@@ -232,6 +286,8 @@ export interface AgentRunResult {
 
 /** Spec 4.2 — trip workspace. */
 export interface TripWorkspace {
+  /** Durable record revision for conditional mutations. */
+  version?: number;
   tripId: string;
   title: string;
   destination: string;
@@ -258,6 +314,20 @@ export interface TripComponent {
   priceAmount: number;
   currency: string;
   status: 'suggested' | 'shortlisted' | 'selected' | 'handed_off' | 'confirmed';
+  /** Self-report never confers supplier confirmation. */
+  bookingProof?: 'unconfirmed' | 'traveler_reported' | 'supplier_confirmed';
+  travelerReportedReference?: string;
+  bookingVerification?: { status: 'confirmed' | 'pending' | 'not_found' | 'cancelled' | 'not_configured' | 'unavailable' | 'mismatched'; checkedAt: string; message?: string };
+  /** Private current receipt from a server-side supplier lookup; never shared. */
+  bookingReceipt?: {
+    supplierId: string;
+    reference: string;
+    supplierProductId: string;
+    checkedAt: string;
+    supplierCheckedAt?: string;
+    confirmationId?: string;
+    bookedScope?: { startDate?: string; endDate?: string; travelers?: number };
+  };
   /** Only set when a real confirmation arrives (spec 14.5). */
   confirmationReference: string | null;
   resultRef: InventoryResult;
@@ -279,7 +349,8 @@ export interface BookingHandoffEvent {
   actionType: BookingActionType;
   bookingUrl: string;
   /** handed_off means the traveler left for the supplier. Not a confirmation. */
-  status: 'handed_off' | 'quote_requested' | 'awaiting_supplier' | 'confirmed_by_supplier';
+  status: 'handed_off' | 'quote_requested' | 'awaiting_supplier' | 'traveler_reported' | 'confirmed_by_supplier';
+  travelerReportedReference?: string;
   createdAt: string;
   priceAtHandoff: number;
   currency: string;
@@ -334,6 +405,8 @@ export type SearchStatus = 'not_run' | 'needs_details' | 'results' | 'no_results
 
 /** The single response shape the UI consumes. */
 export interface OrchestratorResponse {
+  planner?: import('./trip-planner-session').PlannerView;
+  conciergeGuidance?: import('./concierge-guidance').ConciergeGuidance;
   requestId: string;
   /** Opaque in-memory dialogue receipt; never a booking or persistent-memory identifier. */
   conversationToken?: string;
@@ -358,7 +431,7 @@ export interface OrchestratorResponse {
 }
 
 export const SANDBOX_NOTICE =
-  'BUSOLA DEMO SANDBOX - sources and price conditions are labeled; no payments or real bookings';
+  'Book and pay directly with the supplier. Busola keeps your itinerary and distinguishes saved plans from supplier-confirmed bookings.';
 
 export function emptyProfile(): TravelerProfile {
   return {

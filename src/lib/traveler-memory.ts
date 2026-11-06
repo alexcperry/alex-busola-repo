@@ -27,9 +27,10 @@
  */
 
 import { emptyProfile, type Category, type TravelerProfile, type TripIntent } from '@/lib/contract';
+import { prepareProfileReplacement } from './profile-replacement';
 
 /** Field names the traveler may propose. Meta fields are managed by this file. */
-export type EditableProfileField = Exclude<keyof TravelerProfile, 'version' | 'updatedAt' | 'pendingConsent'>;
+export type EditableProfileField = Exclude<keyof TravelerProfile, 'version' | 'storageVersion' | 'updatedAt' | 'pendingConsent'>;
 
 export type ProfilePatch = Partial<Pick<TravelerProfile, EditableProfileField>>;
 
@@ -480,35 +481,10 @@ export function patchProfile(current: TravelerProfile, patch: ProfilePatch, now?
  * so a sensitive value cannot be smuggled in by writing the whole object.
  */
 export function writeProfile(current: TravelerProfile, incoming: TravelerProfile, now?: string): PatchOutcome {
-  const base = emptyProfile();
-  base.version = current.version;
-  base.memoryEnabled = incoming.memoryEnabled;
-  const patch: ProfilePatch = {
-    preferredAirlines: incoming.preferredAirlines,
-    preferredAlliances: incoming.preferredAlliances,
-    cabinClass: incoming.cabinClass,
-    seatPreference: incoming.seatPreference,
-    preferredHotelBrands: incoming.preferredHotelBrands,
-    loyaltyPrograms: incoming.loyaltyPrograms,
-    cuisinePreferences: incoming.cuisinePreferences,
-    dietaryRestrictions: incoming.dietaryRestrictions,
-    preferredNeighborhoods: incoming.preferredNeighborhoods,
-    tripPace: incoming.tripPace,
-    budgetByCategory: incoming.budgetByCategory,
-    luxuryPreference: incoming.luxuryPreference,
-    companions: incoming.companions,
-    accessibilityNeeds: incoming.accessibilityNeeds,
-    interests: incoming.interests,
-    dislikes: incoming.dislikes,
-    pastTripFeedback: incoming.pastTripFeedback,
-  };
-  const outcome = patchProfile(base, patch, now);
-  // Carry forward any consent request the caller was already holding.
-  for (const request of incoming.pendingConsent) {
-    if (!outcome.profile.pendingConsent.some((existing) => existing.field === request.field && existing.value === request.value)) {
-      outcome.profile.pendingConsent.push({ ...request });
-    }
-  }
+  const { base, patch } = prepareProfileReplacement(current, incoming as unknown as Record<string, unknown>);
+  const outcome = patchProfile(base, patch as ProfilePatch, now);
+  // The replacement base already retains valid server-held pending decisions.
+  // Never import caller-authored pending requests or resurrect a cleared field.
   return outcome;
 }
 

@@ -22,10 +22,12 @@ export interface TripWorkspacePanelProps {
   onRemove: (componentId: string) => void;
   onRefresh: () => void;
   busy: boolean;
+  readOnly?: boolean;
+  onVerifyBooking?: (componentId: string, reference: string) => void;
 }
 
 /** Statuses a traveler may set. "confirmed" is never one of them. */
-const SETTABLE: TripComponent['status'][] = ['suggested', 'shortlisted', 'selected', 'handed_off'];
+const SETTABLE: TripComponent['status'][] = ['suggested', 'shortlisted', 'selected'];
 
 const COMPONENT_STATUS_TEXT: Record<TripComponent['status'], string> = {
   suggested: 'Suggested',
@@ -40,7 +42,23 @@ const EVENT_STATUS_TEXT: Record<BookingHandoffEvent['status'], string> = {
   quote_requested: 'Quote requested',
   awaiting_supplier: 'Awaiting supplier',
   confirmed_by_supplier: 'Confirmed by supplier',
+  traveler_reported: 'Booking reference saved',
 };
+
+const VERIFICATION_TEXT = {
+  confirmed: 'Booking confirmed by the supplier.',
+  pending: 'The supplier is still processing this booking.',
+  not_found: 'The supplier could not find this reference. Check the reference and supplier.',
+  cancelled: 'The supplier reports this booking as cancelled.',
+  not_configured: 'Reference saved. This supplier is not connected for automatic confirmation yet.',
+  unavailable: 'Reference saved. The supplier could not be reached; try checking again.',
+  mismatched: 'The supplier response did not match this trip option. Check the reference.',
+} as const;
+
+function supplierLink(value: string): string | undefined {
+  try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined; }
+  catch { return undefined; }
+}
 
 function statusTone(status: TripComponent['status']): string {
   if (status === 'confirmed') return 'bu-badge-live';
@@ -56,6 +74,15 @@ function componentPrice(component: TripComponent) {
     priceBasis: hasDisplayPrice(component.resultRef) ? component.resultRef.priceBasis : 'on request',
     priceEvidence: component.resultRef.priceEvidence,
   };
+}
+
+function componentWindow(component: TripComponent): string {
+  const scope = component.status === 'confirmed' && component.bookingProof === 'supplier_confirmed'
+    ? component.bookingReceipt?.bookedScope : undefined;
+  if (scope?.startDate && scope.endDate) return `${formatDate(scope.startDate)} to ${formatDate(scope.endDate)} · supplier-confirmed dates`;
+  if (scope?.startDate) return `${formatDate(scope.startDate)} · supplier-confirmed start date`;
+  return isUnverifiedWebResult(component.resultRef) ? 'Dates not verified'
+    : `${formatDateTime(component.startDatetime)} to ${formatDateTime(component.endDatetime)}`;
 }
 
 // Handoff events do not retain a price basis. Use the matching source result;
@@ -85,6 +112,8 @@ export default function TripWorkspacePanel({
   onRemove,
   onRefresh,
   busy,
+  readOnly = false,
+  onVerifyBooking,
 }: TripWorkspacePanelProps) {
   if (error) {
     return (
@@ -128,9 +157,10 @@ export default function TripWorkspacePanel({
     );
   }
 
-  const allPricesQuoted = trip.components.every(component => hasTotalPrice(componentPrice(component)));
+  const selectedComponents = trip.components.filter(component => ['selected', 'handed_off', 'confirmed'].includes(component.status));
+  const allPricesQuoted = selectedComponents.length > 0 && selectedComponents.every(component => hasTotalPrice(componentPrice(component)));
   const byCurrency = new Map<string, number>();
-  for (const component of trip.components) {
+  for (const component of selectedComponents) {
     if (!hasTotalPrice(componentPrice(component))) continue;
     byCurrency.set(
       component.currency,
@@ -140,9 +170,10 @@ export default function TripWorkspacePanel({
   const currencyRows: [string, number][] = [];
   byCurrency.forEach((amount, currency) => currencyRows.push([currency, amount]));
   const budget = trip.budget;
+  const budgetCurrenciesMatch = !budget || currencyRows.every(([currency]) => currency === budget.currency);
   const budgetSpend = budget ? byCurrency.get(budget.currency) ?? 0 : 0;
   const budgetPercent = budget && budget.amount > 0 ? Math.round((budgetSpend / budget.amount) * 100) : 0;
-  const anyMock = trip.components.some((component) => !component.resultRef.isLiveData);
+  const anyMock = selectedComponents.some((component) => !component.resultRef.isLiveData);
   const conflictDays = trip.itinerary.filter((day) => day.conflicts.length);
   const confirmedWithoutReference = trip.components.filter(
     (component) => component.status === 'confirmed' && !component.confirmationReference,
@@ -169,14 +200,19 @@ export default function TripWorkspacePanel({
         </div>
 
         <p className="bu-note bu-note-warn">
-          No component on this trip is a reservation. The sandbox records handoffs and requests only.
+          Selected options become confirmed bookings when the supplier confirms them. Complete payment directly with the supplier.
         </p>
 
         <div className="bu-cols-2" style={{ marginBlockStart: 12 }}>
           <div>
             <p className="bu-label">Budget summary</p>
-            {!allPricesQuoted ? (
-              <p className="bu-sm">Price on request. Totals and budget use require a quote for every component.</p>
+            {!allPricesQuoted || !budgetCurrenciesMatch ? (
+              <>
+                {budget ? <p className="bu-sm bu-num">Your budget: {formatMoney(budget.amount, budget.currency)}</p> : null}
+                <p className="bu-sm">{!allPricesQuoted
+                  ? 'Price on request. Totals and budget use require a quote for every component.'
+                  : 'Prices use different currencies. A common-currency total is needed to calculate budget use.'}</p>
+              </>
             ) : budget ? (
               <>
                 <p className="bu-price-amount bu-num">
@@ -184,7 +220,7 @@ export default function TripWorkspacePanel({
                 </p>
                 <p className="bu-xs bu-muted bu-num">
                   of {formatMoney(budget.amount, budget.currency)} budget, {budgetPercent} percent
-                  committed
+                  planned
                 </p>
                 <span className="bu-bar" style={{ display: 'block', marginBlockStart: 8 }}>
                   <span
@@ -210,7 +246,7 @@ export default function TripWorkspacePanel({
           </div>
 
           <div>
-            <p className="bu-label">Committed by currency</p>
+            <p className="bu-label">Selected subtotal by currency</p>
             {!allPricesQuoted ? (
               <p className="bu-sm">Price on request. The trip total is not yet known.</p>
             ) : currencyRows.length ? (
@@ -265,7 +301,7 @@ export default function TripWorkspacePanel({
                   <dd>{component.supplierName}</dd>
                   <dt>Window</dt>
                   <dd className="bu-num">
-                    {isUnverifiedWebResult(component.resultRef) ? 'Dates not verified' : `${formatDateTime(component.startDatetime)} to ${formatDateTime(component.endDatetime)}`}
+                    {componentWindow(component)}
                   </dd>
                   <dt>Price</dt>
                   <dd className="bu-num">
@@ -285,7 +321,19 @@ export default function TripWorkspacePanel({
                   </dd>
                 </dl>
 
-                <div className="bu-row" style={{ marginBlockStart: 10 }}>
+                {!readOnly && supplierLink(component.resultRef.bookingUrl) ? <a className="bu-btn bu-btn-sm bu-mt-md" href={supplierLink(component.resultRef.bookingUrl)} target="_blank" rel="noopener noreferrer">Open supplier checkout</a> : null}
+                {!readOnly && onVerifyBooking ? <form className="bu-mt-md" onSubmit={event => {
+                  event.preventDefault();
+                  const reference = String(new FormData(event.currentTarget).get('reference') ?? '').trim();
+                  if (reference) onVerifyBooking(component.componentId, reference);
+                }}>
+                  <label className="bu-label" htmlFor={`${component.componentId}-reference`}>Booked with the supplier? Add your booking reference.</label>
+                  <div className="bu-row"><input id={`${component.componentId}-reference`} className="bu-input" style={{ maxWidth: 300 }} name="reference" required maxLength={128} defaultValue={component.travelerReportedReference ?? component.confirmationReference ?? ''} autoComplete="off" />
+                  <button className="bu-btn bu-btn-sm" type="submit" disabled={busy}>{busy ? 'Checking…' : 'Verify booking'}</button></div>
+                  {component.bookingVerification ? <p className="bu-note bu-note-info" role="status">{VERIFICATION_TEXT[component.bookingVerification.status]}</p> : component.bookingProof === 'traveler_reported' ? <p className="bu-sm">Booking reference saved.</p> : null}
+                </form> : null}
+
+                {!readOnly ? <><div className="bu-row" style={{ marginBlockStart: 10 }}>
                   <label className="bu-label" htmlFor={`${component.componentId}-status`}>
                     Set status
                   </label>
@@ -320,8 +368,8 @@ export default function TripWorkspacePanel({
                   </button>
                 </div>
                 <p className="bu-xs bu-muted" style={{ marginBlockStart: 8 }}>
-                  Confirmed status cannot be set here. Only a supplier confirmation sets it.
-                </p>
+                  Confirmed bookings show the reference returned by the supplier.
+                </p></> : null}
               </article>
             ))}
           </div>
@@ -336,7 +384,7 @@ export default function TripWorkspacePanel({
               {conflictDays.length} {conflictDays.length === 1 ? 'day' : 'days'} with conflicts
             </span>
           ) : (
-            <span className="bu-badge bu-badge-live">No conflicts detected</span>
+            <span className="bu-badge">{selectedComponents.length ? 'No time overlaps found' : 'Ready to plan'}</span>
           )}
         </div>
 
@@ -407,8 +455,7 @@ export default function TripWorkspacePanel({
       <section className="bu-card" aria-label="Booking and request status">
         <h3 className="bu-h">Booking and request status</h3>
         <p className="bu-note bu-note-info" style={{ marginBlockStart: 10 }}>
-          A handoff records that the traveler was sent to a supplier. It is not a confirmation, and
-          the sandbox never creates one.
+          Your supplier checkout and booking confirmations are kept here with the trip.
         </p>
         {!trip.bookingEvents.length ? (
           <p className="bu-empty" style={{ marginBlockStart: 10 }}>

@@ -5,6 +5,68 @@
       "build": "b1f73d08",
       "qualifiedAt": "2026-10-23T10:52:23.953Z",
       "evidence": "evidence/gateway-qualification-2026-10-23T10-52-23-952Z.json"
+    },
+    {
+      "build": "b1f73d08+union-faa7c873debc",
+      "qualifiedAt": "2026-10-31T17:50:31.855256+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-code-activation.json",
+      "artifactManifestSHA256": "66a78b94d0807346b19e9848652244c3543723e75af2905a0465b7589ed63688",
+      "qualificationScope": "Reviewed source, exact full artifact identity and passive runtime readiness. Prototype admission and functional acceptance remain separately gated."
+    },
+    {
+      "build": "b1f73d08+union-3730c2bde087",
+      "qualifiedAt": "2026-10-31T23:10:04.035997+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-policy-ui-activation.json",
+      "activationReceiptSHA256": "60676489890c9e54d8ecb1619cd7d811c5a0ccbc235bbde1cbbca1a1a77246ad",
+      "artifactManifestSHA256": "0b61ed65d262b99fee8661c9236a69b19628275b5a301fd89344927f40400012",
+      "qualificationScope": "Reviewed source, exact cumulative artifact identity, distinct runtime PID, payload-aware passive readiness and matching served asset. Prototype policy admission and functional acceptance remain separately gated."
+    },
+    {
+      "build": "b1f73d08+union-83449a7d59fd",
+      "qualifiedAt": "2026-11-01T00:59:27.968374+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-dashboard-availability-activation.json",
+      "activationReceiptSHA256": "a8518b68d6b012236107f4a217ec1a2cf07caebf342fe260eabace793d3c89a6",
+      "artifactManifestSHA256": "82a4b6e8d61d4db7473a38544e08e2198a5c4831646621c902fcb4e269fecda9",
+      "qualificationScope": "Reviewed dashboard and account/model availability source, exact cumulative artifact, distinct runtime PID, payload-aware passive readiness and byte-exact served asset. No new inference; future NVIDIA negative-evidence behavior remains unproven on real qualified traffic."
+    },
+    {
+      "build": "b1f73d08+union-61efcb9ac73f",
+      "qualifiedAt": "2026-11-01T22:03:45.428095+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-selection-proof-stop-activation.json",
+      "activationReceiptSHA256": "64807874b2aae633c7f1848290cd597d4463df0887a61e74ac7462ccc3acd3d5",
+      "artifactManifestSHA256": "eb78eb38c5de5203d51f5faa495053f08c559ccfd1e8ab6ef114ce2578868194",
+      "qualificationScope": "Reviewed selected-row timestamp/CAS and stop-reason source, exact cumulative artifact, distinct runtime PID, payload-aware passive readiness and matching served artifact. No new inference; live model or concurrent-update behavior is not established by this qualification."
+    },
+    {
+      "build": "b1f73d08+union-8e2728a94124",
+      "qualifiedAt": "2026-11-02T20:06:20.752345+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-deadline-correlation-activation-20261102.json",
+      "activationReceiptSHA256": "7ac4faadd1e845a9edd31836373cba643287c64b33ebb47800a25d9e03c42815",
+      "artifactManifestSHA256": "f938dc78bcb3f59737ea7fdc0e2db8a93ce9dc928e7a2eae71d5a49a213f5591",
+      "qualificationScope": "Reviewed Pressed-call correlation and bounded NVIDIA not-found recognition, exact cumulative artifact with preserved MITM limitation, distinct runtime PID, payload-aware passive readiness and matching served build identity. No new inference; live correlation and durable NVIDIA storage/skip behavior remain unproved."
+    },
+    {
+      "build": "b1f73d08+union-b6958c5318a6",
+      "qualifiedAt": "2026-11-04T13:14:58.185711+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-cooldown-activation-20261104.json",
+      "activationReceiptSHA256": "43e3dab3021e46eb8b18328057e4c0df070ecf22039890b41c72a09b98d0b202",
+      "artifactManifestSHA256": "f8cc7d3ba6869b9163bed7d088228c29ef0af6c744bb4ecbeac9ea2e6edc680d",
+      "qualificationScope": "Reviewed exact-model cooldown classification with preserved existing swap hotfix, exact cumulative artifact with preserved MITM limitation, distinct runtime PID, payload-aware passive readiness and matching served build identity. No new inference; actual provider availability and local fallback recovery remain unproved."
+    },
+    {
+      "build": "b1f73d08+union-9ddebce0d7e8",
+      "qualifiedAt": "2026-11-04T17:32:09.713043+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-routing-r5-activation-20261104.json",
+      "historicalActivation": {
+        "path": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-routing-r5-activation-20261104.json",
+        "sha256": "3bec79dfed64b370315f9f0306389a2fc86fae933f691e96ee240836f2665af9"
+      },
+      "historicalRollback": {
+        "path": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/router-routing-r5-explicit-rollback-20261104.json",
+        "sha256": "cc6436998a577372f73d16ff5da3fc6b5ca6753d75b63ee1b309135ba5734ff8"
+      },
+      "artifactManifestSHA256": "2454e9da195fd3926dd637bd8c7cc386512d515ae814aaa831975ef9410abe36",
+      "qualificationScope": "Exact intended router artifact with historical passive activation and verified rollback evidence. Current runtime qualification is required separately at activation. No inference or provider availability claim."
     }
   ]
 }

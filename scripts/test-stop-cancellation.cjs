@@ -51,12 +51,20 @@ globalThis.WebSocket = FakeSocket;
 globalThis.AudioContext = class { sampleRate = 16000; destination = {}; audioWorklet = { addModule: async () => {} }; async resume() {} async close() { audioContextsClosed++; } createMediaStreamSource() { return { connect() {} }; } createGain() { return { gain: { value: 1 }, connect() {} }; } };
 globalThis.AudioWorkletNode = class { port = {}; connect() {} disconnect() { workletDisconnected++; } };
 dom.window.HTMLMediaElement.prototype.play = async () => {};
-let fetchImpl;
-globalThis.fetch = (...args) => fetchImpl(...args);
+let fetchImpl, publicPageMounted = true;
+globalThis.fetch = (url, init = {}) => {
+  if (String(url).startsWith('/api/chat') && !init.method) return Promise.resolve(response(null));
+  if (String(url).startsWith('/api/chat') && init.method === 'DELETE') return Promise.resolve(response({cleared:true}));
+  if (publicPageMounted && !init.method && url === '/api/trip') return Promise.resolve(response(null));
+  if (publicPageMounted && !init.method && url === '/api/memory') return Promise.resolve(response({pendingConsent:[],memoryEnabled:false}));
+  return fetchImpl(url, init);
+};
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const response = data => ({ ok: true, status: 200, text: async () => JSON.stringify(data), json: async () => data });
 const chatReply = reply => response({ reply, spokenReply: reply, options: [], byCategory: {}, memoryUsed: [], clarifyingQuestions: [], activeAgents: [], timing: { totalMs: 1, phases: {} }, intent: { destination: '', origin: '', travelerCount: 1, categories: [], missing: [], confidence: 0 }, dataModeSummary: { live: 0, mock: 0 }, trip: null });
 async function mount(Component, props = {}) {
+ if (Component === Page) publicPageMounted = true;
+ if (Component === FullPage) publicPageMounted = false;
  const element = document.createElement('div'); document.body.appendChild(element); const renderer = createRoot(element);
  await act(async () => renderer.render(React.createElement(Component, props)));
  return async () => { await act(async () => renderer.unmount()); element.remove(); };

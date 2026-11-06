@@ -1,31 +1,11 @@
 /**
- * Busola Demo Sandbox - the single in process state container.
- *
- * PER PROCESS VOLATILE STATE. READ THIS BEFORE RELYING ON ANYTHING HERE.
- * ---------------------------------------------------------------------
- *  - There is no database, no Supabase, no external memory service and no
- *    credential anywhere in this sandbox. This module is the whole backend.
- *  - State lives in one object owned by the Next server process. It is NOT
- *    shared between processes, between workers, or between the server and the
- *    browser. The browser keeps its own copy of whatever it was handed.
- *  - A server restart, a hot reload that re evaluates this module, or a deploy
- *    clears everything back to the deterministic seed. Nothing is persisted.
- *  - NOTHING here writes to disk. Evidence files under `ROOT/evidence` are
- *    written by scripts, never by this module at runtime.
- *  - The seed is deterministic: fixed identifiers, fixed timestamps, no
- *    Math.random. The same reset always produces the same state.
- *
- * Test isolation: the only shared handle is the exported `store` singleton. Call
- * `store.reset()` between tests and the state, plus the deterministic id
- * sequences in the agent modules, return to the seed. No other module level
- * mutable state leaks between tests.
- *
- * Single source of truth: trips own their own components, monitors and booking
- * events, exactly as the contract models them. The store does not keep a second
- * copy of those. `snapshot().monitors` and `snapshot().handoffEvents` are
- * derived views across the trips, so they can never drift from the trips.
+ * Request-bound traveler store. HTTP callers must use withTravelerSession.
+ * SQLite provides single-host durability and immutable trip revisions; the old
+ * deterministic memory container remains available only under NODE_ENV=test.
  */
-
+import { travelerContext, type TravelerContext } from './traveler-session';
+import { RepositoryError } from './traveler-repository.mjs';
+import { sharedTripSnapshot } from './trip-sharing';
 import {
   SANDBOX_NOTICE,
   emptyProfile,
@@ -69,8 +49,8 @@ export interface SandboxSnapshot {
   monitorChecks: MonitorCheckRecord[];
   config: AdminConfig;
   volatility: {
-    scope: 'per_process';
-    persisted: false;
+    scope: 'per_process' | 'traveler_session';
+    persisted: boolean;
     note: string;
   };
 }
@@ -510,14 +490,114 @@ class SandboxStore {
 
 export type { SandboxStore };
 
-/**
- * The single shared handle. Importing this module twice in one process yields
- * the same instance, which is the point: the Next server owns exactly one copy
- * of the sandbox state.
- */
-export const store = new SandboxStore();
-
-/** Convenience for tests and for the demo reset control. */
-export function resetStore(): void {
-  store.reset();
+// Proposed sensitive values remain transient until the traveler confirms them.
+// This queue is private, bounded and expires; it is not written to SQLite.
+const pendingConsent = new Map<string, { expiresAt: number; items: TravelerProfile['pendingConsent'] }>();
+function consentKey(context: TravelerContext): string { return JSON.stringify([context.scope.tenantId, context.scope.travelerId]); }
+function pendingFor(context: TravelerContext): TravelerProfile['pendingConsent'] {
+  const key = consentKey(context), row = pendingConsent.get(key);
+  if (!row || row.expiresAt <= Date.now()) { pendingConsent.delete(key); return []; }
+  return deepClone(row.items);
 }
+function rememberPending(context: TravelerContext, items: TravelerProfile['pendingConsent']): void {
+  const key = consentKey(context);
+  for (const [id, row] of pendingConsent) if (row.expiresAt <= Date.now()) pendingConsent.delete(id);
+  if (!items.length) { pendingConsent.delete(key); return; }
+  pendingConsent.delete(key);
+  pendingConsent.set(key, { expiresAt: Date.now() + 15 * 60 * 1000, items: deepClone(items) });
+  while (pendingConsent.size > 256) pendingConsent.delete(pendingConsent.keys().next().value!);
+}
+
+/** Private persisted facade; every database predicate includes server-owned scope. */
+class TravelerStore {
+  constructor(private context: TravelerContext) {}
+  private read(kind: string, id: string) { return this.context.repository.read(this.context.scope, kind, id); }
+  private list(kind: string): { id: string; version: number; value: any; createdAt: string; updatedAt: string }[] { return this.context.repository.list(this.context.scope, kind); }
+  getProfile(): TravelerProfile & { storageVersion: number } {
+    const row = this.read('profile', 'profile');
+    return { ...(row?.value ?? { ...emptyProfile(), memoryEnabled: false }), pendingConsent: pendingFor(this.context), storageVersion: row?.version ?? 0 };
+  }
+  setProfile(profile: TravelerProfile & { storageVersion?: number }, expectedVersion?: number): TravelerProfile & { storageVersion: number } {
+    const { storageVersion, pendingConsent: pending, ...value } = profile;
+    if (pending.length > 64 || JSON.stringify(pending).length > 16000) throw new RepositoryError('Too many pending preference choices. Confirm or discard them first.', 413);
+    const row = this.context.repository.write(this.context.scope, 'profile', 'profile', { ...value, pendingConsent: [] }, expectedVersion ?? storageVersion ?? 0);
+    rememberPending(this.context, pending);
+    return { ...row.value, pendingConsent: pendingFor(this.context), storageVersion: row.version };
+  }
+  eraseProfile(expectedVersion: number): TravelerProfile & { storageVersion: number } {
+    const row = this.context.repository.eraseMemory(this.context.scope, expectedVersion, { ...emptyProfile(), memoryEnabled: false });
+    rememberPending(this.context, []);
+    return { ...row.value, storageVersion: row.version };
+  }
+  listTrips(): TripWorkspace[] { return this.list('trip').map(row => ({ ...row.value, version: row.version })); }
+  getTrip(id: string): TripWorkspace | null { const row = this.read('trip', id); return row ? { ...row.value, version: row.version } : null; }
+  getTripRef(id: string): TripWorkspace | null { return this.getTrip(id); }
+  putTrip(trip: TripWorkspace & { version?: number }, expectedVersion?: number): TripWorkspace {
+    const { version, ...value } = trip;
+    const row = this.context.repository.write(this.context.scope, 'trip', trip.tripId, value, expectedVersion ?? version ?? 0);
+    return { ...row.value, version: row.version };
+  }
+  removeTrip(id: string, expectedVersion?: number): boolean {
+    return this.context.repository.erase(this.context.scope, 'trip', id, expectedVersion);
+  }
+  getTripVersions(id: string): { version: number; createdAt: string; trip: TripWorkspace }[] {
+    return this.context.repository.versions(this.context.scope, 'trip', id).map((row: { version: number; createdAt: string; value: TripWorkspace }) => ({ version: row.version, createdAt: row.createdAt, trip: { ...row.value, version: row.version } }));
+  }
+  shareTrip(id: string, expectedVersion: number, expiresInSeconds?: number) {
+    return this.context.repository.share(this.context.scope, id, expectedVersion, sharedTripSnapshot, expiresInSeconds);
+  }
+  revokeShare(id: string, token: string, expectedVersion: number): boolean {
+    return this.context.repository.revokeShare(this.context.scope, id, token, expectedVersion);
+  }
+  getConversation<T = unknown>(id: string): T | null { return this.read('conversation', id)?.value ?? null; }
+  saveConversation(id: string, value: unknown): void {
+    const prior = this.read('conversation', id);
+    this.context.repository.write(this.context.scope, 'conversation', id, value, prior?.version ?? 0);
+  }
+  removeConversation(id: string): void {
+    const prior = this.read('conversation', id);
+    if (prior) this.context.repository.erase(this.context.scope, 'conversation', id, prior.version);
+  }
+  listConversations<T = unknown>(): { id: string; value: T }[] { return this.list('conversation').map(row => ({ id: String(row.id), value: row.value })); }
+  getConfig(): AdminConfig { return this.read('config', 'config')?.value ?? defaultAdminConfig(); }
+  setConfig(config: AdminConfig): AdminConfig {
+    const prior = this.read('config', 'config');
+    return this.context.repository.write(this.context.scope, 'config', 'config', config, prior?.version ?? 0).value;
+  }
+  listMonitors(tripId?: string): MonitorSubscription[] { return this.listTrips().filter(t => !tripId || t.tripId === tripId).flatMap(t => t.monitors); }
+  listHandoffEvents(tripId?: string): BookingHandoffEvent[] { return this.listTrips().filter(t => !tripId || t.tripId === tripId).flatMap(t => t.bookingEvents); }
+  listMonitorChecks(monitorId?: string): MonitorCheckRecord[] { return this.list('monitor_check').map(row => row.value as MonitorCheckRecord).filter(r => !monitorId || r.monitorId === monitorId); }
+  recordMonitorCheck(record: MonitorCheckRecord): MonitorCheckRecord {
+    // Live monitoring remains gated separately. This persistence is private to the traveler.
+    const id = `check_${Date.now()}_${globalThis.crypto.randomUUID()}`;
+    this.context.repository.write(this.context.scope, 'monitor_check', id, record, 0); return deepClone(record);
+  }
+  getState(): SandboxState { return { profile: this.getProfile(), trips: this.listTrips(), config: this.getConfig(), monitorChecks: this.listMonitorChecks(), seededAt: '' }; }
+  snapshot(): SandboxSnapshot {
+    return { ...this.getState(), sandbox: true, transactions: 'disabled', notice: SANDBOX_NOTICE,
+      monitors: this.listMonitors(), handoffEvents: this.listHandoffEvents(),
+      volatility: { scope: 'traveler_session', persisted: true, note: 'Private cookie-bound traveler state persists in single-host SQLite. Losing the cookie loses access; cross-device sign-in is not implemented.' } };
+  }
+  reset(): void { throw new RepositoryError('Use explicit scoped deletion controls; global reset is unavailable.', 403); }
+}
+const testStore = new SandboxStore();
+const testConversations = new Map<string, unknown>();
+/** Existing tests may inject/reset the deterministic store; HTTP code cannot. */
+export const store = new Proxy({} as TravelerStore & SandboxStore, {
+  get(_target, property) {
+    const context = travelerContext();
+    if (context) {
+      const scoped = new TravelerStore(context);
+      const value = Reflect.get(scoped, property);
+      return typeof value === 'function' ? value.bind(scoped) : value;
+    }
+    if (process.env.NODE_ENV !== 'test') throw new RepositoryError('HTTP store access requires withTravelerSession.', 403, 'scope_required');
+    if (property === 'getConversation') return (id: string) => deepClone(testConversations.get(id) ?? null);
+    if (property === 'saveConversation') return (id: string, value: unknown) => { testConversations.set(id, deepClone(value)); };
+    if (property === 'removeConversation') return (id: string) => { testConversations.delete(id); };
+    if (property === 'listConversations') return () => [...testConversations].map(([id, value]) => ({ id, value: deepClone(value) }));
+    const value = Reflect.get(testStore, property);
+    return typeof value === 'function' ? value.bind(testStore) : value;
+  },
+});
+export function resetStore(): void { store.reset(); testConversations.clear(); pendingConsent.clear(); }

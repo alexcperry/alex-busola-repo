@@ -12,3 +12,9 @@ tsconfig.tsbuildinfo
 !.env.example
 .busola-lifecycle.lock/
 node_modules
+
+# Private traveler database and SQLite journal files
+.busola-state/
+
+.busola-state
+RELEASE-LOCK.json

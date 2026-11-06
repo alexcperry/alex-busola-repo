@@ -1,0 +1,23 @@
+/** Shared contract for a public-web itinerary. Unknown values stay null. */
+export type PlannerKind = 'flight' | 'stay' | 'transfer' | 'activity';
+export interface PlannerBrief {
+  origin: string | null; destination: string | null; startDate: string | null; endDate: string | null;
+  adults: number | null; children?: number | null; rooms?: number | null;
+  budget: number | null; currency: string | null;
+  interests: string[]; pinnedInterests: string[];
+  categories?: PlannerKind[]; noExtras?: boolean; preferences?: string[];
+}
+export type PlannerBasis = 'party_total' | 'roundtrip_per_person' | 'oneway_per_person' | 'per_room_night' | 'per_person' | 'transfer_oneway_per_person' | 'transfer_oneway_party' | 'unknown';
+export interface PlannerOffer {
+  id: string; kind: PlannerKind; title: string; url: string; observedAt: string;
+  amount: number | null; currency: string | null; basis: PlannerBasis;
+  /** Date/party match relates only to a public price; none of these represent booking confirmation. */
+  matched: boolean; fromPrice: boolean; note?: string; tags?: string[];
+  /** An absolute scheduled time only when the source supplied it. */
+  startsAt?: string; endsAt?: string; relatedUrls?: string[];
+  /** Enables an optional cabin comparison only when independently present on source rows. */
+  fare?: { cabin: 'economy' | 'business' | 'other'; origin: string; destination: string;
+    outboundDate: string; returnDate: string; travelers: number; feesIncluded: boolean;
+    /** Comparable refundability, change conditions and bags backed by the public source. */
+    conditionsKey: string; itineraryKey?: string; benefit?: string; };
+}

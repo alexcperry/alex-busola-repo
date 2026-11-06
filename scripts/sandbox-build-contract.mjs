@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 export const RECEIPT_FILE = '.next/busola-build-receipt.json';
 const PUBLIC_FLAGS = ['NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW', 'NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE'];
 const SOURCE_DIRS = ['src', 'public', 'config'];
-const LAUNCHER_FILES = ['scripts/sandbox.mjs', 'scripts/sandbox-config.mjs', 'scripts/sandbox-build-contract.mjs', 'scripts/sandbox-lifecycle.mjs'];
+const LAUNCHER_FILES = ['scripts/sandbox.mjs', 'scripts/sandbox-config.mjs', 'scripts/sandbox-build-contract.mjs', 'scripts/sandbox-lifecycle.mjs', 'scripts/public-price-browser.mjs'];
 const ROOT_FILES = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'tsconfig.json', 'jsconfig.json', '.babelrc', '.babelrc.json', '.browserslistrc']);
 const EXCLUDED_DIRS = new Set(['.git', '.next', 'node_modules', 'evidence', 'tests', '__tests__', 'test']);
 const rebuild = reason => new Error(`Busola sandbox build refused: ${reason}. Rebuild with npm run sandbox:build, then retry npm run sandbox:start.`);

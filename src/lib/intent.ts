@@ -16,6 +16,7 @@
  */
 
 import { CATEGORIES, type Category, type TravelerProfile, type TripIntent } from '@/lib/contract';
+import { resolveTravelConstraints, startsNewTrip } from '@/lib/travel-constraints';
 
 /* ------------------------------------------------------------------ options */
 
@@ -1066,6 +1067,12 @@ const TRAVELER_NOUNS = 'adults?|people|persons?|passengers?|guests?|travel+ers?|
 export function explicitTravelerCount(text: string): number | null {
   const normalized = normalizeText(text);
 
+  const adults = new RegExp(`\\b(${COUNT_ALT})\\s+adults?\\b`).exec(normalized);
+  const children = new RegExp(`\\b(${COUNT_ALT})\\s+(?:children|kids?)\\b`).exec(normalized);
+  if (adults && children) {
+    const total = (parseCount(adults[1]) ?? 0) + (parseCount(children[1]) ?? 0);
+    if (total > 0 && total <= 60) return total;
+  }
   const explicit = new RegExp(`\\b(${COUNT_ALT})\\s+(?:${TRAVELER_NOUNS})\\b`).exec(normalized);
   if (explicit) {
     const count = parseCount(explicit[1]);
@@ -1274,12 +1281,13 @@ interface IntentRead {
 
 function readIntent(text: string, options: ParseIntentOptions): IntentRead {
   const rawText = text.trim();
+  const extractionText = rawText.replace(/\bnot\s+[^,;.!?]{1,70}?\s+(?:but|rather)\s+/gi, '');
   const profile = options.profile;
   const today = ymdFromLocalDate(options.now ?? new Date());
 
-  const categories = detectCategories(rawText);
-  const places = detectPlaces(rawText);
-  const normalized = normalizeText(rawText);
+  const categories = detectCategories(extractionText);
+  const places = detectPlaces(extractionText);
+  const normalized = normalizeText(extractionText);
   const anchored = ANCHOR_PATTERN.test(normalized);
 
   let destination = places.destination;
@@ -1302,12 +1310,12 @@ function readIntent(text: string, options: ParseIntentOptions): IntentRead {
       destination,
       startDate: dates.startDate,
       endDate: dates.endDate,
-      travelerCount: detectTravelerCount(rawText, profile),
-      budget: detectBudget(rawText),
-      cabinClass: detectCabinClass(rawText, categories, profile),
-      luxury: detectLuxury(rawText, profile),
-      directOnly: detectDirectOnly(rawText),
-      interests: detectInterests(rawText, profile),
+      travelerCount: detectTravelerCount(extractionText, profile),
+      budget: detectBudget(extractionText),
+      cabinClass: detectCabinClass(extractionText, categories, profile),
+      luxury: detectLuxury(extractionText, profile),
+      directOnly: detectDirectOnly(extractionText),
+      interests: detectInterests(extractionText, profile),
       missing,
       confidence,
     },
@@ -1318,7 +1326,16 @@ function readIntent(text: string, options: ParseIntentOptions): IntentRead {
 
 /** Single-message intent extraction. */
 export function parseIntent(text: string, options: ParseIntentOptions = {}): TripIntent {
-  return readIntent(text, options).intent;
+  const intent = readIntent(text, options).intent;
+  const explicitPlaces = detectPlaces(text.replace(/\bnot\s+[^,;.!?]{1,70}?\s+(?:but|rather)\s+/gi, ''));
+  intent.constraints = resolveTravelConstraints(text, { now: options.now, explicitTravelerCount: explicitTravelerCount(text), parsedIntent: {
+    ...intent, origin: explicitPlaces.origin, destination: explicitPlaces.destination,
+    cabinClass: detectCabinClass(text, intent.categories),
+  } });
+  if (intent.constraints.travelerCount !== null && !intent.constraints.issues.some(i=>i.field==='travelerCount')) intent.travelerCount=intent.constraints.travelerCount;
+  if (intent.constraints.directOnly !== null) intent.directOnly = intent.constraints.directOnly;
+  if (intent.constraints.luxury !== null) intent.luxury = intent.constraints.luxury;
+  return intent;
 }
 
 /** Alias kept for callers that prefer the longer name. */
@@ -1336,7 +1353,8 @@ export function parseIntentFromMessages(messages: readonly IntentMessage[], opti
 
   if (userTexts.length === 0) return parseIntent('', options);
   const latest = readIntent(userTexts[userTexts.length - 1], options);
-  if (userTexts.length === 1) return latest.intent;
+  latest.intent = parseIntent(userTexts[userTexts.length - 1], options);
+  if (userTexts.length === 1 || startsNewTrip(latest.intent.rawText)) return latest.intent;
 
   // Resolve earlier turns in order: concatenating them selects the first city
   // and duration again, so a later refinement can undo the previous one.
@@ -1393,6 +1411,21 @@ export function parseIntentFromMessages(messages: readonly IntentMessage[], opti
       : merged.destination && (latest.explicitStart || context.confidence === 'high')
         ? 'high'
         : 'medium';
+  const explicitPlaces = detectPlaces(latest.intent.rawText.replace(/\bnot\s+[^,;.!?]{1,70}?\s+(?:but|rather)\s+/gi, ''));
+  merged.constraints = resolveTravelConstraints(latest.intent.rawText, {
+    previous: context.constraints, now: options.now, turn: userTexts.length - 1, explicitTravelerCount: explicitTravelerCount(latest.intent.rawText),
+    parsedIntent: { ...latest.intent, origin: explicitPlaces.origin, destination: explicitPlaces.destination,
+      cabinClass: detectCabinClass(latest.intent.rawText, latest.intent.categories) },
+  });
+  // Bare replies to departure questions have already been resolved above.
+  if (merged.origin && merged.origin !== context.origin && !explicitPlaces.origin && context.missing.includes('origin')) {
+    merged.constraints.origin = merged.origin;
+    merged.constraints.destination = context.constraints?.destination ?? context.destination;
+    merged.constraints.evidence.origin = { source: 'user', text: latest.intent.rawText, turn: userTexts.length - 1 };
+  }
+  if (merged.constraints.travelerCount !== null && !merged.constraints.issues.some(i=>i.field==='travelerCount')) merged.travelerCount=merged.constraints.travelerCount;
+  if (merged.constraints.directOnly !== null) merged.directOnly = merged.constraints.directOnly;
+  if (merged.constraints.luxury !== null) merged.luxury = merged.constraints.luxury;
   return merged;
 }
 

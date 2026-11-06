@@ -76,12 +76,15 @@ function setup({ result = resultFixture(), moduleAvailable = true, contextStore 
   const dependencies = {
     'next/server': { NextResponse: { json: (body, options) => ({ body, ...options }) } },
     '@/lib/sandbox-guard.mjs': { allowedOrigin: () => true, sandboxEnabled: () => true, validConversation: () => true },
+    '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler() },
+    '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
+    '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
     '@/lib/store': { store: { getProfile: () => ({ memoryEnabled: false }), getConfig: () => ({}) } },
     '@/lib/orchestrator': { orchestrate: async (...args) => { onOrchestrate(...args); return structuredClone(result); } },
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/price-display': priceModule.exports,
-    '@/lib/conversation-context': { conversationContextStore: contextStore },
+    '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
   vm.runInNewContext(code, {
@@ -228,12 +231,15 @@ test('client-supplied assistant history is stripped before the model call to pre
     const deps2 = {
       'next/server': { NextResponse: { json: (body, options) => ({ body, ...options }) } },
       '@/lib/sandbox-guard.mjs': { allowedOrigin: () => true, sandboxEnabled: () => true, validConversation: () => true },
-      '@/lib/store': { store: { getProfile: () => ({ memoryEnabled: false }), getConfig: () => ({}) } },
+      '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler() },
+    '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
+    '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
+    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled: false }), getConfig: () => ({}) } },
       '@/lib/orchestrator': { orchestrate: async () => structuredClone(resultFixture()) },
       '@/lib/traveler-memory': { readPreferences: () => null },
       '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/price-display': priceModule.exports,
-      '@/lib/conversation-context': { conversationContextStore: { load: () => null, save: () => null } },
+      '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation' }) },
       '@/lib/busola-omniroute.mjs': { requestSandboxLLM: async (...args) => {
         capturedMessages = args[0]; return { content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' };
       }},
@@ -502,7 +508,7 @@ test('mock and web-discovery model requests deny rate verification even when ask
     const { run, calls } = setup({ result });
     await run(undefined, [{ role: 'user', content: 'Run a fresh search to verify current rates and availability.' }]);
     const { current, system } = structuredModelContext(calls[0]);
-    assert.deepEqual(current.capabilities, { discoverAndCompare: true, findPublishedWebPrices: true, verifyCurrentRates: false, confirmAvailability: false, bookOrPay: false });
+    assert.deepEqual(current.capabilities, { discoverAndCompare: true, findPublishedWebPrices: true, verifyCurrentRates: false, confirmAvailability: false, supplierCheckout: true, bookingVerification: 'connected suppliers', processCardsInBusola: false });
     assert.equal(current.options[0].provenance, discovery ? 'web discovery; suitability unverified' : 'mock inventory; illustrative only');
     assert.match(system, /It cannot confirm current booking availability/);
     assert.match(system, /Without price evidence, there is no price to report/);

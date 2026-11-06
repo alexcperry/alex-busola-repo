@@ -11,8 +11,9 @@ export interface MemoryCenterProps {
   /** Remembered preferences the orchestrator says it used on the last search. */
   memoryUsed: string[];
   onPatch: (patch: Partial<TravelerProfile>) => void;
-  onConsent: (field: string, decision: 'confirm' | 'reject') => void;
+  onConsent: (field: string, decision: 'confirm' | 'reject', value: string) => void;
   onDisable: () => void;
+  onErase?: () => void;
   onExport: () => void;
   onRefresh: () => void;
   busy: boolean;
@@ -140,6 +141,7 @@ export default function MemoryCenter({
   onPatch,
   onConsent,
   onDisable,
+  onErase,
   onExport,
   onRefresh,
   busy,
@@ -235,8 +237,9 @@ export default function MemoryCenter({
             onClick={onDisable}
             disabled={busy}
           >
-            Disable and erase memory
+            Disable memory
           </button>
+          {onErase ? <button type="button" className="bu-btn bu-btn-sm bu-btn-danger" disabled={busy} onClick={onErase}>Erase preferences and conversation history</button> : null}
         </div>
         <p className="bu-xs bu-muted" style={{ marginBlockStart: 8 }}>
           Disable asks the server to turn memory off. Export downloads the stored profile to this
@@ -290,7 +293,7 @@ export default function MemoryCenter({
                   <button
                     type="button"
                     className="bu-btn bu-btn-sm bu-btn-primary"
-                    onClick={() => onConsent(item.field, 'confirm')}
+                    onClick={() => onConsent(item.field, 'confirm', item.value)}
                     disabled={busy}
                   >
                     Confirm and store
@@ -298,7 +301,7 @@ export default function MemoryCenter({
                   <button
                     type="button"
                     className="bu-btn bu-btn-sm"
-                    onClick={() => onConsent(item.field, 'reject')}
+                    onClick={() => onConsent(item.field, 'reject', item.value)}
                     disabled={busy}
                   >
                     Reject

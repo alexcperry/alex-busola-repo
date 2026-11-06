@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sandboxEnabled, allowedOrigin } from '@/lib/sandbox-guard.mjs';
 import { store } from '@/lib/store';
+import { withTravelerSession } from '@/lib/traveler-session';
 import {
   defaultAdminConfig,
   setAgentEnabled,
@@ -19,6 +20,7 @@ export const runtime = 'nodejs';
 const json = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
 function guard(request: Request) {
+  if (process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1') return json({ error: 'Use the local operator console for supplier configuration.' }, 404);
   if (!sandboxEnabled(process.env)) return json({ error: 'Sandbox configuration is not enabled.' }, 503);
   if (!allowedOrigin(request.headers.get('origin'), process.env)) return json({ error: 'Cross-origin requests are blocked.' }, 403);
   return null;
@@ -27,10 +29,22 @@ function guard(request: Request) {
 export async function GET(request: Request) {
   const refused = guard(request);
   if (refused) return refused;
+  return withTravelerSession(request, () => handleGET(request));
+}
+
+async function handleGET(request: Request) {
+  const refused = guard(request);
+  if (refused) return refused;
   return json(store.getConfig());
 }
 
 export async function POST(request: Request) {
+  const refused = guard(request);
+  if (refused) return refused;
+  return withTravelerSession(request, () => handlePOST(request));
+}
+
+async function handlePOST(request: Request) {
   const refused = guard(request);
   if (refused) return refused;
   let body: Record<string, unknown>;

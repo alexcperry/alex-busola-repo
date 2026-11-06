@@ -70,7 +70,7 @@ for (const [name, change] of unknownCases) {
   test(`trip: ${name} withholds component, handoff and aggregate quotes`, () => {
     const html = renderTrip(trip([option(change)]));
     assertUnknown(html);
-    assert.doesNotMatch(html, /percent committed|Selected components exceed/);
+    assert.doesNotMatch(html, /percent planned|Selected components exceed/);
     const totals = html.slice(html.indexOf('Budget summary'), html.indexOf('Trip id'));
     assert.doesNotMatch(totals, /class="bu-num">\$|class="bu-price-amount bu-num">\$/);
   });
@@ -78,11 +78,11 @@ for (const [name, change] of unknownCases) {
 test('mixed known and unknown package never presents the known subtotal as a full total', () => {
   const known = option(); const unknown = option({ category: 'activity', priceBasis: 'on request', priceAmount: 0 }, 'activity');
   const html = renderExecutive([known, unknown], { hotel: [known], activity: [unknown] });
-  const summary = html.slice(html.indexOf('Recommended package total'), html.indexOf('Top option in each'));
+  const summary = html.slice(html.indexOf('Combined itinerary estimate'), html.indexOf('Top option in each'));
   assert.match(summary, /Price on request/); assert.doesNotMatch(summary, /\$120/);
   const workspace = renderTrip(trip([known, unknown]));
   const totals = workspace.slice(workspace.indexOf('Budget summary'), workspace.indexOf('Trip id'));
-  assert.match(totals, /Price on request/); assert.doesNotMatch(totals, /\$120|percent committed/);
+  assert.match(totals, /Price on request/); assert.doesNotMatch(totals, /\$120|percent planned/);
   assert.match(workspace.slice(workspace.indexOf('aria-label="Trip components"')), /\$120/);
 });
 test('mixed comparison does not treat unknown zero as cheapest', () => {
@@ -102,7 +102,7 @@ test('known prices preserve money, labels, comparisons and complete totals', () 
   assert.match(renderExecutive([first, second], { hotel: [first] }), /Costs \$60 against the recommendation/);
   assert.match(renderCompare([first, second]), /Costs \$60 more than the baseline, about 50 percent/);
   const saved = renderTrip(trip([first, second]));
-  assert.match(saved, /\$300/); assert.match(saved, /30 percent committed/);
+  assert.match(saved, /\$300/); assert.match(saved, /30 percent planned/);
 });
 test('handoff lookup preserves positive quotes while orphaned zero stays unknown', () => {
   const saved = trip([option({ priceAmount: 0 })]);
@@ -153,7 +153,7 @@ test('observed web amount, provenance and conditions appear on every price surfa
     assert.match(html, /Published web price, not a quote for your dates or party/);
     assert.match(html, /Taxes excluded. Other fees are unverified/);
     assert.doesNotMatch(html, /Taxes and fees excluded/);
-    assert.doesNotMatch(html, /Price: Live data|Lowest price|Best value|Cheapest of the compared options|percent committed/);
+    assert.doesNotMatch(html, /Price: Live data|Lowest price|Best value|Cheapest of the compared options|percent planned/);
   }
 });
 test('web evidence must agree exactly with displayed amount, currency and basis', () => {
@@ -259,4 +259,47 @@ test('draft trips save web sources with unspecified party size without inventing
     assert.throws(() => createTrip({ title: 'Invalid', destination: '', startDate: '', endDate: '', travelers }), /Traveler count/);
     if (travelers !== undefined) assert.throws(() => updateTrip(saved, { travelers }), /Traveler count/);
   }
+});
+
+
+test('calendar dates do not shift backward in a western timezone', () => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    const { formatDate } = require(path.join(compiled, 'components/OptionCard.js'));
+    assert.equal(formatDate('2026-12-10'), 'Dec 10, 2026');
+  } finally { if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous; }
+});
+test('a verified supplier booking is counted even without an earlier Busola handoff', () => {
+  const workspace = trip([option()], false);
+  workspace.components[0].status = 'confirmed'; workspace.components[0].confirmationReference = 'SUPPLIER-123';
+  workspace.components[0].bookingProof = 'supplier_confirmed';
+  const { handoffSummary } = require(path.join(compiled, 'lib/booking-handoff.js'));
+  assert.equal(handoffSummary(workspace).confirmedBySupplier, 1);
+});
+test('suggested alternatives are excluded from the selected trip subtotal', () => {
+  const workspace = trip([option({}, 'selected'), option({priceAmount:900}, 'alternative')]);
+  workspace.components[1].status = 'suggested';
+  const html = renderTrip(workspace), totals = html.slice(html.indexOf('Budget summary'), html.indexOf('Trip id'));
+  assert.match(totals, /\$120/); assert.doesNotMatch(totals, /\$1,020|\$900/);
+});
+
+test('different quote currencies cannot produce a complete-looking budget percentage', () => {
+  const workspace = trip([option({ currency: 'USD', priceAmount: 900 })]);
+  workspace.budget = { amount: 1000, currency: 'EUR' };
+  const html = renderTrip(workspace), totals = html.slice(html.indexOf('Budget summary'), html.indexOf('Trip id'));
+  assert.match(totals, /Your budget: €1,000/);
+  assert.match(totals, /common-currency total/);
+  assert.doesNotMatch(totals, /percent|bu-bar/);
+});
+
+test('supplier-confirmed dates supersede unverified web discovery dates', () => {
+  const workspace = trip([observed()], false), component = workspace.components[0];
+  component.status = 'confirmed'; component.bookingProof = 'supplier_confirmed';
+  component.confirmationReference = 'SUPPLIER-123';
+  component.bookingReceipt = { supplierId: 'hotel', reference: 'SUPPLIER-123', supplierProductId: 'hotel-1', checkedAt: '2026-11-05T12:00:00Z',
+    bookedScope: { startDate: '2026-12-10', endDate: '2026-12-14', travelers: 2 } };
+  assert.match(renderTrip(workspace), /Dec 10, 2026 to Dec 14, 2026 · supplier-confirmed dates/);
+  component.status = 'selected'; component.bookingProof = 'traveler_reported';
+  assert.doesNotMatch(renderTrip(workspace), /supplier-confirmed dates/);
 });

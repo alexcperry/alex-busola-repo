@@ -84,8 +84,7 @@ export default function ConversationPanel({
       {messages.length === 0 ? (
         <div className="bu-stack-sm">
           <p className="bu-empty">
-            No turns yet. Ask in plain language, for example a destination, dates, travelers and a
-            budget.
+            Where are you leaving from, and where would you like to go? Tell me what you already know about dates, travelers, your total budget, and anything you’d like to keep.
           </p>
           {suggestions.length ? (
             <div className="bu-stack-sm">

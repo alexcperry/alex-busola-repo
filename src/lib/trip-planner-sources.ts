@@ -1,0 +1,399 @@
+/** Public travel pricing: queries find sources, only freshly read product pages supply money. */
+import { createHash } from 'node:crypto';
+import { directTripPage } from './trip-planner-public-read';
+import { readPlannerPage } from './planner-browser';
+import { publicWebUrl, readPublicBrowserPage, scrapePublicPage, searchPublicPages, type PublicPage, type PublicSearchRow } from './firecrawl-page';
+import { explicitAmount, extractWebPrices } from './web-price-evidence';
+import type { PlannerBasis, PlannerKind, PlannerOffer } from './trip-planner-types';
+
+export interface TripSourceInput {
+  origin: string; destination: string; startDate: string; endDate: string; travelers: number;
+  adults?: number; children?: number; rooms?: number; currency?: string; interests?: string[]; pinnedInterests?: string[]; preferences?: string[]; categories?: PlannerKind[];
+}
+export interface TripSourceOption {
+  component: PlannerKind; title: string; url: string; observedAt: string; sourceHost: string;
+  unitPrice: number|null; currency: string|null; basis: PlannerBasis; quantity: number|null; estimatedTotal: number|null;
+  match: 'dated'|'advertised'|'unpriced'; assumptions: string[]; evidenceText: string; fromPrice: boolean;
+  cabin?: 'economy'|'business'; tags: string[]; relatedUrls?: string[];
+  originalPrice?: {amount:number; currency:string; rate:number; date:string; sourceUrl:string};
+  fare?: PlannerOffer['fare'];
+}
+export interface SourceTrace {kind: PlannerKind; phase:'search'|'read'|'direct'|'browser'|'conversion'|'reuse'; url?:string; query?:string; elapsedMs:number; outcome:string}
+export interface TripSourceReport {components:Record<PlannerKind,TripSourceOption[]>;traces:SourceTrace[];elapsedMs:number;cached:boolean}
+type Transport = { search:typeof searchPublicPages; read:typeof scrapePublicPage; browser:typeof readPublicBrowserPage; fx:typeof euroRates };
+const categories = ['flight','stay','transfer','activity'] as const;
+const cat = {flight:'flight', stay:'hotel', transfer:'transfer', activity:'activity'} as const;
+const safe = (s:string) => s.replace(/[\r\n]/g,' ').replace(/(?:-?site|inurl|allinurl|intitle|allintitle|filetype)\s*:\s*\S+/gi,'').slice(0,120).trim();
+const clean = (s:string) => s.replace(/&#(?:x([a-f\d]+)|(\d+));/gi,(_m,h,d)=>{const n=parseInt(h??d,h?16:10);return n>0&&n<=0x10ffff?String.fromCodePoint(n):' ';}).replace(/<[^>]*>/g,' ').replace(/\[([^\]]+)\]\(([^)]*)\)/g,'$1').replace(/[*_`#]/g,'').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
+const normalize=(s:string)=>clean(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+// Common city endonyms on local operator pages. Only normalize names, never prices, routes or venues.
+const cityText=(s:string)=>normalize(s).replace(/\b(?:lisboa|lisbonne|lissabon)\b/g,'lisbon').replace(/\b(?:milano|mailand)\b/g,'milan').replace(/\b(?:roma|rom)\b/g,'rome').replace(/\b(?:wien|vienne)\b/g,'vienna').replace(/\bmunchen\b/g,'munich').replace(/\bpraha\b/g,'prague').replace(/\bwarszawa\b/g,'warsaw').replace(/\bfirenze\b/g,'florence').replace(/\bbruxelles|brussel\b/g,'brussels');
+const has=(text:string,needle:string)=>cityText(text).includes(cityText(needle));
+const money=(v:number)=>Math.round(v*100)/100;
+const unique=<T>(xs:T[])=>[...new Set(xs)];
+const nights=(i:TripSourceInput)=>Math.round((Date.parse(i.endDate)-Date.parse(i.startDate))/86400000);
+const wordsFood=/\b(food|culinary|gourmet|gastronom|tasting|gastron[oó]mic[ao]|gastronom[ií]a|gastronomia)/i;
+const dateOK=(s:string)=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+const interest=(i:TripSourceInput)=>[...(i.pinnedInterests??[]),...(i.interests??[])].map(safe).filter(s=>s&&!/[\w.+-]+@[\w.-]+|(?:https?:|www\.)|\+?\d[\d ()-]{6,}\d|\b(?:passport|card number|confirmation number|medical record)\b/i.test(s)).slice(0,4).join(' ');
+/** Translate preferences into whitelisted public search terms; never submit the free-text preference record. */
+export function lookupHints(i:Pick<TripSourceInput,'preferences'>,k:PlannerKind):string {
+  const prefs=(i.preferences??[]).join(' ').slice(0,2000);
+  const terms:[PlannerKind[],RegExp,string][]=[
+    [['stay','activity'],/walkable|walkability|walking distance|centrally located|city cent(?:re|er)/i,'central walkable location'],
+    [['flight'],/non[- ]?stop|direct.only|direct flights?/i,'nonstop direct flight'],
+    [['stay','transfer','activity'],/wheelchair|step[- ]free|accessible|limited mobility|mobility access/i,'step-free accessible'],
+    [['activity'],/vegetarian/i,'vegetarian options'],[['activity'],/vegan/i,'vegan options'],[['activity'],/gluten[- ]free/i,'gluten-free options'],
+    [['stay'],/quiet|low noise/i,'quiet room'],[['stay'],/breakfast included/i,'breakfast included'],
+    [['stay','activity','transfer'],/family friendly|family-friendly/i,'family friendly'],[['transfer'],/public transport|metro|train instead/i,'public transport ticket'],
+  ];
+  return terms.filter(([ks,match])=>ks.includes(k)&&match.test(prefs)).map(t=>t[2]).slice(0,3).join(' ');
+}
+const cur=(s?:string)=>/^[A-Z]{3}$/.test(s??'')?s!:'EUR';
+const fmtDate=(s:string)=>new Date(s+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+interface Lane {kind:PlannerKind; cabin?:'economy'|'business'; reverse?:boolean}
+export function buildTripSourceQuery(i:TripSourceInput,l:Lane):string {
+  const orig=safe(i.origin),dest=safe(i.destination),who=`${i.travelers} travelers ${cur(i.currency)}`, dates=`${fmtDate(i.startDate)} to ${fmtDate(i.endDate)}`;
+  const hint=lookupHints(i,l.kind);
+  switch(l.kind){
+    case 'flight':return l.reverse?`flights ${dest} to ${orig} ${fmtDate(i.endDate)} one-way airline fare per passenger ${who} ${hint}`:`flights ${orig} to ${dest} ${dates} official airline round trip ${l.cabin??'economy'} class return fare per passenger ${who} ${hint}`;
+    case 'stay':return `${dest} city centre hotel accommodation ${dates} ${i.rooms??1} room ${who} price per room per night published rates ${hint}`;
+    case 'transfer':return `${dest} metro from the airport price per journey contactless ${cur(i.currency)} ${hint}`;
+    case 'activity':return `${dest} ${wordsFood.test(interest(i))?'food walking tour':interest(i)||'walking tour'} official local tour operator adult price per person ${dates} ${who} ${hint}`;
+  }
+}
+const noPrice=/\b(?:average(?:ly)?|averages?|typical|usually cost|save up to|discount code|was formerly|previous price|sold out|unavailable|child(?:ren)?'s price|deposit|membership|baggage fee|luggage fee|booking fee|city tax|per mile|reward points|miles only|strike.?through)\b|~~/i;
+const currencyPattern=/(?:\b(EUR|GBP|USD|CAD|AUD|CHF|PLN|CZK|DKK|NOK|SEK|HUF|RON|BRL|MXN|JPY|AED|INR|NZD|SGD|HKD)\b|([€£]|US\$|C\$|A\$|NZ\$))\s*(\d+(?:[,.]\d+)*)|(\d+(?:[,.]\d+)*)\s*(EUR|GBP|USD|CAD|AUD|CHF|PLN|CZK|DKK|NOK|SEK|HUF|RON|BRL|MXN|JPY|AED|INR|NZD|SGD|HKD|[€£])/gi;
+const symbols:Record<string,string>={'€':'EUR','£':'GBP','US$':'USD','C$':'CAD','A$':'AUD','NZ$':'NZD'};
+function datedExcerpt(s:string,i:TripSourceInput):boolean {
+  // Never infer date match from the query or URL. Both explicit calendar dates and party must be attached to the price.
+  const dateWords=(d:string)=>[d,fmtDate(d),new Date(d+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})];
+  return dateWords(i.startDate).some(d=>has(s,d))&&dateWords(i.endDate).some(d=>has(s,d))&&new RegExp('\\b'+i.travelers+'\\s+(?:adults?|travelers?|travellers?|guests?|passengers?)\\b','i').test(s);
+}
+function cabin(text:string):TripSourceOption['cabin'] {
+  if(/\b(premium economy|mixed cabin|economy and business|business and economy)\b/i.test(text))return undefined;
+  const b=/\bbusiness(?:[-\s]+class)?\b/i.test(text),e=/\b(?:economy|coach)(?:[-\s]+class)?\b/i.test(text);
+  return b!==e?(b?'business':'economy'):undefined;
+}
+function routeOK(title:string,p:PublicPage,i:TripSourceInput,l:Lane):boolean {
+  // Destination/route must be on the actual page, never only in the search snippet or query.
+  const top=[p.title,new URL(p.url).pathname.replace(/[-_/]/g,' '),p.markdown.slice(0,700),title].join(' ');
+  if(!has(top,i.destination))return false;
+  if(l.kind==='flight'){
+    if(!has(top,i.origin))return false;
+    // A page about an unrelated pair may list requested cities separately in navigation; require route binding.
+    const norm=normalize([p.title,title,p.markdown.slice(0,850)].join(' ')); const first=normalize(l.reverse?i.destination:i.origin),last=normalize(l.reverse?i.origin:i.destination);
+    const a=norm.indexOf(first), b=norm.indexOf(last,Math.max(0,a+first.length)); return a>=0&&b>=a&&b-a<=105;
+  }
+  if(l.kind==='activity'&&wordsFood.test(interest(i))&&!wordsFood.test(p.title+' '+title+' '+p.markdown.slice(0,280)))return false;
+  if(l.kind==='transfer'&&!/airport|aeroporto|aeropuerto/i.test(top+' '+p.markdown.slice(0,24000)+' '+[...p.html.matchAll(/\balt=["']([^"']{1,300})["']/gi)].map(m=>m[1]).join(' ')))return false;
+  return true;
+}
+function airportStation(p:PublicPage):string|null {
+  if(!/metro|rail|transit|airport|aeroport/i.test(new URL(p.url).hostname+' '+p.title))return null;
+  const text=p.markdown+' '+[...p.html.matchAll(/\balt=["']([^"'<>]{0,220})["']/gi)].map(m=>m[1]).join(' ');
+  return text.match(/(?:airport|aeroporto|aeropuerto)\s+(?:(?:metro|train|rail|bus)\s+)?station\b|(?:metro|train|rail) station (?:at|in) the airport/i)?.[0]??null;
+}
+function classify(i:TripSourceInput,l:Lane,text:string,unit:string):PlannerBasis {
+  const s=normalize(unit+' '+text);
+  if(l.kind==='flight'){
+    const qty=i.travelers===2?'(?:2|two|both)':String(i.travelers);
+    if(new RegExp('(?:total (?:party|group) price|(?:total|return|round.trip) (?:price|fare) for '+qty+' (?:travelers?|passengers?|adults?))','i').test(s)&&new RegExp('(?:both|'+String(i.travelers)+'|'+qty+') (?:travelers?|passengers?|adults?)','i').test(s)&&!/(?:per|each) (?:person|passenger|adult)/i.test(s))return 'party_total';
+    if(/group|total party|for (?:all|both|\d+) (?:passengers|adults|travelers)/i.test(s)&&!/(?:per|each) (?:person|passenger|adult)/i.test(s))return 'unknown';
+    if(/round[- ]?trip|return (?:fare|flight|ticket)|outbound and return|return journey|volta e ida|ida e volta|aller.retour/i.test(s))return 'roundtrip_per_person';
+    if(/one[- ]?way|single journey|outbound fare/i.test(s))return 'oneway_per_person';
+    return 'unknown';
+  }
+  if(l.kind==='stay'){
+    if(/per person|per adult|per guest|per bed|dormitory bed/i.test(s))return 'unknown';
+    if(/\bper night|\/night|nightly(?:\s+room)?\s+rate|room.night|1 night(?:\s*[,·;–-]\s*\d+\s*(?:adults?|guests?))|por noite|por noche|par nuit|a night/i.test(s))return 'per_room_night';
+    if(datedExcerpt(text,i)&&/total(?: stay)?(?: price)?|full stay/i.test(s))return 'party_total';
+    return 'unknown';
+  }
+  if(l.kind==='transfer'){
+    if(/round[- ]?trip|return (?:ticket|journey|transfer)/i.test(s))return 'unknown'; // avoid multiplying a return fare twice
+    const tariff=/bank card.{0,48}(?:metro|rail) journey|single journey on the (?:metro|rail|transit) network|per trip|per (?:metro )?journey|per (?:metro )?trip|metro journey|per ride|both directions|either direction|to and from|from and to|bidirectional|each way|fixed (?:fare|price|rate)|flat (?:fare|price|rate)|single (?:ticket|journey fare)|standard (?:adult )?fare/i.test(s);
+    if(!tariff)return 'unknown';
+    if(/bank card.{0,48}(?:metro|rail) journey|single journey on the (?:metro|rail|transit) network|per trip|per person|per adult|per passenger|per (?:metro )?journey|per (?:metro )?trip|metro journey|per ride|single (?:ticket|journey|trip|fare)|one[- ]way (?:ticket|fare)|\/person/i.test(s))return 'transfer_oneway_per_person';
+    if(/per vehicle|per car|per taxi|per group|\/vehicle/i.test(s))return 'transfer_oneway_party';
+    return 'unknown';
+  }
+  if(/(?:^|[|\n])\s*adults?\s*(?:\([^|]{0,30}\))?\s*[|:]|per adult|per person|per participant|per ticket|\/adult|\/person|adult price|adult ticket|adults?\s*\((?:from|aged?|over|[0-9])|price per guest|por pessoa|por persona|par personne/i.test(s))return 'per_person';
+  return 'unknown';
+}
+const priceIdentity=(v:TripSourceOption)=>[v.component,v.url,v.title,v.unitPrice,v.currency,v.basis,v.cabin].join('|');
+function product(i:TripSourceInput,l:Lane,p:PublicPage,title:string,amount:number,currency:string,unit:string,excerpt:string,from:boolean):TripSourceOption|null {
+  if(l.kind==='transfer'&&/zapping|stored.value|top.up|prepaid card/i.test(excerpt))return null;
+  if(l.kind==='transfer'&&/metro journey/i.test(excerpt)&&!/bank card|contactless/i.test(excerpt))return null;
+  if(l.kind==='flight'&&!localRoutesMatch(title+' | '+excerpt,i,l))return null;
+  if(l.kind==='activity'&&wordsFood.test(interest(i))&&!/food.{0,22}(?:tour|walk)|culinary (?:walking )?tour|tasting tour|gastronom(?:ic|y|ia) (?:walking )?tour|gastronomico/i.test(title+' '+p.title))return null;
+  if(!publicWebUrl(p.url)||!Number.isFinite(Date.parse(p.observedAt))||!routeOK(title,p,i,l)||!Number.isFinite(amount)||amount<=0)return null;
+  if(l.kind==='stay'){
+    const needed=Math.ceil(i.travelers/(i.rooms??1));const text=clean(title+' '+excerpt);
+    const cap=text.match(/(?:sleeps|maximum(?: of)?|capacity (?:for|of)|for up to|occupancy(?: of)?)\s+(?:up to )?(one|two|three|four|five|six|[1-9]\d?)\s*(?:guests?|people|persons?|adults?|travell?ers?)?/i);
+    const words:Record<string,number>={one:1,two:2,three:3,four:4,five:5,six:6};const max=cap?(words[cap[1].toLowerCase()]??Number(cap[1])):null;
+    if((max!==null&&max<needed)||(needed>1&&/single (?:room|occupancy)|room for one|one guest only|single-use/i.test(text)))return null;
+    const property=p.title.split(/\s*[|·]\s*/).find(t=>/\b(?:hotel|guesthouse|hostel|inn|resort|lodge)\b/i.test(t)&&!/^(?:hotels|best|top|rooms and suites)/i.test(t));
+    if(property&&title!==p.title&&!has(title,property))title=`${property} — ${title.replace(/^(?:rooms? (?:and|&) suites?|accommodations?)\s*[—–-]\s*/i,'')}`;
+  }
+  const basis=classify(i,l,excerpt,unit), matched=datedExcerpt(excerpt,i), assumptions:string[]=[];
+  // Do not let a per-person amount silently serve as a room price, a one-way flight become a round trip, or an excursion cover a private group.
+  const children=i.children??0, persons=i.travelers, qty=basis==='per_room_night'?nights(i)*(i.rooms??1):basis==='per_person'||basis==='roundtrip_per_person'?persons:basis==='transfer_oneway_per_person'?2*persons:basis==='transfer_oneway_party'?2:basis==='party_total'?1:null;
+  if(!matched)assumptions.push('Published price, not confirmed for these travel dates or party.');
+  if(from)assumptions.push('Advertised starting price.');
+  if(basis==='per_room_night')assumptions.push(`${nights(i)} nights × ${i.rooms??1} room(s); using the displayed nightly price for each night, subject to occupancy and rate changes.`);
+  if(basis==='roundtrip_per_person'||basis==='per_person')assumptions.push(`${persons} travelers at the displayed unit price.`);
+  if(l.kind==='transfer'&&airportStation(p))assumptions.push(`The source identifies an airport station (${airportStation(p)}).`);
+  if(basis.startsWith('transfer_oneway'))assumptions.push('Planning estimate for outbound and return airport journeys at the published single-journey rate; verify direction, time and any supplements.');
+  if(basis==='oneway_per_person')assumptions.push('One-way fare only; a return fare is still needed.');
+  if(!/all (?:taxes (?:and|&) fees|mandatory fees) included|includes all taxes and fees/i.test(excerpt))assumptions.push('Mandatory fees, taxes and final availability are not verified.');
+  if(basis==='unknown')assumptions.push('Price basis is not sufficient to extend this amount to the whole party/stay.');
+  if(children>0)assumptions.push('Age-specific rates and room occupancy have not been verified.');
+  const fields=p.title+' '+title+' '+excerpt; const cabinLabel=l.kind==='flight'?cabin(excerpt)||cabin(title)||cabin(p.title):undefined;
+  const fare = l.kind==='flight' && cabinLabel && matched && basis==='roundtrip_per_person' ? evidencedFare(i,excerpt,cabinLabel) : undefined;
+  return {fare,component:l.kind,title:clean(title).slice(0,150),url:p.url,sourceHost:new URL(p.url).hostname,observedAt:p.observedAt,unitPrice:amount,currency,basis,quantity:qty,estimatedTotal:qty===null?null:money(qty*amount),match:matched?'dated':'advertised',assumptions,evidenceText:clean(excerpt).slice(0,550),fromPrice:from,cabin:cabinLabel,tags:unique([...(cabinLabel?[cabinLabel]:[]),...(l.kind==='activity'&&wordsFood.test(fields)?['food tour']:[]),...(l.reverse?['inbound']:[])])};
+}
+export { product as qualifyExtractedTripProduct };
+function localRoutesMatch(text:string,i:TripSourceInput,l:Lane):boolean {
+  const from=l.reverse?i.destination:i.origin, to=l.reverse?i.origin:i.destination;
+  for(const part of text.split(/[\n|—–]|(?:→)/).map(clean)){
+    const pairs=[...part.matchAll(/(?:\b(?:flights?|fares?|fly|airline tickets?)\s+(?:from\s+)?|\bfrom\s+)([\p{L}][\p{L}.'() -]{0,55}?)\s+to\s+([\p{L}][\p{L}.'() -]{0,55})/giu)];
+    for(const p of pairs)if(!has(p[1],from)||!normalize(p[2]).startsWith(normalize(to)))return false;
+    if(/(?:travel|tickets|flights|fares) to /i.test(part)&&!has(part,to))return false;
+  }
+  return true;
+}
+function evidencedFare(i:TripSourceInput,excerpt:string,cabin:'economy'|'business'):PlannerOffer['fare'] {
+  const feesIncluded=!/(?:not|excludes?|excluding|extra|additional|without)\s+(?:all\s+)?(?:taxes|fees)|(?:taxes|fees)[^.;]{0,22}(?:not included|excluded|extra|additional)/i.test(excerpt)&&/includes all taxes and (?:mandatory )?fees|all taxes and (?:mandatory )?fees included/i.test(excerpt);
+  const bags=excerpt.match(/\b(?:no checked bags?|\d+ checked bags?(?: of \d+ ?kg)?)\b/i)?.[0];
+  const changes=excerpt.match(/\b(?:no changes permitted|changes included|changes not permitted|changes (?:for|with) (?:a )?fee (?:of )?(?:(?:EUR|GBP|USD)|[€£])\s*\d+(?:[.,]\d+)?)\b/i)?.[0];
+  const refunds=excerpt.match(/\b(?:non[- ]refundable|fully refundable|not refundable)\b/i)?.[0];
+  // Both operating sectors must be explicitly identified; route/date alone do not identify flights.
+  const ids=unique(Array.from(excerpt.matchAll(/\b(?!(?:EUR|USD|GBP|CAD|AUD)\b)([A-Z][A-Z0-9]\s?\d{2,4})\b/g)).map(m=>m[1].replace(/\s/g,'')));
+  const benefit=[...excerpt.matchAll(/\b(?:lounge access|lie-flat seat|priority boarding)\b/gi)].find(m=>!/(?:no|not|without|excludes?|supplement|extra cost)\s+(?:free |complimentary )?$/i.test(excerpt.slice(Math.max(0,m.index-35),m.index))&&!/^(?: is)?\s*(?:not included|excluded|costs extra|for a fee|available at extra cost)/i.test(excerpt.slice(m.index+m[0].length)))?.[0];
+  return {cabin,origin:i.origin,destination:i.destination,outboundDate:i.startDate,returnDate:i.endDate,travelers:i.travelers,feesIncluded,
+    conditionsKey:bags&&changes&&refunds?normalize([bags,changes,refunds].join('|')):'',itineraryKey:ids.length===2?ids.join('|'):undefined,benefit};
+}
+function offerLineProducts(i:TripSourceInput,l:Lane,p:PublicPage):TripSourceOption[] {
+  // Named operator page / offering plus a locally associated unit price. Exclude average/marketing/fees, mixed or previous amounts.
+  const results:TripSourceOption[]=[]; const labeled = l.kind==='flight' ? [...p.html.matchAll(/aria-label=["']([^"'<>]{20,550})["']/gi)].map(m=>m[1]).filter(t=>/round.trip|one.way|return fare/i.test(t)&&/\d+[.,]?\d*\s*(?:EUR|GBP|USD|€|£)|(?:EUR|GBP|USD|€|£)\s*\d/i.test(t)).slice(0,100):[];
+  const raw=[...labeled.map(t=>'# '+t),...p.markdown.slice(0,125000).split(/\n/)].map(t=>t.replace(/(\d)\s+([,.])\s*(\d{2})/g,'$1$2$3').replace(/\beuros?\b/ig,'EUR')).filter(t=>t.trim()).slice(0,2400); let heading='';
+  for(let ix=0;ix<raw.length;ix++){
+    const line=clean(raw[ix]); if(!line||line.length>1200)continue;
+    if(/^#{1,5}\s/.test(raw[ix]))heading=line.slice(0,180);
+    if(l.kind==='activity'&&/^(?:youth|children?|child|infant|teen|student)\b/i.test(heading))continue;
+    if(noPrice.test(line)||/\b(?:up to|at most)\b.{0,16}(?:EUR|€)/i.test(line))continue;
+    const values=[...line.matchAll(currencyPattern)];if(values.length!==1)continue;
+    const amountScope=line.slice(Math.max(0,values[0].index!-10),values[0].index!+values[0][0].length+10);
+    if(/[-–—]\s*(?:€|£|EUR|GBP|USD)\s*\d|(?:€|£|EUR|GBP|USD)\s*\d+[.,]?\d*\s*[-–—]\s*\d|\bbetween\b/i.test(amountScope))continue;
+    const m=values[0],token=(m[1]||m[2]||m[5]||'').toUpperCase(),code=symbols[token]??token; const value=explicitAmount(m[3]||m[4],code); if(value===null)continue;
+    const nearby=[clean(raw[ix-1]??''),line,clean(raw[ix+1]??'')];
+    const ageBand=l.kind==='activity'?raw.slice(Math.max(0,ix-5),ix).map(clean).reverse().find(t=>/^(?:adult|adults|youth|child|children|infant)(?:\s*\([^)]*\))?$/i.test(t)):undefined;
+    if(ageBand&&!/^adults?\b/i.test(ageBand))continue;
+    if(ageBand)nearby.unshift(ageBand+' '+(nearby[0]??''));
+    const context=unique([heading,line,...nearby.filter(s=>s!==line&&s.length<125&&!/[€£$]|\b(?:EUR|GBP|USD)\b/i.test(s))]).join(' | ');
+    if(noPrice.test(context)||(!/\b(?:from|price|fare|rate|ticket|room|night|adult|person|round.trip|return|one.way|vehicle|transfer|tour|journey|ride|metro|contactless|trip|class|por pessoa|por noite)\b/i.test(context)))continue;
+    const title=p.title||heading;if(!title)continue;
+    if(l.kind==='flight'&&/^From\s/i.test(line)&&/fare type|round.trip/i.test(line)&&!localRoutesMatch(line,i,l))continue;
+    // An explicit foreign route in an ancillary heading is not an offer for this route. A block about an unrelated add-on is not the headline product.
+    if(/\b(?:parking|breakfast|rental car|souvenir|deposit|discount|luggage|meal supplement|resort fee|tax only|gift card|child price|extra night|optional extra)\b/i.test(heading+' '+line))continue;
+    if(l.kind==='flight'&&!/return|round.trip|one.way/i.test(line+' '+heading+' '+nearby[0]+' '+nearby[2]))continue;
+    if(l.kind==='flight'&&/(?:flights?|fares?) (?:to|from) [A-Za-z]/i.test(heading)&&!has(heading,i.destination)&&!has(heading,i.origin))continue;
+    if(l.kind==='activity'&&wordsFood.test(interest(i))&&!wordsFood.test([title,heading].join(' ')))continue;
+    const row=product(i,l,p,title,value,code,'',context,/\bfrom\b|starting/i.test(context)); if(row&&row.basis!=='unknown')results.push(row);
+  }
+  return results;
+}
+function editorialOrStale(title:string,url:string):boolean {
+  const u=new URL(url), path=u.pathname.toLowerCase(),host=u.hostname.toLowerCase();
+  if(/(?:^|\.)community\.|(?:^|\.)forum\.|(?:^|\.)reddit\.|(?:^|\.)tripadvisor\..*\/ShowTopic/i.test(host))return true;
+  if(/forum|showtopic[-/]|travel-board|discussion|(?:^|[-_/])guide(?:[-./]|$)|(?:^|[-_/])tips(?:[-./]|$)|(?:^|[-_/])advice(?:[-./]|$)|travel.?guide|dh20\d{2}|msrconf|issbd/.test(path+' '+host))return true;
+  if(/\b(?:forum|community discussion|travel advice|travel board|what (?:a room|it) (?:really )?costs|tourist guide|tickets, lines and map|getting from |ways to get|transportation options compared|dh20\d{2})\b/i.test(title))return true;
+  return /\b(?:city guide|travel guide|cost of living|best \d+|best guided|what to expect|travel tips|travel news|conference|symposium|delegate rates|dh20[0-9]{2}|average (?:cost|price))\b/i.test(title)||/\/(?:city-guides?|travel-guides?|guides?|blog|stories?|news|articles?)(?:\/|$)/i.test(new URL(url).pathname);}
+function publicLinks(page:PublicPage):{url:string;label:string}[]{
+ const out:{url:string;label:string}[]=[];for(const m of page.html.matchAll(/<a\b[^>]*?href=["']([^"'<>]{1,1600})["'][^>]*>([\s\S]{0,650}?)<\/a>/gi)){let u='';try{u=publicWebUrl(new URL(m[1].replace(/&amp;/g,'&'),page.url).href)||'';}catch{continue;}if(u&&!out.some(x=>x.url===u))out.push({url:u,label:clean(m[2])});if(out.length>=350)break;}return out;
+}
+export function qualifyTripPage(i:TripSourceInput,l:Lane,page:PublicPage):TripSourceOption[] {
+  if(!publicWebUrl(page.url)||!Number.isFinite(Date.parse(page.observedAt)))return [];
+  // News, TripAdvisor-style price summaries and citywide averages are not bookable products.
+  if(editorialOrStale(page.title,page.url))return [];
+  const rows=extractWebPrices(page,cat[l.kind]).flatMap(o=>{const e=o.evidence; const row=product(i,l,page,o.title,e.amount,e.currency,e.basis,e.excerpt,e.isFromPrice);return row?[row]:[];});
+  const supplemental=offerLineProducts(i,l,page);
+  return [...new Map([...rows,...supplemental].map(v=>[priceIdentity(v),v])).values()].filter(v=>l.cabin==='business'?v.cabin==='business':v.cabin!=='business').slice(0,8);
+}
+const ecbUrl='https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
+async function euroRates(signal:AbortSignal):Promise<{date:string;rates:Record<string,number>}|null>{
+  try {
+    const x=await fetch(ecbUrl,{signal:AbortSignal.any([signal,AbortSignal.timeout(3200)]),redirect:'error',headers:{Accept:'application/xml'},cache:'no-store'});
+    if(!x.ok||Number(x.headers.get('content-length')||0)>20000)return null;
+    const t=await x.text();if(t.length>20000)return null;
+    const date=t.match(/\btime=['"](\d{4}-\d\d-\d\d)['"]/i)?.[1];if(!date||!dateOK(date)||Date.now()-Date.parse(date)>8*864e5||Date.parse(date)>Date.now()+864e5)return null;
+    const rates:Record<string,number>={EUR:1};for(const m of t.matchAll(/currency=['"]([A-Z]{3})['"]\s+rate=['"]([0-9.]+)['"]/g)){const n=Number(m[2]);if(Number.isFinite(n)&&n>0)rates[m[1]]=n;}
+    return {date,rates};
+  } catch{return null;}
+}
+const transport:Transport={search:searchPublicPages,read:scrapePublicPage,browser:readPublicBrowserPage,fx:euroRates};
+export function normalizedPreferenceHints(preferences?:string[]):string[] {return categories.map(k=>lookupHints({preferences},k));}
+let activeWebCalls=0;
+const webWaiting:Array<()=>void>=[];
+async function withinWebLimit<T>(signal:AbortSignal,call:()=>Promise<T>):Promise<T>{
+  if(signal.aborted)throw signal.reason;
+  if(activeWebCalls>=2)await new Promise<void>(resolve=>webWaiting.push(resolve));else activeWebCalls++;
+  try{if(signal.aborted)throw signal.reason;return await call();}
+  finally{const next=webWaiting.shift();if(next)next();else activeWebCalls--;}
+}
+function alternateQuery(i:TripSourceInput,l:Lane):string {
+  if(l.kind==='stay')return `${i.destination} hotel rooms official "from" "per night" room rates`;
+  if(l.kind==='activity')return `${i.destination} ${wordsFood.test(interest(i))?'"food tour"':interest(i)||'walking tour'} price per person euro adult tickets official`;
+  if(l.kind==='transfer')return `${i.destination} metro official airport single ticket contactless airport to city fare`;
+  return `airline flights from ${l.reverse?i.destination:i.origin} to ${l.reverse?i.origin:i.destination} ${l.cabin??'economy'} ${l.reverse?'one-way':'round trip'} airline fares ${cur(i.currency)}`;
+}
+function checkoutPage(i:TripSourceInput,l:Lane):PublicSearchRow|null {
+  // Explicit-date deep links are additional candidates; URL parameters are not proof of an available price.
+  if(l.kind==='stay'){
+    const q=new URLSearchParams({ss:i.destination,checkin:i.startDate,checkout:i.endDate,group_adults:String(i.adults??i.travelers-(i.children??0)),group_children:String(i.children??0),no_rooms:String(i.rooms??1),selected_currency:cur(i.currency)});
+    return {url:`https://www.booking.com/searchresults.html?${q}`,title:`Stays in ${i.destination}`,description:'Search requested dates and occupancy.'};
+  }
+  if(l.kind==='flight'&&!l.reverse){
+    const q=new URLSearchParams({q:`${l.cabin??'economy'} round-trip flights from ${i.origin} to ${i.destination} departing ${i.startDate} returning ${i.endDate} for ${i.travelers} adults`,curr:cur(i.currency),hl:'en'});
+    return {url:`https://www.google.com/travel/flights?${q}`,title:`Flights from ${i.origin} to ${i.destination}`,description:'Search requested dates on the public flight comparison page.'};
+  }
+  return null;
+}
+function rankHit(i:TripSourceInput,l:Lane,r:PublicSearchRow):number {
+  const s=normalize(r.title+' '+r.description),url=r.url.toLowerCase();let score=0;
+  if(has(s,i.destination))score+=3;if(l.kind==='flight'&&has(s,i.origin))score+=3;
+  if(l.cabin==='business'&&/business.class/.test(s))score+=5;
+  if(l.kind==='activity'&&wordsFood.test(interest(i))&&wordsFood.test(r.title))score+=5;
+  if(l.kind==='transfer'&&/airport|shuttle|aeroporto/.test(s))score+=3;
+  if(l.kind==='stay'&&/hotel|guesthouse|apartment/.test(r.title.toLowerCase()))score+=3;
+  if(/[€£]|\bEUR\b/i.test(r.description))score+=2;
+  if(/tripadvisor|reddit|pinterest|instagram|youtube|quora|facebook|wikipedia|wikivoyage|\/city-guides?\/|\/travel-guides?\/|\/stor(?:y|ies)\//.test(url))score-=12;
+  if(l.kind==='transfer'&&/metro|airport|transit|shuttle/.test(new URL(url).hostname)){score+=6;if(/airport|aeroporto/.test(new URL(url).pathname))score+=8;}
+  if(editorialOrStale(r.title,r.url)||/\b(?:conference|congress|symposium|delegates?)\b/i.test(s))score-=30;
+  if(l.kind==='stay'&&/(?:guesthouse|double room|room rates|per night|double rooms)/i.test(s))score+=4;
+  if(l.kind==='activity'&&/food|tours?|culinary/.test(new URL(url).hostname)&&!url.includes('guide'))score+=3;
+  if(l.kind==='stay'&&/hotel|hostel|inn/.test(new URL(url).hostname))score+=3;
+  if(l.kind==='flight'&&/airline|airways|air\.|fly|aviation|flights-from/.test(url)&&has(r.title,i.origin)&&has(r.title,i.destination))score+=6;
+  if(/average|travel guide|cost of living|blog|forum|review of/.test(s))score-=4;
+  if(/round.trip|return fare|nightly rate|per (?:person|adult|night)|starting at|tickets from|single ticket/.test(s))score+=2;
+  return score;
+}
+function pairFlights(i:TripSourceInput,rows:TripSourceOption[],reverse:TripSourceOption[]):TripSourceOption[] {
+  const pairs:TripSourceOption[]=[];
+  for(const go of rows.filter(x=>x.basis==='oneway_per_person'&&!x.tags.includes('inbound'))){
+    for(const back of reverse.filter(x=>x.basis==='oneway_per_person')){
+      if(!go.unitPrice||!back.unitPrice||!go.currency||go.currency!==back.currency||go.cabin!==back.cabin||go.url===back.url)continue;
+      const price=money(go.unitPrice+back.unitPrice);
+      pairs.push({...go,title:`${i.origin} → ${i.destination} and return · two one-way fares`,basis:'roundtrip_per_person',match:'advertised',unitPrice:price,quantity:i.travelers,estimatedTotal:money(price*i.travelers),relatedUrls:[back.url],fromPrice:go.fromPrice||back.fromPrice,
+        assumptions:[`Outbound: ${go.title}, ${go.currency} ${go.unitPrice} per passenger. Return: ${back.title}, ${back.currency} ${back.unitPrice} per passenger. These are separate advertised fares, not a through ticket or confirmed dates.`],evidenceText:`Outbound: ${go.evidenceText} • Return: ${back.evidenceText}`,tags:unique([...go.tags,'separate one-way fares'])});
+    }
+  }
+  return pairs;
+}
+async function publicHtmlDiscovery(query:string,signal:AbortSignal):Promise<PublicSearchRow[]>{
+  const url='https://html.duckduckgo.com/html/?'+new URLSearchParams({q:query,kl:'uk-en'});const page=await directTripPage(url,signal);if(!page)return [];
+  const rows:PublicSearchRow[]=[];for(const m of page.html.matchAll(/<a\b([^>]*class=["'][^"']*result__a[^"']*["'][^>]*)>([\s\S]{0,550}?)<\/a>/gi)){
+    const raw=m[1].match(/href=["']([^"'<>]+)["']/i)?.[1];if(!raw)continue;let target='';try{const link=new URL(raw.replace(/&amp;/g,'&'),url);target=publicWebUrl(link.searchParams.get('uddg')??link.href)??'';}catch{continue;}
+    if(target&&!/duckduckgo\.com$/.test(new URL(target).hostname)&&!rows.some(x=>x.url===target))rows.push({url:target,title:clean(m[2]),description:''});if(rows.length>=6)break;
+  }return rows;
+}
+const reportCache=new Map<string,{at:number;report:TripSourceReport}>();
+export async function sourceTripComponents(input:TripSourceInput,options:{signal?:AbortSignal;currency?:string;forceRefresh?:boolean}={}, deps:Transport=transport):Promise<TripSourceReport>{
+  const began=performance.now(), components:TripSourceReport['components']={flight:[],stay:[],transfer:[],activity:[]}, traces:SourceTrace[]=[];
+  if(((!input.categories?.length||input.categories.includes('flight'))&&!input.origin?.trim())||!input.destination?.trim()||!dateOK(input.startDate)||!dateOK(input.endDate)||nights(input)<1||nights(input)>365||!Number.isInteger(input.travelers)||input.travelers<1||input.travelers>60)throw new Error('Trip sourcing requires a route, valid stay dates, and traveler count.');
+  const i={...input,origin:safe(input.origin??''),destination:safe(input.destination),currency:cur(options.currency??input.currency)};
+  const key=createHash('sha256').update(JSON.stringify([i.origin,i.destination,i.startDate,i.endDate,i.travelers,i.children??0,i.rooms??1,i.currency,interest(i),categories.map(k=>lookupHints(i,k)),i.categories?.slice().sort()])).digest('hex');
+  const previous=deps===transport?reportCache.get(key):null;
+  if(options.signal?.aborted)throw options.signal.reason;
+  if(!options.forceRefresh&&previous&&Date.now()-previous.at<240_000)return {...previous.report,cached:true,elapsedMs:Math.round(performance.now()-began),traces:[...previous.report.traces,{kind:'flight',phase:'reuse',elapsedMs:0,outcome:'Reused the same route, dates, party, currency and interests within four minutes; original observation timestamps retained.'}]};
+  const deadline=AbortSignal.timeout(34_000);const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
+  const readCache=new Map<string,Promise<Awaited<ReturnType<typeof scrapePublicPage>>>>(); const httpCache=new Map<string,Promise<PublicPage|null>>();
+  let browserReads=0,modelRead=false;const localKinds=new Set<PlannerKind>();
+  async function lane(l:Lane):Promise<TripSourceOption[]>{
+    if(signal.aborted)return [];
+    const query=deps===transport&&l.kind==='stay'?`${i.destination} hotel rooms official "from" "per night" double room`:deps===transport&&l.kind==='activity'&&wordsFood.test(interest(i))?`${i.destination} "food tour" operator official price per person adults ${i.currency}`:buildTripSourceQuery(i,l),start=performance.now();
+    const reply=await withinWebLimit(signal,()=>deps.search(query,{signal,limit:6,timeoutMs:7800}));
+    traces.push({kind:l.kind,phase:'search',query,elapsedMs:Math.round(performance.now()-start),outcome:reply.ok?`${reply.results.length} candidate links`:reply.code});
+    const discoveryRows=reply.ok?reply.results:deps===transport?await publicHtmlDiscovery(query,signal):[];
+    if(!discoveryRows.length&&!reply.ok){return [];}
+    const byDomain=new Set<string>(),ranked=[...discoveryRows].filter(r=>publicWebUrl(r.url)).sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a));
+    const ordered=ranked.filter(r=>{const d=new URL(r.url).hostname;if(byDomain.has(d))return false;byDomain.add(d);return true;});
+    const fallback=checkoutPage(i,l);if(fallback&&!ranked.some(r=>r.url===fallback.url))ordered.push(fallback);
+    const discovery=(r:PublicSearchRow):TripSourceOption=>({component:l.kind,title:r.title||new URL(r.url).hostname,url:r.url,sourceHost:new URL(r.url).hostname,observedAt:new Date().toISOString(),unitPrice:null,currency:null,basis:'unknown',quantity:null,estimatedTotal:null,match:'unpriced',assumptions:['Public discovery link; no qualified price was read.'],evidenceText:'',tags:[],fromPrice:false});
+    async function read(r:PublicSearchRow,mayBrowser:boolean,directOnly=false):Promise<TripSourceOption[]>{
+      if(signal.aborted)return [];
+      const t=performance.now();
+      if(deps===transport){let net=httpCache.get(r.url);if(!net){net=directTripPage(r.url,signal);httpCache.set(r.url,net);}const actual=await net;let direct=actual?qualifyTripPage(i,l,actual):[];
+        traces.push({kind:l.kind,phase:'direct',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:actual?`${direct.length} priced options on ${actual.title.slice(0,90)}`:'No admissible public HTML'});
+        if(direct.some(v=>v.estimatedTotal!==null))return direct;
+        if(actual&&l.kind==='transfer'&&/metro|airport|aeroport|transit/i.test(new URL(actual.url).hostname)){
+          const destHost=new URL(actual.url).hostname.replace(/^www\./,'');const ds=publicLinks(actual).filter(x=>x.url!==actual.url&&/airport|aeroporto|aeropuerto/i.test(x.label+' '+new URL(x.url).pathname)&&new URL(x.url).hostname.replace(/^www\./,'')===destHost).sort((a,b)=>Number(/metro.*airport|airport.*metro/i.test(b.url+b.label))-Number(/metro.*airport|airport.*metro/i.test(a.url+a.label))).slice(0,2);
+          const linked=await Promise.all(ds.map(async x=>{let t=httpCache.get(x.url);if(!t){t=directTripPage(x.url,signal);httpCache.set(x.url,t);}const page=await t,found=page?qualifyTripPage(i,l,page):[];traces.push({kind:l.kind,phase:'direct',url:x.url,elapsedMs:Math.round(performance.now()-start),outcome:`${found.length} priced options from linked operator airport page`});return found;}));direct=linked.flat();if(direct.some(v=>v.estimatedTotal!==null))return direct;
+        }
+        if(!directOnly&&actual&&l.kind==='stay'&&!modelRead&&!editorialOrStale(actual.title,actual.url)&&/[€£]|\bEUR\b/i.test(actual.markdown)&&performance.now()-began<20000){modelRead=true;const md=performance.now();try{const rows=await (await import('./trip-planner-extract')).extractPlannerPageOffers({input:i,kind:l.kind,page:actual,signal,reverse:l.reverse,cabin:l.cabin});traces.push({kind:l.kind,phase:'read',url:actual.url,elapsedMs:Math.round(performance.now()-md),outcome:`${rows.length} verified semantic candidates`});if(rows.some(v=>v.estimatedTotal!==null))return rows;}catch{traces.push({kind:l.kind,phase:'read',url:actual.url,elapsedMs:Math.round(performance.now()-md),outcome:'Semantic price reader unavailable; deterministic readers continue.'});}}
+
+        // A full, readable page has already been inspected: don't scrape the same HTML again or spend a browser slot on it.
+        if(directOnly||actual&&actual.markdown.trim().length>1000&&!/enable javascript|turn on javascript|loading availability/i.test(actual.markdown.slice(0,450)))return direct;
+        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});const parsed=br.ok?qualifyTripPage(i,l,br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from local browser`:br.code});if(br.ok)return parsed;}
+      }
+      let task=readCache.get(r.url);if(!task){task=withinWebLimit(signal,()=>deps.read(r.url,{signal,timeoutMs:6200}));readCache.set(r.url,task);}
+      const out=await task;let rows=out.ok?qualifyTripPage(i,l,out.page):[];
+      traces.push({kind:l.kind,phase:'read',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:out.ok?`${rows.length} priced options`:out.code});
+      if(!rows.some(v=>v.quantity!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok)rows=[...rows,...qualifyTripPage(i,l,br.page)];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from local browser`:br.code});}
+      if(!rows.some(v=>v.quantity!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted){
+        browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok)rows=[...rows,...qualifyTripPage(i,l,br.page)];
+        traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-bt),outcome:br.ok?`${rows.length} priced options`:br.code});
+      }
+      return rows;
+    }
+    const extra=deps===transport&&!l.reverse?(async()=>{const q=l.kind==='stay'?buildTripSourceQuery(i,l):alternateQuery(i,l);const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6500}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} additional source candidates`:x.code});return x.ok?x.results:[];})():Promise.resolve([] as PublicSearchRow[]);
+    const targeted=deps===transport&&(l.kind==='stay'||l.kind==='transfer')?(async()=>{const q=l.kind==='stay'?`${i.destination} hotel guesthouse official double room "from" "per night" ${i.currency}`: `${i.destination} by metro from the airport official metro contactless price per journey`;const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6000}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} targeted source candidates`:x.code});return x.ok?x.results:await publicHtmlDiscovery(q,signal);})():Promise.resolve([] as PublicSearchRow[]);
+    const extraRows=(await Promise.all([extra,targeted])).flat(); const uniqRows=new Map([...ordered,...extraRows.filter(r=>publicWebUrl(r.url))].map(r=>[r.url,r]));
+    ordered.splice(0,ordered.length,...[...uniqRows.values()].filter(r=>!editorialOrStale(r.title,r.url)).sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a)));
+    // Read a diverse set directly in the first wave. Don't hold operator sources behind paid scrape retries for blocked aggregators.
+    let rows:TripSourceOption[]=[]; const recover=async(p:Promise<TripSourceOption[]>)=>{try{return await p;}catch{return [];}};
+    if(deps===transport){
+      const quick=ordered.slice(0,9);rows=(await Promise.all(quick.map(r=>recover(read(r,false,true))))).flat();
+      if(!rows.some(x=>x.estimatedTotal!==null)&&!signal.aborted){
+        const more=ordered.slice(9,14);rows.push(...(await Promise.all(more.map(r=>recover(read(r,false,true))))).flat());
+      }
+      if(!rows.some(x=>x.estimatedTotal!==null)&&!signal.aborted&&performance.now()-began<25500){
+        // Reserve a render slot for a plausible dynamic property page. Editorial/conference URLs have already been removed.
+        const candidates=ordered.slice(0,8);const missing=await Promise.all(candidates.map(async r=>({r,page:await httpCache.get(r.url)})));
+        const best=missing.sort((a,b)=>Number(!b.page||b.page.markdown.length<1000)-Number(!a.page||a.page.markdown.length<1000)).slice(0,2);
+        rows.push(...(await Promise.all(best.map(({r},ix)=>recover(read(r,ix===0))))).flat());
+      }
+    }else rows=(await Promise.all(ordered.slice(0,4).map((r,ix)=>recover(read(r,ix===0))))).flat();
+    return [...rows,...ranked.slice(0,2).map(discovery)];
+  }
+  const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
+  const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'business'}]:[{kind:k}]);
+  const tasks=jobs.map(async l=>{
+    try{const data=await lane(l);if(l.kind==='flight'&&l.cabin==='economy'&&!data.some(r=>r.basis==='roundtrip_per_person')&&data.some(r=>r.basis==='oneway_per_person')&&performance.now()-began<22000){
+      const inbound=await lane({kind:'flight',reverse:true});return [...pairFlights(i,data,inbound),...data];
+    }return data;}
+    catch(e){if(options.signal?.aborted)throw e;traces.push({kind:l.kind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Public lookup incomplete'});return [];}
+  });
+  const completed=await Promise.all(tasks);if(options.signal?.aborted)throw options.signal.reason;
+  completed.forEach((rows,ix)=>components[jobs[ix].kind].push(...rows));
+  const all=Object.values(components).flat();
+  if(all.some(v=>v.unitPrice&&v.currency!==i.currency)&&!signal.aborted){
+    const ft=performance.now(),fx=await deps.fx(signal);traces.push({kind:'flight',phase:'conversion',url:ecbUrl,elapsedMs:Math.round(performance.now()-ft),outcome:fx?`ECB reference rates ${fx.date}`:'No current ECB exchange rate; original currencies retained.'});
+    if(fx)for(const v of all){
+      if(!v.currency||v.currency===i.currency||v.unitPrice===null||!fx.rates[i.currency]||!fx.rates[v.currency])continue;
+      const rate=fx.rates[i.currency]/fx.rates[v.currency],original=v.unitPrice;v.originalPrice={amount:original,currency:v.currency,rate,date:fx.date,sourceUrl:ecbUrl};
+      v.assumptions.push(`Source ${v.currency} ${original}; converted at ECB reference ${rate.toFixed(6)} ${i.currency}/${v.currency} (${fx.date}; ${ecbUrl}). Card charges and later rate changes excluded.`);
+      v.unitPrice=money(original*rate);v.currency=i.currency;if(v.quantity!==null)v.estimatedTotal=money(v.unitPrice*v.quantity);
+    }
+  }
+  for(const k of categories){
+    const sorted=[...new Map(components[k].map(v=>[priceIdentity(v),v])).values()].sort((a,b)=>Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
+    // Keep distinct economy/business alternatives even when one category returns many public rate cards.
+    const business=k==='flight'?sorted.filter(v=>v.cabin==='business').slice(0,3):[];
+    components[k]=[...new Set([...sorted.slice(0,8),...business])];
+  }
+  const report={components,traces,elapsedMs:Math.round(performance.now()-began),cached:false};
+  if(deps===transport&&wanted.every(k=>components[k].some(v=>v.estimatedTotal!==null))){reportCache.set(key,{at:Date.now(),report});if(reportCache.size>60)reportCache.delete(reportCache.keys().next().value!);}
+  return report;
+}
+export function toPlannerOffers(report:TripSourceReport):PlannerOffer[]{return Object.values(report.components).flat().map(v=>({id:createHash('sha256').update(priceIdentity(v)).digest('hex').slice(0,22),kind:v.component,title:v.title,url:v.url,observedAt:v.observedAt,amount:v.unitPrice,currency:v.currency,basis:v.basis,matched:v.match==='dated',fromPrice:v.fromPrice,note:[...v.assumptions,...(v.evidenceText?[`Source: ${v.evidenceText}`]:[])].join(' '),tags:v.tags,fare:v.fare,relatedUrls:v.relatedUrls}));}
