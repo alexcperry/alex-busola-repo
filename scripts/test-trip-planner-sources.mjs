@@ -10,6 +10,15 @@ function load(name){if(modules.has(name))return modules.get(name);const exports=
  vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
 const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
 const {verifyPlannerBatchExtraction:verifySemantic}=load('trip-planner-extract');
+const {pageFromPublicHtml}=load('trip-planner-public-read');
+test('browser-upgrade control pages cannot consume a real travel product evidence slot',()=>{
+ const html='<title>Flight comparison</title><main><h1>Time for an upgrade</h1><p>Looks like your browser needs a boost. To get the best experience, upgrade to a recent version of Chrome, Firefox, Safari, or Microsoft Edge.</p><a href="/flights">Proceed anyway</a></main>';
+ assert.equal(pageFromPublicHtml('https://travel.example.org/flights/unsupported?return=flights',html),null);
+});
+test('a product page remains readable when only its embedded media has a compatibility notice',()=>{
+ const page=pageFromPublicHtml('https://hotel.example.org/rooms','<title>Double rooms</title><main><h1>Double room</h1><p>Two adults, from EUR 95 per room per night.</p><video>Your browser does not support video; update your browser to view the video.</video></main>');
+ assert.ok(page);assert.match(page.markdown,/EUR 95 per room per night/);
+});
 const semanticFixture=(batch,values)=>verifySemantic(batch,JSON.stringify({offers:values.map(v=>{
  const index=batch.pages.findIndex(p=>p.page.url===v.url),page=batch.pages[index].page,quote=page.markdown.replace(/\s+/g,' ').trim();
  return {pageRef:'p'+index,kind:v.kind,productTitle:page.title,productUrl:page.url,priceRole:'base_product',relevance:'requested_component',amount:v.amount,currency:v.currency,amountText:String(v.amount),currencyText:v.currency,productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,basis:v.basis,direction:v.direction??'not_applicable',cabin:v.cabin??'unknown',fromPrice:false,appliesToParty:'general_adult',scope:{startDate:null,endDate:null,adults:null,children:null,rooms:null},assumptions:[]};

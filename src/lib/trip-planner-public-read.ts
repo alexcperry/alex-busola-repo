@@ -18,6 +18,9 @@ export function pageFromPublicHtml(url:string,html:string):PublicPage|null{
     .replace(/<h([1-6])\b[^>]*>/gi,(_,n)=>'\n'+'#'.repeat(Number(n))+' ').replace(/<\/(?:h[1-6]|p|div|li|tr|section|article)>|<br\s*\/?\s*>/gi,'\n')
     .replace(/<\/(?:td|th)>/gi,' | ').replace(/<[^>]*>/g,' ').replace(/[\t \r]+/g,' ').replace(/\n +/g,'\n').replace(/\n{3,}/g,'\n\n')).slice(0,180000);
   if(markdown.trim().length<40||/captcha|access denied|verify (?:that )?you are human|checking your browser|before you continue to|sign in to (?:view|continue)/i.test(title+' '+markdown.slice(0,1600)))return null;
+  // A browser-upgrade navigation screen must not occupy a product evidence slot.
+  // Ordinary product pages with an embedded-video compatibility notice remain usable.
+  if(/\/(?:unsupported|unsupported-browser|browser-not-supported)\/?$/i.test(new URL(url).pathname)&&/\b(?:upgrade|update)\b/i.test(markdown.slice(0,1600))&&/\b(?:browser|Chrome|Firefox|Safari|Microsoft Edge)\b/i.test(markdown.slice(0,1600)))return null;
   return {url,title,markdown,html:html.slice(0,1250000),observedAt:new Date().toISOString()};
 }
 export async function directTripPage(raw:string,signal:AbortSignal):Promise<PublicPage|null>{
