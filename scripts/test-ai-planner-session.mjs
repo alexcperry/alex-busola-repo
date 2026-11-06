@@ -1,0 +1,152 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createRequire} from 'node:module';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+// The actual session, agent, source-report conversion, selection checks and math
+// execute together. Only inference, web transport and persistence are injected.
+const native=createRequire(import.meta.url),modules=new Map(),rows=new Map();
+const memoryStore={
+ getConversation:key=>structuredClone(rows.get(key)??null),
+ saveConversation:(key,value)=>rows.set(key,structuredClone(value)),
+ removeConversation:key=>rows.delete(key),
+};
+function load(name){
+ if(name.startsWith('node:'))return native(name);
+ const short=name.split('/').at(-1);
+ if(short==='store')return {store:memoryStore};
+ if(short==='firecrawl-key')return {getFirecrawlKey(){throw Error('Live credentials are not used in offline integration tests.');}};
+ if(modules.has(short))return modules.get(short);
+ const exports={};modules.set(short,exports);
+ const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+short+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ vm.runInNewContext(code,{module:{exports},exports,require:load,URL,URLSearchParams,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout,process,Buffer,console},{filename:short+'.ts'});
+ return exports;
+}
+const {plannerTurn,savePlannerState,loadPlannerState,clearPlannerState}=load('./trip-planner-session');
+const {toPlannerOffers}=load('./trip-planner-sources');
+const signal=()=>new AbortController().signal;
+const user=content=>({role:'user',content});
+const assistant=content=>({role:'assistant',content});
+const provider='offline-integration-injected-model';
+const first='We would like to travel from Helsinki to Seville. We eat vegetarian food, prefer quiet rooms and definitely want a food tour.';
+const details='Two adults, one room, June 9 to June 12, 2027, with €1300 for the whole trip including flights, hotel, airport travel and a food tour.';
+const cut='Cut our budget by €250, but keep the exact same food tour.';
+const brief={origin:'Helsinki',destination:'Seville',startDate:'2027-06-09',endDate:'2027-06-12',adults:2,children:0,rooms:1,budget:1300,currency:'EUR',interests:['food tour'],pinnedInterests:[],preferences:['vegetarian food','quiet room']};
+function option(component,title,unitPrice,basis,tags=[]){return {
+ component,title,url:'https://supplier.example.org/'+title.toLowerCase().replace(/[^a-z]+/g,'-'),observedAt:new Date().toISOString(),sourceHost:'supplier.example.org',
+ unitPrice,currency:'EUR',basis,quantity:null,estimatedTotal:null,match:'advertised',assumptions:['Published price; dates, final availability and taxes are unverified.'],
+ evidenceText:title+' published source rate.',fromPrice:true,tags,
+};}
+function sourceReport(){return {components:{
+ flight:[option('flight','Helsinki to Seville return fare',225,'roundtrip_per_person')],
+ stay:[option('stay','Seville quiet courtyard room',170,'per_room_night'),option('stay','Seville simpler quiet room',110,'per_room_night')],
+ transfer:[option('transfer','Seville airport public transport',3,'transfer_oneway_per_person')],
+ activity:[option('activity','Seville vegetarian food tour',80,'per_person',['food tour','vegetarian'])],
+ },traces:[{kind:'stay',phase:'read',url:'https://supplier.example.org/seville',elapsedMs:3,outcome:'offline fixture'}],elapsedMs:3,cached:false};}
+function catalog(report){const offers=toPlannerOffers(report);return Object.fromEntries(offers.map(o=>[o.title,o.id]));}
+function itinerary(ids,hotel){return [
+ {date:'2027-06-09',description:'Arrive, travel to the hotel and settle in before a relaxed evening.',offerIds:[ids['Helsinki to Seville return fare'],ids[hotel],ids['Seville airport public transport']]},
+ {date:'2027-06-10',description:'Enjoy the vegetarian food tour on a full day; confirm its start time with the operator.',offerIds:[ids['Seville vegetarian food tour']]},
+ {date:'2027-06-11',description:'Leave time free for a gentle wander and a break in the afternoon.'},
+ {date:'2027-06-12',description:'Check out and take airport transport before the return flight.',offerIds:[ids['Helsinki to Seville return fare'],ids['Seville airport public transport']]},
+ ];}
+function selection(report,hotel='Seville quiet courtyard room',reply='The quieter courtyard room and vegetarian tour suit you. The published-price estimate is {{trip_total}}, leaving {{remaining}}. These rates still need confirmation for your dates.'){
+ const ids=catalog(report);return {offerIds:{flight:ids['Helsinki to Seville return fare'],stay:ids[hotel],transfer:ids['Seville airport public transport'],activity:ids['Seville vegetarian food tour']},days:itinerary(ids,hotel),rationale:'A quiet base, the food experience you wanted, and room for unhurried exploring.',reply};
+}
+function decision(action,extra={}){return {action,briefPatch:{},evidence:{},budgetChange:null,notes:['Vegetarian food','Quiet room','A food tour is a priority'],reply:'I will compare the whole trip around your priorities.',reason:'Keep the traveler’s priorities together.',keepOfferIds:[],...extra};}
+function setBriefDecision(){return decision('search',{briefPatch:brief,evidence:{
+ origin:'from Helsinki',destination:'to Seville',startDate:'June 9 to June 12, 2027',endDate:'June 9 to June 12, 2027',adults:'Two adults',children:'Two adults',rooms:'one room',budget:'€1300',currency:'€1300',interests:'want a food tour',preferences:'eat vegetarian food, prefer quiet rooms',
+ }});}
+function queueModel(values,observed=[]){return async messages=>{
+ observed.push(messages);const value=values.shift();assert.ok(value,'Unexpected extra inference request');
+ if(value instanceof Error)throw value;
+ return {content:typeof value==='string'?value:JSON.stringify(value),provider};
+ };}
+const baseInput=(messages,extra={})=>({messages,userTexts:messages.filter(m=>m.role==='user').map(m=>m.content),priorToken:null,requestId:'offline-ai-session',signal:signal(),savedState:null,...extra});
+
+test('model-led gathering, real tool math, budget revision and follow-up retain trip memory without scripted advice',async()=>{
+ const report=sourceReport(),ids=catalog(report),calls=[],sourceArgs=[];
+ const question='What dates and total budget would make this escape work for you?';
+ const ask=decision('ask',{briefPatch:{origin:'Helsinki',destination:'Seville',interests:['food tour'],preferences:['vegetarian food','quiet room']},evidence:{origin:'from Helsinki',destination:'to Seville',interests:'want a food tour',preferences:'eat vegetarian food, prefer quiet rooms'},reply:question,reason:'Dates and total budget are still unknown.'});
+ const revised='I’ve kept your exact vegetarian food tour and switched to the simpler quiet room. With your {{budget_cut}} reduction, the new cap is {{budget}} and the published-price estimate is {{trip_total}}, leaving {{remaining}}.';
+ const model=queueModel([
+ ask,setBriefDecision(),selection(report),
+ decision('revise',{briefPatch:{pinnedInterests:['food tour']},evidence:{pinnedInterests:'keep the exact same food tour'},budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[ids['Seville vegetarian food tour']],reply:'I’ll protect that exact tour as I revise the other choices.'}),
+ selection(report,'Seville simpler quiet room',revised),
+ decision('answer',{reply:'Because you prefer quieter rooms, I kept a quiet base and moved the food tour to a full day after arrival.',reason:'Answer the question about the existing choices.'}),
+ ],calls);
+ const readSources=async(input,options)=>{sourceArgs.push({input,options});return report;};
+ let messages=[user(first)];
+ const a=await plannerTurn(baseInput(messages,{runModel:model,readSources}));
+ assert.equal(a.response.reply,question);assert.equal(a.response.searchStatus,'needs_details');assert.equal(a.response.planner.plan,null);assert.equal(sourceArgs.length,0);assert.equal(a.response.planner.ai.provider,provider);
+ messages=[...messages,assistant(a.response.reply),user(details)];
+ const b=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...a.state,token:'a'}}));
+ assert.equal(sourceArgs.length,1);assert.equal(sourceArgs[0].input.destination,'Seville');assert.equal(sourceArgs[0].input.origin,'Helsinki');assert.equal(sourceArgs[0].input.travelers,2);assert.deepEqual(Array.from(sourceArgs[0].input.preferences),['vegetarian food','quiet room']);
+ assert.equal(b.response.planner.plan.decisionSource,'ai');assert.equal(b.response.planner.plan.subtotal,1132);assert.equal(b.response.planner.plan.remaining,168);assert.match(b.response.reply,/€1,132\.00/);assert.ok(!b.response.reply.includes('{{'));assert.equal(b.response.planner.plan.selectedOfferIds.stay,ids['Seville quiet courtyard room']);
+ messages=[...messages,assistant(b.response.reply),user(cut)];
+ const c=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...b.state,token:'b'}}));
+ assert.equal(sourceArgs.length,1,'Fresh offers are reused for a budget-only revision.');assert.equal(c.response.planner.reused,true);assert.equal(c.response.planner.brief.budget,1050);assert.equal(c.response.planner.brief.startDate,'2027-06-09');assert.deepEqual(Array.from(c.response.planner.notes),['Vegetarian food','Quiet room','A food tour is a priority']);
+ assert.equal(c.response.planner.plan.subtotal,952);assert.equal(c.response.planner.plan.remaining,98);assert.equal(c.response.planner.plan.selectedOfferIds.activity,b.response.planner.plan.selectedOfferIds.activity);assert.equal(c.response.planner.plan.lines.find(l=>l.kind==='activity').locked,true);assert.equal(c.response.planner.plan.selectedOfferIds.stay,ids['Seville simpler quiet room']);assert.match(c.response.reply,/€250\.00 reduction/);assert.match(c.response.reply,/€952\.00/);
+ messages=[...messages,assistant(c.response.reply),user('Why did you arrange the days like that?')];
+ const d=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...c.state,token:'c'}}));
+ assert.equal(sourceArgs.length,1);assert.equal(calls.length,6);assert.equal(d.response.searchStatus,'not_run');assert.equal(d.response.reply,'Because you prefer quieter rooms, I kept a quiet base and moved the food tour to a full day after arrival.');assert.equal(d.response.planner.ai.action,'answer');assert.equal(d.response.planner.plan.subtotal,952);
+ const revisionData=JSON.parse(calls[3][1].content.slice('DATA\n'.length));assert.equal(revisionData.savedBrief.budget,1300);assert.ok(revisionData.travelerHistory.some(m=>m.content===first));assert.ok(revisionData.travelerHistory.some(m=>m.content===cut));
+ const recommendationData=JSON.parse(calls[4][1].content.slice('DATA\n'.length));assert.equal(recommendationData.protectedOfferIds[0],ids['Seville vegetarian food tour']);assert.equal(recommendationData.executedPublicOffers.find(o=>o.kind==='stay').componentTotal,510);
+});
+
+test('validator feeds a model over-budget decision back once; the model chooses the correction',async()=>{
+ const report=sourceReport(),calls=[];const start=decision('search',{...setBriefDecision(),briefPatch:{...brief,budget:1050},evidence:{...setBriefDecision().evidence,budget:'€1050',currency:'€1050'}});
+ const result=await plannerTurn(baseInput([user(first),user(details.replace('€1300','€1050'))],{readSources:async()=>report,runModel:queueModel([start,selection(report),selection(report,'Seville simpler quiet room','The simpler room keeps the same food tour within {{budget}}, at {{trip_total}}.')],calls)}));
+ assert.equal(calls.length,3);const feedback=JSON.parse(calls[2][1].content.slice('DATA\n'.length)).toolValidationFeedback;assert.ok(feedback.some(f=>f.code==='budget_exceeded'));assert.equal(result.response.planner.plan.subtotal,952);assert.equal(result.response.planner.plan.selectedOfferIds.stay,catalog(report)['Seville simpler quiet room']);
+});
+
+test('down or malformed model cannot produce a successful AI state or invoke public search',async()=>{
+ let searches=0;for(const output of [new Error('model unavailable'),'{broken JSON',decision('teleport')]){
+  await assert.rejects(plannerTurn(baseInput([user('Hello, can we plan an escape?')],{runModel:queueModel([output]),readSources:async()=>{searches++;return sourceReport();}})),error=>['model_unavailable','model_output_invalid'].includes(error.code));
+ }assert.equal(searches,0);
+});
+
+test('recommendation failure preserves the prior state rather than replacing it with a rule-generated plan',async()=>{
+ const report=sourceReport();const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const prior={...baseline.state,token:'original'},before=JSON.stringify(prior),id=catalog(report)['Seville vegetarian food tour'];
+ const revise=decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[id]});
+ let searches=0;await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:prior,runModel:queueModel([revise,new Error('model down during selection')]),readSources:async()=>{searches++;return report;}})),e=>e.code==='model_unavailable');
+ assert.equal(JSON.stringify(prior),before);assert.equal(searches,0);
+});
+
+test('planner storage requires its exact server token and remains scoped by trip',async()=>{
+ const ask=decision('ask',{reply:'Where would you like to go?',reason:'Destination is unknown.'});
+ const result=await plannerTurn(baseInput([user('Help me plan a break')],{runModel:queueModel([ask])}));
+ savePlannerState('offline-one','token-one',result.state);savePlannerState('offline-two','token-two',result.state);
+ assert.ok(loadPlannerState('offline-one','token-one'));assert.equal(loadPlannerState('offline-one','token-two'),null);assert.equal(loadPlannerState('offline-two','token-one'),null);assert.equal(loadPlannerState('offline-one',null),null);
+ clearPlannerState('offline-one');assert.equal(loadPlannerState('offline-one','token-one'),null);assert.ok(loadPlannerState('offline-two','token-two'));clearPlannerState('offline-two');
+});
+
+test('changing the trip scope clears the old displayed itinerary while retaining the new model-understood brief',async()=>{
+ const report=sourceReport();const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ let sources=0;const change='Switch the destination to Vienna; keep our dates and budget.';
+ const reply='Would you prefer a museum-focused stay or more time outdoors in Vienna?';
+ const result=await plannerTurn(baseInput([user(first),user(details),user(change)],{savedState:{...baseline.state,token:'scope'},runModel:queueModel([decision('ask',{briefPatch:{destination:'Vienna'},evidence:{destination:'destination to Vienna'},reply,reason:'Learn what would make the new destination enjoyable.'})]),readSources:async()=>{sources++;return report;}}));
+ assert.equal(result.response.reply,reply);assert.equal(result.response.planner.brief.destination,'Vienna');assert.equal(result.response.planner.brief.startDate,brief.startDate);assert.equal(result.response.planner.plan,null);assert.equal(result.response.planner.pricesReadAt,null);assert.equal(result.state.offers.length,0);assert.equal(sources,0);
+});
+
+test('a budget change cannot bypass rechecking its selected plan by choosing answer; model feedback requests a revision',async()=>{
+ const report=sourceReport(),calls=[];const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const edit={budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[catalog(report)['Seville vegetarian food tour']]};
+ const result=await plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...baseline.state,token:'edit'},runModel:queueModel([decision('answer',edit),decision('revise',edit),selection(report,'Seville simpler quiet room')],calls),readSources:async()=>{throw Error('A budget-only revision should reuse fresh evidence.');}}));
+ assert.equal(calls.length,3);assert.match(JSON.parse(calls[1][1].content.slice('DATA\n'.length)).toolValidationFeedback,/requires revise or search/);assert.equal(result.response.planner.ai.action,'revise');assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.plan.subtotal,952);
+});
+
+test('a saved decision checkpoint preserves cumulative budget changes when recommendation inference fails',async()=>{
+ const report=sourceReport(),initial=details.replace('€1300','€1800');
+ const initialDecision={...setBriefDecision(),briefPatch:{...brief,budget:1800},evidence:{...setBriefDecision().evidence,budget:'€1800',currency:'€1800'}};
+ const baseline=await plannerTurn(baseInput([user(first),user(initial)],{runModel:queueModel([initialDecision,selection(report)]),readSources:async()=>report}));
+ const tourId=catalog(report)['Seville vegetarian food tour'],edit=amount=>decision('revise',{budgetChange:{kind:'reduce_by',amount,currency:'EUR',evidence:amount===250?'Cut our budget by €250':'Trim another €100'},keepOfferIds:[tourId]});
+ let pending=null;await assert.rejects(plannerTurn(baseInput([user(first),user(initial),user(cut)],{savedState:{...baseline.state,token:'checkpoint'},runModel:queueModel([edit(250),new Error('model down after its decision')]),onCheckpoint:state=>{pending=structuredClone(state);},readSources:async()=>{throw Error('Fresh evidence should be reused.');}})),e=>e.code==='model_unavailable');
+ assert.ok(pending);assert.equal(pending.view.brief.budget,1550);assert.equal(pending.view.plan,null);assert.equal(pending.previousPlan.lines.find(l=>l.kind==='activity').offer.id,tourId);assert.equal(pending.offers.length,5);
+ const next='Trim another €100 and keep that same food tour.';
+ const recovered=await plannerTurn(baseInput([user(first),user(initial),user(cut),user(next)],{savedState:{...pending,token:'pending'},runModel:queueModel([edit(100),selection(report)]),readSources:async()=>{throw Error('Checkpoint prices are still fresh.');}}));
+ assert.equal(recovered.response.planner.brief.budget,1450);assert.equal(recovered.response.planner.plan.subtotal,1132);assert.equal(recovered.response.planner.plan.selectedOfferIds.activity,tourId);assert.equal(recovered.response.planner.plan.lines.find(l=>l.kind==='activity').locked,true);
+});

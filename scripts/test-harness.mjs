@@ -11,6 +11,8 @@ import {
   sandboxFailureCode,
   requestSandboxLLM,
   COMBO_ID,
+  SANDBOX_LOCAL_MODEL,
+  SANDBOX_LOCAL_CONNECTION,
 } from '../src/lib/busola-omniroute.mjs';
 
 const baseEnv = [
@@ -85,18 +87,24 @@ const goodPolicy = () => ({
     id: COMBO_ID,
     name: SANDBOX_ROUTE,
     strategy: 'auto',
-    models: [],
-    allowedProviders: ['claude', 'codex', 'github'],
+    models: [{ kind: 'model', model: SANDBOX_LOCAL_MODEL, providerId: 'ollama-local', connectionId: SANDBOX_LOCAL_CONNECTION }],
+    allowedProviders: ['ollama-local'],
+    context_length: 131072,
     config: {
       selectionPolicy: 'fit-first-free',
-      zeroAdditionalCostProviders: ['claude', 'codex', 'github'],
+      localFallbackPolicy: 'last',
+      zeroAdditionalCostProviders: ['ollama-local'],
+      compatFilterFailOpen: false,
       explorationRate: 0,
       budgetFallback: 'strict',
+      maxRetries: 0,
+      maxSetRetries: 0,
+      hedging: false,
     },
   },
   globalFallback: '',
   routingOverrides: 0,
-  connections: [{ provider: 'claude', auth_type: 'oauth' }],
+  localConnection: { id: SANDBOX_LOCAL_CONNECTION, provider: 'ollama-local', is_active: 1, base_url: 'http://127.0.0.1:11434/v1', target_format: null },
 });
 
 test('route policy accepts the live snapshot shape', () => {
@@ -108,16 +116,29 @@ test('route policy fails closed on every cost-relevant drift', () => {
     s => (s.combo.id = 'other'),
     s => (s.combo.strategy = 'manual'),
     s => (s.combo.models = ['gpt-4o']),
+    s => (s.combo.models = []),
+    s => s.combo.models.push({ ...s.combo.models[0], model: 'nvidia/other' }),
+    s => (s.combo.models[0].model = 'ollama-local/other'),
+    s => (s.combo.models[0].connectionId = 'other'),
+    s => (s.combo.models[0].providerId = 'nvidia'),
     s => (s.combo.allowedProviders = ['claude', 'codex', 'openai']),
     s => (s.combo.config.selectionPolicy = 'cheapest'),
     s => (s.combo.config.zeroAdditionalCostProviders = ['claude']),
+    s => s.combo.config.zeroAdditionalCostProviders.push('nvidia'),
+    s => (s.combo.config.localFallbackPolicy = undefined),
+    s => (s.combo.config.hostedTrialUsage = 'prototype-development'),
+    s => (s.combo.config.compatFilterFailOpen = true),
+    s => (s.combo.config.maxRetries = 1),
+    s => (s.combo.config.maxSetRetries = 1),
+    s => (s.combo.config.hedging = true),
     s => (s.combo.config.explorationRate = 0.1),
     s => (s.combo.config.budgetFallback = 'lenient'),
     s => (s.globalFallback = 'gpt-4o'),
     s => (s.routingOverrides = 1),
-    s => (s.connections = []),
-    s => (s.connections = [{ provider: 'claude', auth_type: 'api_key' }]),
-    s => (s.connections = [{ provider: 'openai', auth_type: 'oauth' }]),
+    s => (s.localConnection = null),
+    s => (s.localConnection.is_active = 0),
+    s => (s.localConnection.base_url = 'https://external.example/v1'),
+    s => (s.localConnection.target_format = 'claude'),
   ];
   for (const mutate of cases) {
     const snapshot = goodPolicy();
@@ -136,7 +157,8 @@ test('an unqualified build fails closed rather than being accepted', () => {
 test('the shipped allowlist holds the qualified build and nothing malformed', () => {
   const allowlist = readBuildAllowlist();
   assert.ok(allowlist.length >= 1);
-  for (const build of allowlist) assert.match(build, /^[0-9a-f]{6,40}$/i);
+  for (const build of allowlist) assert.match(build, /^[0-9a-f]{6,40}(?:\+union-[0-9a-f]{12,64})?$/i);
+  assert.deepEqual(readBuildAllowlist(() => JSON.stringify({qualified:[{build:'b1f73d08+union-nothex'},{build:'b1f73d08+union-abc'},{build:'b1f73d08+union-faa7c873debc'}]})), ['b1f73d08+union-faa7c873debc']);
 });
 
 test('a corrupt allowlist degrades to empty, which fails closed', () => {
@@ -186,11 +208,36 @@ test('a paid provider header is rejected even if the gateway answers', async () 
   );
 });
 
+test('native-local requests preserve the central route and bound visible output without thinking', async () => {
+  const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
+  let request;
+  const result = await requestSandboxLLM([{ role: 'system', content: 'Travel agent' }, { role: 'user', content: 'Plan a trip' }], undefined, {
+    env,
+    maxTokens: 300,
+    authorize: () => 'test-only-credential',
+    fetcher: async (url, options) => {
+      request = { url, options, body: JSON.parse(options.body) };
+      return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: 'Where would you like to go?' }] }), {
+        status: 200,
+        headers: { 'x-omniroute-provider': 'ollama-local' },
+      });
+    },
+  });
+  assert.equal(request.url, SANDBOX_GATEWAY);
+  assert.equal(request.options.redirect, 'error');
+  assert.equal(request.body.model, SANDBOX_ROUTE);
+  assert.equal(request.body.max_tokens, 300);
+  assert.deepEqual(request.body.output_config, { effort: 'none' });
+  assert.equal(request.body.system, 'Travel agent');
+  assert.deepEqual(request.body.messages, [{ role: 'user', content: 'Plan a trip' }]);
+  assert.equal(result.provider, 'ollama-local');
+});
+
 test('a tool-use block is rejected rather than being partially trusted', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   const response = new Response(
     JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'tool_use', id: 't', name: 'x', input: {} }] }),
-    { status: 200, headers: { 'x-omniroute-provider': 'cc' } },
+    { status: 200, headers: { 'x-omniroute-provider': 'ollama-local' } },
   );
   await assert.rejects(
     () => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, { env, fetcher: async () => response, authorize: () => 'token' }),
@@ -208,7 +255,7 @@ test('reasoning blocks are discarded and never returned as content', async () =>
         { type: 'text', text: 'visible answer' },
       ],
     }),
-    { status: 200, headers: { 'x-omniroute-provider': 'cc' } },
+    { status: 200, headers: { 'x-omniroute-provider': 'ollama-local' } },
   );
   const result = await requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, {
     env,
@@ -216,7 +263,7 @@ test('reasoning blocks are discarded and never returned as content', async () =>
     authorize: () => 'token',
   });
   assert.equal(result.content, 'visible answer');
-  assert.equal(result.provider, 'claude');
+  assert.equal(result.provider, 'ollama-local');
   assert.ok(!result.content.includes('private chain of thought'));
 });
 
@@ -224,7 +271,7 @@ test('an unsuccessful stop reason is refused', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   const response = new Response(JSON.stringify({ stop_reason: 'max_tokens', content: [{ type: 'text', text: 'cut off' }] }), {
     status: 200,
-    headers: { 'x-omniroute-provider': 'cc' },
+    headers: { 'x-omniroute-provider': 'ollama-local' },
   });
   await assert.rejects(
     () => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, { env, fetcher: async () => response, authorize: () => 'token' }),

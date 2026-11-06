@@ -6,8 +6,8 @@ import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.
 /**
  * Experimental centralized-routing client. Endpoint, gateway authentication,
  * build qualification, strict cost posture and response shape remain guarded.
- * No client provider/model selection. NOT deployable until router-side
- * per-connection cost admission and all fallback paths are qualified.
+ * The Busola-only central combo confines requests to the existing native-local
+ * model/account. Router-side cost admission is checked again at final dispatch.
  */
 
 const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
@@ -31,8 +31,10 @@ function resolveAllowlistFile() {
 const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { return `${sourceRoot}/config/omniroute-build-allowlist.json`; } })();
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
-export const SANDBOX_ROUTE = 'ac-pressed-zero-token-cost';
-export const COMBO_ID = '11899b05-1179-4cc5-b214-920fff38a5ae';
+export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
+export const COMBO_ID = '036cbaa6-7746-4fc8-853c-8fcbf392aa53';
+export const SANDBOX_LOCAL_MODEL = 'ollama-local/qwen3.6:35b-a3b';
+export const SANDBOX_LOCAL_CONNECTION = '301afa30-5581-409e-b297-09601d8868c2';
 
 const failureCodes = new Set([
   'gateway_config',
@@ -94,12 +96,14 @@ export function assertBuildQualified(build, allowlist) {
 }
 
 /**
- * Read-only drift guard, not a billing estimator. The approved subscription
- * centrally admitted account pool and router-owned fail-closed policy are the cost
+ * Read-only drift guard, not a billing estimator. The confined native-local
+ * centrally admitted account and router-owned fail-closed policy are the cost
  * boundary, so every field below is a cost-relevant invariant.
  */
 export function assertRoutePolicy(snapshot) {
   const c = snapshot?.combo;
+  const target = c?.models?.[0];
+  const local = snapshot?.localConnection;
   if (
     c?.id !== COMBO_ID ||
     c.autoConfig !== undefined ||
@@ -107,14 +111,33 @@ export function assertRoutePolicy(snapshot) {
     c?.name !== SANDBOX_ROUTE ||
     c?.strategy !== 'auto' ||
     !Array.isArray(c.models) ||
-    c.models.length ||
+    c.models.length !== 1 ||
+    target?.kind !== 'model' ||
+    target?.model !== SANDBOX_LOCAL_MODEL ||
+    target?.providerId !== 'ollama-local' ||
+    target?.connectionId !== SANDBOX_LOCAL_CONNECTION ||
+    !Array.isArray(c.allowedProviders) ||
+    c.allowedProviders.length !== 1 ||
+    c.allowedProviders[0] !== 'ollama-local' ||
+    c.context_length !== 131072 ||
     c.config?.selectionPolicy !== 'fit-first-free' ||
     c.config?.localFallbackPolicy !== 'last' ||
     !Array.isArray(c.config?.zeroAdditionalCostProviders) ||
-    !c.config.zeroAdditionalCostProviders.length ||
+    c.config.zeroAdditionalCostProviders.length !== 1 ||
+    c.config.zeroAdditionalCostProviders[0] !== 'ollama-local' ||
+    c.config?.hostedTrialUsage !== undefined ||
+    c.config?.finalLocalFallbackModel !== undefined ||
     c.config?.compatFilterFailOpen !== false ||
     c.config?.explorationRate !== 0 ||
     c.config?.budgetFallback !== 'strict' ||
+    c.config?.maxRetries !== 0 ||
+    c.config?.maxSetRetries !== 0 ||
+    c.config?.hedging !== false ||
+    local?.id !== SANDBOX_LOCAL_CONNECTION ||
+    local?.provider !== 'ollama-local' ||
+    local?.is_active !== 1 ||
+    local?.base_url !== 'http://127.0.0.1:11434/v1' ||
+    ![null, 'openai'].includes(local?.target_format) ||
     snapshot.globalFallback ||
     snapshot.routingOverrides !== 0
   ) {
@@ -135,6 +158,10 @@ export function parseGatewayToken(text) {
 
 const POLICY_SQL = `SELECT json_object(
  'combo',json((SELECT data FROM combos WHERE name='${SANDBOX_ROUTE}')),
+ 'localConnection',json((SELECT json_object('id',id,'provider',provider,'is_active',is_active,
+  'base_url',json_extract(provider_specific_data,'$.baseUrl'),
+  'target_format',json_extract(provider_specific_data,'$.targetFormat'))
+  FROM provider_connections WHERE id='${SANDBOX_LOCAL_CONNECTION}')),
  'globalFallback',coalesce((SELECT value FROM key_value WHERE namespace='settings' AND key='globalFallbackModel'),''),
  'routingOverrides',(SELECT count(*) FROM reasoning_routing_rules)+(SELECT count(*) FROM middleware_hooks)+
   (SELECT count(*) FROM key_value WHERE namespace='settings' AND key='taskRouting' AND json_extract(value,'$.enabled')=1)
@@ -206,6 +233,9 @@ export async function requestSandboxLLM(
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
+      // Existing Claude→OpenAI translation maps this to Ollama's supported
+      // reasoning_effort:none, reserving the bounded output for the reply.
+      output_config: { effort: 'none' },
       system: messages.filter(m => m.role === 'system').map(m => m.content).join('\n'),
       messages: messages.filter(m => m.role !== 'system'),
     }),
@@ -221,7 +251,7 @@ export async function requestSandboxLLM(
   }
   // Defense in depth only: a response check cannot prevent an upstream charge.
   const provider = response.headers.get('x-omniroute-provider');
-  if (!provider || !/^[a-z0-9._-]{1,80}$/i.test(provider)) {
+  if (provider !== 'ollama-local') {
     throw new SandboxReplyError('gateway_provider');
   }
 
@@ -263,7 +293,7 @@ export async function requestSandboxLLM(
       event: 'busola_gateway_reply',
       route: SANDBOX_ROUTE,
       provider: canonicalProvider,
-      model: typeof model === 'string' && /^[a-z0-9._/-]{1,100}$/i.test(model) ? model : undefined,
+      model: typeof model === 'string' && /^[a-z0-9._:/-]{1,100}$/i.test(model) ? model : undefined,
       requestId: upstreamId && /^[0-9a-f-]{36}$/i.test(upstreamId) ? upstreamId : undefined,
       appRequestId: sandboxRequestId(),
     }),

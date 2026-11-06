@@ -1,0 +1,134 @@
+/** Price arithmetic and evidence checks for choices made by the conversational model.
+ * This tool does not rank offers, invent alternatives or write a conversational reply. */
+import {plannerLine,type TripPlan,type PlannerDay,type PlannerLine,type UpgradeSuggestion} from './trip-planner-plan';
+import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
+
+export interface AIPlanDay extends PlannerDay { offerIds?:string[] }
+export interface AIPlanSelection {
+  offerIds:Partial<Record<PlannerKind,string|null>>;
+  days:AIPlanDay[];
+  rationale?:string;
+  reply?:string;
+  optionalUpgrade?:{offerId:string;reason:string}|null;
+}
+export interface SelectionIssue { code:string; message:string; kind?:PlannerKind; offerId?:string }
+export type AISelectedPlan=TripPlan & {decisionSource:'ai';selectionRationale:string;selectedOfferIds:Partial<Record<PlannerKind,string|null>>};
+export interface AISelectionInput {
+  brief:PlannerBrief;offers:readonly PlannerOffer[];selection:AIPlanSelection;
+  previousPlan?:TripPlan|null;
+  /** Explicit user-directed preserved products, as understood by the conversational agent.
+   * An empty array deliberately clears old locks; undefined derives them from pinned interests. */
+  protectedOfferIds?:readonly string[];
+  /** Only the caller can grant this after the traveler explicitly asks for stretch options. */
+  allowOverBudget?:boolean;
+}
+export type AISelectionResult={ok:true;plan:AISelectedPlan}|{ok:false;issues:SelectionIssue[]};
+const KINDS:PlannerKind[]=['flight','stay','transfer','activity'];
+const cents=(v:number)=>Math.round(v*100);
+const normalize=(v:string)=>v.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const clean=(v:string)=>v.replace(/[\u0000-\u001f]/g,' ').trim();
+function validDate(v:unknown):v is string {
+  if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;
+  const ms=Date.parse(v+'T12:00:00Z');return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===v;
+}
+function publicUrl(v:unknown):v is string {
+  if(typeof v!=='string'||v.length>2048)return false;
+  try{const u=new URL(v);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password&&u.hostname.includes('.')&&!/^(?:\d+\.){3}\d+$|\.(?:local|localhost|internal|invalid)$/i.test(u.hostname);}catch{return false;}
+}
+function productUrl(v:string){const u=new URL(v);u.hash='';for(const k of [...u.searchParams.keys()])if(/^utm_|^(?:srsltid|gclid|fbclid)$/i.test(k))u.searchParams.delete(k);return u.href;}
+const sameProduct=(a:PlannerOffer,b:PlannerOffer)=>a.id===b.id||(normalize(a.title)===normalize(b.title)&&productUrl(a.url)===productUrl(b.url));
+function interestMatches(offer:PlannerOffer,term:string){
+  const text=normalize([offer.title,...offer.tags??[]].join(' '));const words=normalize(term).split(' ').filter(w=>w.length>2&&!['the','our','keep','same','please','must','include'].includes(w));
+  return words.length>0&&words.every(w=>text.split(' ').includes(w));
+}
+function evidenceIssue(o:PlannerOffer):string|null {
+  if(!o.id?.trim()||!o.title?.trim()||!publicUrl(o.url)||!Number.isFinite(Date.parse(o.observedAt)))return 'The offer does not carry a usable product identity, public source and observation time.';
+  if(o.amount!==null&&(!Number.isFinite(o.amount)||o.amount<0))return 'The source amount is invalid.';
+  if(o.currency!==null&&!/^[A-Z]{3}$/i.test(o.currency))return 'The source currency is invalid.';
+  return null;
+}
+function protectedProducts(x:AISelectionInput):PlannerOffer[]{
+  const prior=x.previousPlan?.lines.flatMap(l=>l.offer?[l.offer]:[])??[];
+  if(x.protectedOfferIds!==undefined)return prior.filter(o=>x.protectedOfferIds!.includes(o.id));
+  if(!x.brief.pinnedInterests?.length)return [];
+  return prior.filter(o=>x.brief.pinnedInterests.some(t=>interestMatches(o,t)));
+}
+function upgradeFor(x:AISelectionInput,base:TripPlan,pool:Map<string,PlannerOffer>,issues:SelectionIssue[]):UpgradeSuggestion|null {
+  const request=x.selection.optionalUpgrade;if(!request)return null;
+  if(typeof request!=='object'||typeof request.offerId!=='string'||typeof request.reason!=='string'){issues.push({code:'upgrade_shape',message:'Provide an actual upgrade offer ID and a supported explanation.'});return null;}
+  const o=pool.get(request.offerId);const selected=o?base.lines.find(l=>l.kind===o.kind):null;
+  if(!o||!selected?.offer||selected.total===null){issues.push({code:'unknown_upgrade',message:'The optional improvement must refer to a sourced alternative for a selected, priced component.',offerId:request.offerId});return null;}
+  const invalid=evidenceIssue(o);if(invalid){issues.push({code:'offer_evidence_invalid',message:invalid,offerId:o.id});return null;}
+  if(x.brief.noExtras){issues.push({code:'extras_declined',message:'The traveler declined optional improvements.'});return null;}
+  const replacement=plannerLine(x.brief,o.kind,o);if(replacement.total===null||!base.complete){issues.push({code:'unpriced_upgrade',message:'The complete trip and alternative need comparable sourced totals before computing an upgrade premium.'});return null;}
+  if(o.kind==='flight'){
+    const a=selected.offer.fare,b=o.fare;
+    if(!a||!b||!o.matched||!selected.offer.matched||o.fromPrice||selected.offer.fromPrice||!a.feesIncluded||!b.feesIncluded||!a.itineraryKey||a.itineraryKey!==b.itineraryKey||!a.conditionsKey||a.conditionsKey!==b.conditionsKey||normalize(a.origin)!==normalize(b.origin)||normalize(a.destination)!==normalize(b.destination)||a.outboundDate!==b.outboundDate||a.returnDate!==b.returnDate||a.travelers!==b.travelers||o.currency!==selected.offer.currency||o.basis!==selected.offer.basis){issues.push({code:'upgrade_comparison_unverified',message:'A close-price flight upgrade needs a genuinely comparable route, dates, party, operating itinerary and priced conditions.'});return null;}
+  }
+  const premium=(cents(replacement.total)-cents(selected.total))/100,total=(cents(base.subtotal)+cents(premium))/100;
+  if(base.budget!==null&&total>base.budget){issues.push({code:'upgrade_exceeds_budget',message:`The optional improvement makes the trip ${base.currency} ${total.toFixed(2)}, above the traveler's budget.`});return null;}
+  const reason=clean(request.reason??'');if(!reason){issues.push({code:'upgrade_reason_missing',message:'Explain the improvement using supported source facts.'});return null;}
+  return {title:o.title,url:o.url,premium,estimatedNewTotal:total,benefit:reason,text:reason};
+}
+
+/** Reject unsupported actions with feedback for the model. A legitimate model
+ * choice is retained verbatim; there is no cheapest-offer fallback or template itinerary. */
+export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
+  const issues:SelectionIssue[]=[];const {brief:b,selection:s}=x;
+  const issue=(code:string,message:string,kind?:PlannerKind,offerId?:string)=>issues.push({code,message,...kind?{kind}:{},...offerId?{offerId}:{}});
+  if(!s||typeof s!=='object'||!s.offerIds||typeof s.offerIds!=='object'||Array.isArray(s.offerIds)||!Array.isArray(s.days))return {ok:false,issues:[{code:'selection_shape',message:'Return offerIds and a model-written days array.'}]};
+  if(!validDate(b.startDate)||!validDate(b.endDate)||b.endDate<=b.startDate||!b.destination?.trim()||!Number.isInteger(b.adults)||!b.adults||b.adults<1)return {ok:false,issues:[{code:'brief_incomplete',message:'Dates, destination and adult party information are needed before assembling a priced itinerary.'}]};
+  const wanted=[...new Set(b.categories?.length?b.categories:KINDS)];
+  const pool=new Map<string,PlannerOffer>();
+  for(const o of x.offers){if(pool.has(o.id)){if(JSON.stringify(pool.get(o.id))!==JSON.stringify(o))issue('ambiguous_offer_id','The source pool contains conflicting data for one ID.',o.kind,o.id);}else pool.set(o.id,o);}
+  for(const kind of wanted)if(!Object.prototype.hasOwnProperty.call(s.offerIds,kind))issue('component_missing',`Choose a sourced ${kind} ID, or explicitly return null and explain that this component is still unpriced.`,kind);
+  const lines:PlannerLine[]=[];const selectedIds=new Set<string>();
+  for(const [key,id] of Object.entries(s.offerIds)){
+    if(!KINDS.includes(key as PlannerKind)||!wanted.includes(key as PlannerKind)){issue('unexpected_component','Only components requested in this brief belong in the selected trip.');continue;}
+    const kind=key as PlannerKind;
+    if(id===null){lines.push(plannerLine(b,kind,null));continue;}
+    if(typeof id!=='string'||!pool.has(id)){issue('unknown_offer_id','Choose only an actual offer ID supplied by the source tools.',kind,typeof id==='string'?id:undefined);continue;}
+    const offer=pool.get(id)!;
+    if(offer.kind!==kind){issue('offer_category_mismatch','The selected source product belongs to another component.',kind,id);continue;}
+    const invalid=evidenceIssue(offer);if(invalid){issue('offer_evidence_invalid',invalid,kind,id);continue;}
+    if(offer.startsAt&&validDate(offer.startsAt.slice(0,10))&&(offer.startsAt.slice(0,10)<b.startDate||offer.startsAt.slice(0,10)>b.endDate)){issue('offer_outside_dates','The source-listed product date is outside the trip.',kind,id);continue;}
+    selectedIds.add(id);lines.push(plannerLine(b,kind,structuredClone(offer)));
+  }
+  const protectedOffers=protectedProducts(x);
+  if(x.protectedOfferIds?.some(id=>!x.previousPlan?.lines.some(l=>l.offer?.id===id)))issue('unknown_protected_id','A protected ID must identify a previous selected product.');
+  for(const previous of protectedOffers){
+    const line=lines.find(l=>l.kind===previous.kind);
+    if(!line?.offer||!sameProduct(previous,line.offer))issue('protected_product_changed',`Keep ${previous.title}. If its fresh price is unavailable, recheck that exact product or tell the traveler before replacing it.`,previous.kind,previous.id);
+    else line.locked=true;
+  }
+  const days:PlannerDay[]=[];const seenDates=new Set<string>();
+  if(s.days.length>366)issue('too_many_days','The plan has more days than this trip can contain.');
+  for(const d of s.days.slice(0,367)){
+    if(!d||!validDate(d.date)||d.date<b.startDate||d.date>b.endDate){issue('day_outside_dates','Every itinerary day must use an actual date within the trip.');continue;}
+    if(seenDates.has(d.date)){issue('duplicate_day','Combine suggestions for the same date into one itinerary day.');continue;}seenDates.add(d.date);
+    if(typeof d.description!=='string'||!d.description.trim()||d.description.length>1800){issue('day_description_invalid','Write a concise, useful description for each proposed travel day.');continue;}
+    if(d.offerIds!==undefined&&(!Array.isArray(d.offerIds)||d.offerIds.some(id=>typeof id!=='string'||!selectedIds.has(id))))issue('day_offer_not_selected','A scheduled product must reference one of the selected actual offer IDs.');
+    for(const id of Array.isArray(d.offerIds)?d.offerIds:[]){const offer=pool.get(id);if(offer?.startsAt&&validDate(offer.startsAt.slice(0,10))&&offer.startsAt.slice(0,10)!==d.date)issue('day_source_date_mismatch','The proposed day conflicts with the product date published by its source.',offer.kind,id);}
+    if(/\b(?:we|i) (?:have |already )?(?:booked|reserved|confirmed)\b|\b(?:booking|reservation|seat|room|tour|flight)(?: has been| is| are) (?:confirmed|booked|reserved|guaranteed)\b/i.test(d.description))issue('reservation_claim_unsupported','No reservation tool has confirmed this proposed itinerary.');
+    days.push({date:d.date,description:clean(d.description)});
+  }
+  if(!days.length)issue('itinerary_missing','Write the proposed itinerary; do not rely on a server template.');
+  const subtotal=lines.reduce((total,l)=>total+(l.total===null?0:cents(l.total)),0)/100;
+  const complete=lines.length===wanted.length&&lines.every(l=>l.total!==null);
+  const budget=typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0?b.budget:null,currency=(b.currency??'').toUpperCase();
+  const remaining=complete&&budget!==null?(cents(budget)-cents(subtotal))/100:null;
+  if(budget!==null&&subtotal>budget&&!x.allowOverBudget)issue('budget_exceeded',`The selected components total ${currency} ${subtotal.toFixed(2)}, exceeding the ${currency} ${budget.toFixed(2)} budget by ${((cents(subtotal)-cents(budget))/100).toFixed(2)}. Choose alternatives, request another search, or explain that no supported plan fits; do not claim this fits.`);
+  const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency]);
+  const plan:AISelectedPlan={tripKey,budget,currency,lines,days:days.sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[],optionalUpgrade:null,reply:typeof s.reply==='string'?s.reply.trim():'',decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
+  plan.optionalUpgrade=upgradeFor(x,plan,pool,issues);
+  return issues.length?{ok:false,issues}:{ok:true,plan};
+}
+
+/** The agent receives trusted prices and already-calculated component totals.
+ * It chooses among these; order is source order and is not a hidden ranking. */
+export function aiOfferCatalog(brief:PlannerBrief,offers:readonly PlannerOffer[]){
+  return offers.filter(o=>!evidenceIssue(o)).map(o=>({
+    ...structuredClone(o),componentTotal:plannerLine(brief,o.kind,o).total,
+    calculation:plannerLine(brief,o.kind,o).calculation,
+  }));
+}

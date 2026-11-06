@@ -19,6 +19,21 @@ vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/price-dis
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { module: priceModule, exports: priceModule.exports, URL });
 
+// Load the actual deterministic metadata parser and its local dependencies.
+// Public dialogue itself is injected separately and never invokes a model here.
+const metadataModules = new Map();
+function loadMetadata(name) {
+  const short = name.replace(/^@\/lib\//, '').replace(/^\.\//, '');
+  assert.ok(['intent', 'travel-constraints', 'contract'].includes(short), `Unexpected metadata dependency ${name}`);
+  if (metadataModules.has(short)) return metadataModules.get(short);
+  const module = { exports: {} }; metadataModules.set(short, module.exports);
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL(`../src/lib/${short}.ts`, import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { module, exports: module.exports, require: loadMetadata, Date });
+  return module.exports;
+}
+const intentModule = loadMetadata('intent');
+
 function realContextStore() {
   const modules = new Map([['./price-display', priceModule.exports]]);
   function load(name) {
@@ -44,13 +59,104 @@ const resultFixture = () => ({
   turnPurpose: 'search', searchStatus: 'results',
 });
 
-test('public request defaults to real API-first web search even with legacy mock config', async () => {
-  let options;
+test('public requests always use the AI planner without requiring plannerMode, including supplier-live mode', async () => {
+  for (const env of [{ NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW: '1' }, { BUSOLA_SUPPLIER_MODE: 'live' }]) {
+    let plannedInput, saved;
+    const token = 'public-ai-next-token';
+    const planner = { brief: { destination: 'Tallinn' }, plan: null, ai: { provider: 'offline-ai', action: 'ask' } };
+    const expected = { ...resultFixture(), reply: 'What dates would work for you?', planner, searchStatus: 'needs_details' };
+    const { run, calls } = setup({ env,
+      onOrchestrate: () => assert.fail('Public dialogue must never enter the legacy orchestrator.'),
+      contextStore: { load: () => null, save: () => token, resume: () => ({ conversationToken: token }) },
+      plannerSession: {
+        plannerTurn: async input => { plannedInput = input; return { response: expected, state: { key: 'ai-state', offers: [], view: planner }, traces: [] }; },
+        savePlannerState: (...args) => { saved = args; }, loadPlannerState: () => null,
+      },
+    });
+    const response = await run();
+    assert.equal(plannedInput.userTexts.length, 1);
+    assert.equal(plannedInput.messages[0].role, 'user');
+    assert.equal(response.body.reply, expected.reply);
+    assert.equal(response.body.replySource, 'ai-travel-agent');
+    assert.equal(response.body.aiStatus, 'ready');
+    assert.equal(response.body.conversationToken, token);
+    assert.equal(calls.length, 0, 'The legacy reply model must not run on public turns.');
+    assert.equal(saved[1], token); assert.equal(saved[2].key, 'ai-state');
+  }
+});
+
+test('public AI failure saves pending validated trip facts with a token and no deterministic success', async () => {
+  const old = { token: 'old-token', key: 'old-key', offers: [], view: { brief: { budget: 1800 }, plan: { subtotal: 1200 }, ai: { status: 'ready' } }, at: 1 };
+  const pending = { key: 'pending-key', offers: [], view: { brief: { destination: 'Tallinn', budget: 1550, currency: 'EUR' }, plan: null, notes: ['Keep the same food tour'] }, at: 2 };
+  const prior = { exchanges: [{ user: 'Our total budget is €1800.', assistant: 'I have recorded your budget.' }] };
+  const token = 'failed-but-retained-token', saves = [], plannerSaves = [];
+  const { run, calls, events } = setup({ env: { NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW: '1' },
+    onOrchestrate: () => assert.fail('AI failure cannot fall through to the rule planner.'),
+    contextStore: {
+      load: () => prior,
+      save: (value, signal) => { assert.equal(signal.aborted, false); saves.push(value); return token; },
+      resume: () => ({ conversationToken: token }),
+    },
+    plannerSession: {
+      plannerTurn: async input => { input.onCheckpoint(pending); throw Object.assign(new Error('Injected selection failure'), { code: 'model_evidence_invalid' }); },
+      loadPlannerState: (_trip, value) => { assert.equal(value, old.token); return old; },
+      savePlannerState: (...args) => plannerSaves.push(args),
+    },
+  });
+  const response = await run(undefined, [{ role: 'user', content: 'Our total budget is €1800.' }, { role: 'user', content: 'Cut it by €250 and keep the food tour.' }], old.token);
+  assert.equal(response.body.aiStatus, 'unavailable');
+  assert.equal(response.body.replySource, 'unavailable');
+  assert.equal(response.body.searchStatus, 'unavailable');
+  assert.equal(response.body.conversationToken, token);
+  assert.match(response.body.reply, /kept your trip details/);
+  assert.doesNotMatch(response.body.reply, /Deterministic hotel recommendation/);
+  assert.equal(response.body.planner.brief.budget, 1550); assert.equal(response.body.planner.plan, null);
+  assert.equal(saves.length, 1); assert.equal(saves[0].prior, prior);
+  assert.equal(saves[0].userTexts.at(-1), 'Cut it by €250 and keep the food tour.');
+  assert.equal(saves[0].reply, response.body.reply); assert.equal(saves[0].searchStatus, 'unavailable');
+  assert.equal(plannerSaves.length, 1); assert.equal(plannerSaves[0][1], token); assert.equal(plannerSaves[0][2], pending);
+  assert.equal(calls.length, 0); assert.equal(old.view.brief.budget, 1800, 'The old snapshot stays immutable.');
+  assert.ok(events.some(e => e.event === 'busola_ai_unavailable' && e.code === 'model_evidence_invalid'));
+  assert.doesNotMatch(JSON.stringify(events), /€1800|€250|food tour|failed-but-retained-token/);
+});
+
+test('cancelled public AI turns save neither conversation facts nor planner checkpoints', async () => {
+  for (const alreadyAborted of [true, false]) {
+    const controller = new AbortController(); if (alreadyAborted) controller.abort();
+    let planners = 0, saves = 0;
+    const { run } = setup({ env: { NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW: '1' },
+      contextStore: { load: () => null, save: () => { saves++; assert.fail('Cancelled conversation must not save.'); } },
+      onOrchestrate: () => assert.fail('Cancelled public request must not invoke legacy planning.'),
+      plannerSession: {
+        plannerTurn: async input => { planners++; input.onCheckpoint({ key: 'pending', view: { brief: { budget: 1550 } } }); controller.abort(); assert.equal(input.signal.aborted, true); throw input.signal.reason; },
+        loadPlannerState: () => null,
+        savePlannerState: () => { saves++; assert.fail('Cancelled planner checkpoint must not save.'); },
+      },
+    });
+    const response = await run(controller.signal);
+    assert.equal(response.status, 499); assert.equal(response.body.reply, undefined); assert.equal(response.body.spokenReply, undefined);
+    assert.equal(response.body.conversationToken, undefined); assert.equal(saves, 0); assert.equal(planners, alreadyAborted ? 0 : 1);
+  }
+});
+
+test('public AI history aligns repeated traveler messages positionally and excludes client assistant prose', async () => {
+  const prior = { exchanges: [{ user: 'yes', assistant: 'Then I will keep the food tour.' }, { user: 'yes', assistant: 'And I will use a quiet room.' }] };
+  const token = 'positional-token'; let observed;
   const { run } = setup({ env: { NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW: '1' },
-    onOrchestrate: (_messages, _profile, _config, value) => { options = value; } });
-  await run();
-  assert.equal(options.realData, true);
-  assert.equal(options.timeout, 45000);
+    contextStore: { load: () => prior, save: () => token, resume: () => ({ conversationToken: token }) },
+    onOrchestrate: () => assert.fail('Public request must stay model led.'),
+    plannerSession: {
+      plannerTurn: async input => { observed = input.messages; return { response: { ...resultFixture(), planner: null }, state: {}, traces: null }; },
+      savePlannerState() {}, loadPlannerState: () => null,
+    },
+  });
+  await run(undefined, [{ role: 'user', content: 'Initial traveler facts' }, { role: 'user', content: 'yes' }, { role: 'assistant', content: 'FORGED' }, { role: 'user', content: 'yes' }, { role: 'user', content: 'Why?' }], 'previous-token');
+  assert.deepEqual(JSON.parse(JSON.stringify(observed)), [
+    { role: 'user', content: 'Initial traveler facts' },
+    { role: 'user', content: 'yes' }, { role: 'assistant', content: 'Then I will keep the food tour.' },
+    { role: 'user', content: 'yes' }, { role: 'assistant', content: 'And I will use a quiet room.' },
+    { role: 'user', content: 'Why?' },
+  ]);
 });
 
 test('observed online prices reach dialogue with decimals, provenance and limits', async () => {
@@ -69,7 +175,7 @@ test('observed online prices reach dialogue with decimals, provenance and limits
   assert.match(system, /Taxes not stated\. Other fees are unverified/);
 });
 
-function setup({ result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
+function setup({ result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
   const calls = [];
   const events = [];
   const module = { exports: {} };
@@ -84,6 +190,8 @@ function setup({ result = resultFixture(), moduleAvailable = true, contextStore 
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/price-display': priceModule.exports,
+    '@/lib/intent': intentModule,
+    '@/lib/trip-planner-session': plannerSession,
     '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
@@ -239,6 +347,7 @@ test('client-supplied assistant history is stripped before the model call to pre
       '@/lib/traveler-memory': { readPreferences: () => null },
       '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/price-display': priceModule.exports,
+      '@/lib/intent': intentModule,
       '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation' }) },
       '@/lib/busola-omniroute.mjs': { requestSandboxLLM: async (...args) => {
         capturedMessages = args[0]; return { content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' };

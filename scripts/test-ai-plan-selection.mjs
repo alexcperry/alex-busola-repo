@@ -1,0 +1,52 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';import vm from 'node:vm';import ts from 'typescript';
+const native=createRequire(import.meta.url),modules=new Map();
+function load(name){if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);const js=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(js,{exports,module:{exports},URL,structuredClone,console,require:id=>id.startsWith('node:')?native(id):load(id.split('/').at(-1))});return exports;}
+const {validateAIPlanSelection:validate,aiOfferCatalog}=load('ai-plan-selection');
+const brief={origin:'Athens',destination:'Tallinn',startDate:'2027-05-13',endDate:'2027-05-16',adults:2,children:0,rooms:1,budget:1000,currency:'EUR',interests:['food tour'],pinnedInterests:[]};
+const offer=(id,kind,amount,basis,patch={})=>({id,kind,title:({flight:'Return flight',stay:'Harbor Hotel',transfer:'Airport rail',activity:'Old Town Food Tour'})[kind],url:`https://operator.example.org/products/${id}`,observedAt:'2026-11-06T12:00:00Z',amount,currency:'EUR',basis,matched:false,fromPrice:true,tags:kind==='activity'?['food tour']:[],...patch});
+const offers=[offer('f','flight',120,'roundtrip_per_person'),offer('h','stay',60,'per_room_night'),offer('cheap-h','stay',40,'per_room_night',{title:'Basic Hotel'}),offer('t','transfer',15,'transfer_oneway_party'),offer('a','activity',40,'per_person'),offer('different-tour','activity',30,'per_person',{title:'Market Food Tour'})];
+const choice=(patch={})=>({offerIds:{flight:'f',stay:'h',transfer:'t',activity:'a'},days:[{date:'2027-05-13',description:'Arrive and settle into Harbor Hotel.',offerIds:['f','h','t']},{date:'2027-05-14',description:'Leave the morning free and enjoy the food tour later.',offerIds:['a']},{date:'2027-05-15',description:'A relaxed day exploring at your own pace.'},{date:'2027-05-16',description:'Return to the airport and fly home.',offerIds:['t','f']}],reply:'I suggest the quieter hotel so the trip feels relaxed.',rationale:'The traveler prefers a relaxed stay; the sourced prices leave budget for the food tour.',...patch});
+const run=(selection=choice(),patch={})=>validate({brief,offers,selection,...patch});
+const pass=x=>{assert.equal(x.ok,true,JSON.stringify(x.issues));return x.plan;};
+const fails=(x,code)=>{assert.equal(x.ok,false);assert.ok(x.issues.some(i=>i.code===code),JSON.stringify(x.issues));};
+
+test('AI chooses a non-cheapest hotel and its own schedule; tool performs only arithmetic',()=>{
+ const p=pass(run());assert.equal(p.lines.find(l=>l.kind==='stay').offer.id,'h');assert.equal(p.subtotal,530);assert.equal(p.remaining,470);assert.equal(p.withinBudget,true);assert.equal(p.reply,choice().reply);assert.equal(p.decisionSource,'ai');assert.equal(p.days[1].description,choice().days[1].description);
+ const catalog=aiOfferCatalog(brief,offers);assert.equal(catalog.find(o=>o.id==='h').componentTotal,180);assert.equal(catalog.find(o=>o.id==='cheap-h').componentTotal,120);assert.equal(catalog[0].id,offers[0].id);
+});
+test('unknown IDs, wrong categories, omitted components and fabricated source facts give model feedback',()=>{
+ fails(run(choice({offerIds:{flight:'f',stay:'invented',transfer:'t',activity:'a'}})),'unknown_offer_id');
+ fails(run(choice({offerIds:{flight:'h',stay:'cheap-h',transfer:'t',activity:'a'}})),'offer_category_mismatch');
+ fails(run(choice({offerIds:{flight:'f',stay:'h',activity:'a'}})),'component_missing');
+ fails(run(choice(),{offers:offers.map(o=>o.id==='h'?{...o,url:'https://internal.invalid/price'}:o)}),'offer_evidence_invalid');
+});
+test('budget changes reprice chosen IDs and preserve the exact pinned experience',()=>{
+ const previous=pass(run());const b={...brief,budget:750,pinnedInterests:['food tour']};
+ const p=pass(run(choice(),{brief:b,previousPlan:previous}));assert.equal(p.subtotal,530);assert.equal(p.budget,750);assert.equal(p.remaining,220);assert.equal(p.lines.find(l=>l.kind==='activity').locked,true);
+ fails(run(choice({offerIds:{flight:'f',stay:'h',transfer:'t',activity:'different-tour'}}),{brief:b,previousPlan:previous}),'protected_product_changed');
+ const dropped=offers.filter(o=>o.id!=='a');fails(run(choice(),{brief:b,offers:dropped,previousPlan:previous}),'unknown_offer_id');
+});
+test('a newly read same product can change its price, but old absent prices are never resurrected',()=>{
+ const previous=pass(run());const refreshed=offers.filter(o=>o.id!=='a').concat(offer('a-new','activity',46,'per_person',{url:previous.lines.find(l=>l.kind==='activity').offer.url}));
+ const p=pass(run(choice({offerIds:{flight:'f',stay:'h',transfer:'t',activity:'a-new'},days:choice().days.map(d=>({...d,offerIds:d.offerIds?.map(id=>id==='a'?'a-new':id)}))}),{brief:{...brief,pinnedInterests:['food tour']},offers:refreshed,previousPlan:previous}));assert.equal(p.lines.find(l=>l.kind==='activity').total,92);assert.equal(p.subtotal,542);
+});
+test('over-budget choice is rejected without secretly replacing it; model can submit a cheaper choice',()=>{
+ const low={...brief,budget:475};fails(run(choice(),{brief:low}),'budget_exceeded');const p=pass(run(choice({offerIds:{flight:'f',stay:'cheap-h',transfer:'t',activity:'a'},days:choice().days.map(d=>({...d,offerIds:d.offerIds?.map(id=>id==='h'?'cheap-h':id)}))}),{brief:low}));assert.equal(p.subtotal,470);assert.equal(p.withinBudget,true);
+ const stretch=pass(run(choice(),{brief:low,allowOverBudget:true}));assert.equal(stretch.withinBudget,false);assert.equal(stretch.remaining,-55);
+});
+test('unknown, one-way and mixed-currency amounts cannot become a complete affordable total',()=>{
+ const mixed=offers.map(o=>o.id==='h'?{...o,currency:'GBP'}:o);const p=pass(run(choice(),{offers:mixed}));assert.equal(p.complete,false);assert.equal(p.remaining,null);assert.equal(p.withinBudget,null);assert.equal(p.subtotal,350);
+ const single=offers.map(o=>o.id==='f'?{...o,basis:'oneway_per_person'}:o);const q=pass(run(choice(),{offers:single}));assert.equal(q.lines.find(l=>l.kind==='flight').total,null);assert.equal(q.complete,false);
+});
+test('invented source dates, unrelated schedule references and reservation claims are rejected',()=>{
+ fails(run(choice({days:[{date:'2027-05-20',description:'Unrequested extra day.'}]})),'day_outside_dates');
+ fails(run(choice({days:[{date:'2027-05-14',description:'A different experience.',offerIds:['different-tour']}]})),'day_offer_not_selected');
+ fails(run(choice({days:[{date:'2027-05-14',description:'The tour is confirmed.'}]})),'reservation_claim_unsupported');
+ const dated=offers.map(o=>o.id==='a'?{...o,startsAt:'2027-05-15T18:00:00+03:00'}:o);fails(run(choice(),{offers:dated}),'day_source_date_mismatch');
+});
+test('model-selected optional improvement has transparent premium and keeps selected base unchanged',()=>{
+ const upgrade=offer('upgrade-h','stay',70,'per_room_night',{title:'Larger Harbor Room',url:'https://operator.example.org/products/upgrade-h'});
+ const p=pass(run(choice({optionalUpgrade:{offerId:'upgrade-h',reason:'A larger room may make the stay more comfortable; its published rate fits the estimate.'}}),{offers:[...offers,upgrade]}));assert.equal(p.lines.find(l=>l.kind==='stay').offer.id,'h');assert.equal(p.optionalUpgrade.premium,30);assert.equal(p.optionalUpgrade.estimatedNewTotal,560);
+ fails(run(choice({optionalUpgrade:{offerId:'upgrade-h',reason:'More space.'}}),{offers:[...offers,upgrade],brief:{...brief,noExtras:true}}),'extras_declined');
+ fails(run(choice({optionalUpgrade:{offerId:'made-up',reason:'A nice room.'}})),'unknown_upgrade');
+});

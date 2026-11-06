@@ -36,6 +36,9 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-trip-planner-plan.mjs',
   'scripts/test-trip-planner-sources.mjs',
   'scripts/test-trip-planner-extract.mjs',
+  'scripts/test-travel-ai-agent.mjs',
+  'scripts/test-ai-plan-selection.mjs',
+  'scripts/test-ai-planner-session.mjs',
 ]);
 
 export function offlineInvocation(env = process.env) {

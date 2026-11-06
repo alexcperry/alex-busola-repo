@@ -1,5 +1,5 @@
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
-export const SANDBOX_ROUTE = 'ac-pressed-zero-token-cost';
+export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 
 export function sandboxEnabled(env) {
   return env.DEMO_ENV === 'sandbox' && env.LOCAL_LLM_URL === SANDBOX_GATEWAY && env.LOCAL_LLM_MODEL === SANDBOX_ROUTE;

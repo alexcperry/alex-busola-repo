@@ -8,8 +8,8 @@ import { SPEECH_MODELS } from '../src/lib/sandbox-speech-profile.mjs';
  *    3100. Both are prohibited here so the two sandboxes can never collide.
  *  - BUSOLA_SUPPLIER_MODE is allowed because every supplier adapter ships a
  *    mock implementation and the admin surface switches modes (spec 16).
- *  - The approved zero-additional-cost gateway route is unchanged. No new
- *    OmniRoute combo is created and no paid model route is permitted.
+ *  - A Busola-only central combo confines requests to the existing native-local
+ *    model/account and retains final-dispatch zero-additional-cost admission.
  */
 export const ALLOWED_KEYS = new Set([
   'DEMO_ENV',
@@ -26,7 +26,7 @@ export const ALLOWED_KEYS = new Set([
 ]);
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/messages';
-export const SANDBOX_ROUTE = 'ac-pressed-zero-token-cost';
+export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 export const PORT_MIN = 3220;
 export const PORT_MAX = 3239;
 

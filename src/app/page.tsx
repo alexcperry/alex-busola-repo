@@ -368,9 +368,9 @@ export default function Page() {
       return undefined;
     }
     const lines = [
-      'Parsing the request and resolving dates',
-      ...pendingAgents.map((agent) => `${agent.label} searching supplier inventory`),
-      'Scoring and labelling the options',
+      'Busola is thinking about your request',
+      'Using your saved trip details and preferences',
+      'Preparing a helpful reply',
     ];
     let index = 0;
     setStatusLine(lines[0]);
