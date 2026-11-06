@@ -329,23 +329,25 @@ test('JSON schema reaches the supported OpenAI wire without introducing API tool
   assert.equal(Object.hasOwn(wire, 'thinking'), false);
 });
 
-test('optional low task effort reaches central routing without a model or vendor parameter pin', async () => {
+test('optional low or none task effort reaches central routing without a model or vendor parameter pin', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
-  let wire;
-  await requestSandboxLLM([{ role: 'user', content: 'Interpret these published travel rates' }], undefined, {
-    env, reasoningEffort: 'low', authorize: () => 'test-token', fetcher: async (_url, options) => {
-      wire = JSON.parse(options.body);
-      return new Response(JSON.stringify({ model: 'minimaxai/minimax-m3.1-flash', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"offers":[]}' } }] }), { headers: { 'x-omniroute-provider': 'nvidia' } });
-    },
-  });
-  assert.equal(wire.reasoning_effort, 'low');
-  assert.equal(wire.model, SANDBOX_ROUTE);
-  for (const key of ['chat_template_kwargs', 'thinking', 'output_config', 'tools', 'connectionId']) assert.equal(Object.hasOwn(wire, key), false);
+  for (const reasoningEffort of ['low', 'none']) {
+    let wire;
+    await requestSandboxLLM([{ role: 'user', content: 'Interpret these published travel rates' }], undefined, {
+      env, reasoningEffort, authorize: () => 'test-token', fetcher: async (_url, options) => {
+        wire = JSON.parse(options.body);
+        return new Response(JSON.stringify({ model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"offers":[]}' } }] }), { headers: { 'x-omniroute-provider': 'nvidia' } });
+      },
+    });
+    assert.equal(wire.reasoning_effort, reasoningEffort);
+    assert.equal(wire.model, SANDBOX_ROUTE);
+    for (const key of ['chat_template_kwargs', 'thinking', 'output_config', 'tools', 'connectionId']) assert.equal(Object.hasOwn(wire, key), false);
+  }
 });
 
 test('unsupported task effort is rejected before authorization or dispatch', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
-  for (const reasoningEffort of ['none', 'high', '', null, {}, true]) {
+  for (const reasoningEffort of ['high', '', null, {}, true]) {
     let authorizations = 0, dispatches = 0;
     await assert.rejects(() => requestSandboxLLM([{ role: 'user', content: 'Read a rate' }], undefined, {
       env, reasoningEffort, authorize: () => { authorizations++; return 'test-token'; }, fetcher: async () => { dispatches++; throw new Error('must not dispatch'); },

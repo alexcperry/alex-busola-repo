@@ -49,7 +49,7 @@ try {
       { role: 'user', content: `Gateway qualification probe for the Busola sandbox. Unique invocation ${randomUUID()}.` },
     ],
     AbortSignal.timeout(60000),
-    { env, authorize, maxTokens: 128 },
+    { env, authorize, maxTokens: 128, reasoningEffort: 'none' },
   );
 } catch (error) {
   console.error(`FAIL: ${error.code || error.message}`);
