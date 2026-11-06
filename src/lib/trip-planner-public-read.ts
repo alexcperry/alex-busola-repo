@@ -10,10 +10,16 @@ export function globallyRoutable(ip:string):boolean {
   return isIP(ip)===6&&/^[23][\da-f]{3}:/i.test(ip)&&!/^2001:(?:db8:|0:|2:|10:|20:|0*:)/i.test(ip)&&!/^2002:/i.test(ip);
 }
 const decode=(s:string)=>s.replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&euro;|&#8364;/gi,'€').replace(/&pound;/gi,'£').replace(/&quot;|&#34;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&ndash;|&mdash;/gi,' – ').replace(/&#(\d+);/g,(_,v)=>{const n=Number(v);return n>0&&n<1114112?String.fromCodePoint(n):' ';});
+/** Keep published price buttons; discard only unpriced input/widget controls. */
+export function productEvidenceHtml(html:string):string {
+ return html.replace(/<(form|select|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<input\b[^>]*>/gi,' ')
+  .replace(/<button\b([^>]*)>([\s\S]*?)<\/button\s*>/gi,(all,attrs:string,body:string)=>
+   /aria-haspopup|aria-controls/i.test(attrs)&&!/[\p{Sc}]\s*\d|\d\s*[\p{Sc}]|[A-Z]{3}\s*\d|\d\s*[A-Z]{3}/u.test(body.replace(/<[^>]*>/g,' '))?' ':all);
+}
 export function pageFromPublicHtml(url:string,html:string):PublicPage|null{
   if(!publicWebUrl(url)||!html.trim())return null;
   const title=decode(html.match(/<title[^>]*>([\s\S]{1,500}?)<\/title>/i)?.[1]??'').trim();
-  const markdown=decode(html.replace(/<(?:del|s)\b[^>]*>[\s\S]*?<\/(?:del|s)>/gi,' ')
+  const markdown=decode(productEvidenceHtml(html).replace(/<(?:del|s)\b[^>]*>[\s\S]*?<\/(?:del|s)>/gi,' ')
     .replace(/<(script|style|svg|template|noscript|nav|footer|header)\b[^>]*>[\s\S]*?<\/\1>/gi,'\n')
     .replace(/<h([1-6])\b[^>]*>/gi,(_,n)=>'\n'+'#'.repeat(Number(n))+' ').replace(/<\/(?:h[1-6]|p|div|li|tr|section|article)>|<br\s*\/?\s*>/gi,'\n')
     .replace(/<\/(?:td|th)>/gi,' | ').replace(/<[^>]*>/g,' ').replace(/[\t \r]+/g,' ').replace(/\n +/g,'\n').replace(/\n{3,}/g,'\n\n')).slice(0,180000);

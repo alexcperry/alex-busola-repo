@@ -68,3 +68,18 @@ test('quote verification uses the exact immutable evidence snapshot sent to the 
  for(const task of tasks){assert.equal(task.context.pages.length,1);const data=JSON.parse(task.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));assert.equal(data.pages.length,1);assert.equal(data.pages[0].url,task.context.pages[0].page.url);assert.match(task.messages.at(-1).content,/at most one relevant base offer/);}
  assert.notEqual(tasks[0].context.pages[0].page.url,tasks[1].context.pages[0].page.url);
  });
+
+test('booking controls cannot lend roundtrip units to an actual one-way fare',()=>{
+ const c=fixture.cases.find(c=>c.id==='oneway-does-not-cover-return');const page={...c.page,title:'Flight fare card',html:'<main><button aria-haspopup="dialog">Roundtrip widget</button><form>Default return dates</form><section><h2>Published flight offer</h2><p>One Way / Economy EUR70 per adult. This published fare card is separate from the journey search controls and carries the real sale conditions.</p></section></main>',markdown:'Roundtrip widget Default return dates One Way / Economy EUR70 per adult.'};
+ const actual=doc(page);assert.doesNotMatch(actual,/Roundtrip widget|Default return dates/);assert.match(actual,/One Way \/ Economy EUR70 per adult/);
+});
+test('target conversion currency is kept for tools and excluded from source analyst priming',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),request=componentRequests({input:{...c.input,currency:'USD'},pages:[{page:c.page,kinds:['stay']}],signal:new AbortController().signal})[0];
+ const data=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));assert.equal(data.trip.currency,undefined);assert.equal(request.context.input.currency,'USD');
+ const numeric=new RegExp(request.options.jsonSchema.properties.offers.items.properties.amountText.pattern);assert.equal(numeric.test('1 234.50'),true);assert.equal(numeric.test('$98'),false);assert.equal(numeric.test('98 EUR'),false);
+});
+
+test('published prices in product buttons and rendered rates beyond a generic HTML shell remain evidence',()=>{
+ const base={url:'https://operator.example/product',title:'An operator product',observedAt:new Date().toISOString(),html:'<main><button aria-controls="buy">Room rate EUR125 per night</button></main>',markdown:'Room rate EUR125 per night'};assert.match(doc(base),/Room rate EUR125 per night/);
+ const shell={...base,html:'<main><button aria-controls="search">Roundtrip</button><p>'+('Generic page shell text. '.repeat(20))+'</p></main>',markdown:'Actual rendered room rate EUR125 per night'};assert.match(doc(shell),/Actual rendered room rate EUR125 per night/);
+});

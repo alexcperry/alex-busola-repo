@@ -71,11 +71,12 @@ async function boot(){
 function snapshot(){
  const root=document.querySelector('main,[role="main"]')||document.body;
  if(!root)return null;
- const skip=new Set(['NAV','FOOTER','ASIDE','SCRIPT','STYLE','NOSCRIPT','IFRAME','SVG','FORM','INPUT','TEXTAREA','VIDEO']);
+ const skip=new Set(['NAV','FOOTER','ASIDE','SCRIPT','STYLE','NOSCRIPT','IFRAME','SVG','FORM','INPUT','TEXTAREA','SELECT','OPTION','VIDEO']);
  const out=[];let n=0,chars=0;
  function walk(el){if(n++>15000||chars>140000)return;
   if(el.nodeType===3){const s=(el.nodeValue||'').replace(/\s+/g,' ');out.push(s);chars+=s.length;return;}
   if(el.nodeType!==1||skip.has(el.tagName)||el.hidden||el.getAttribute('aria-hidden')==='true')return;
+  if(el.tagName==='BUTTON'&&(el.hasAttribute('aria-haspopup')||el.hasAttribute('aria-controls'))&&!/[\p{Sc}]\s*\d|\d\s*[\p{Sc}]|[A-Z]{3}\s*\d|\d\s*[A-Z]{3}/u.test(el.innerText||''))return;
   const css=getComputedStyle(el);if(css.display==='none'||css.visibility==='hidden')return;
   const h=/^H[1-6]$/.test(el.tagName),block=/^(?:P|DIV|LI|UL|OL|TR|ARTICLE|SECTION|HEADER|BR)$/.test(el.tagName);
   if(block||h)out.push('\n');if(h)out.push('#'.repeat(Number(el.tagName[1]))+' ');

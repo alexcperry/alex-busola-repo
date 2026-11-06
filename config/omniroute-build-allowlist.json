@@ -72,6 +72,14 @@
       "build": "b1f73d08+union-aaf682b1d59f",
       "qualifiedAt": "2026-11-06T15:15:21.325Z",
       "evidence": "evidence/gateway-qualification-2026-11-06T15-15-21-325Z.json"
+    },
+    {
+      "build": "b1f73d08+union-ec565a4de253",
+      "qualifiedAt": "2026-11-06T22:57:51.795229+00:00",
+      "evidence": "/tmp/omniroute-terminal-capability-release-20261106/checks/deployment/coordinated-activation.json",
+      "evidenceSHA256": "f61db3b6a9c7c6b878869cd47af5eeb684929132f2a6868e2e59c1aa23e14904",
+      "artifactManifestSHA256": "46e4493266714e40cd60ecfacbabb3db1e056f2188d7c4ab8cb2a937ba95757e",
+      "qualificationScope": "Exact independently reviewed cumulative source/artifact plus paired passive runtime identity/readiness. Model quality and real trip acceptance remain separate."
     }
   ]
 }
