@@ -23,9 +23,9 @@ test('one typed batch covers actual read pages with a separate final natural tas
 });
 test('semantic reader receives its exact output contract in model-visible instructions',()=>{
  const c=fixture.cases[0],request=componentRequests({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal})[0];
- const instruction=request.messages.at(-1).content,marker='Output schema: ';
+ const instruction=request.messages[0].content,task=request.messages.at(-1).content,marker='Output schema: ';
  assert.deepEqual(JSON.parse(instruction.slice(instruction.indexOf(marker)+marker.length,instruction.indexOf('\nEND OUTPUT SCHEMA'))),JSON.parse(JSON.stringify(request.options.jsonSchema)));
- assert.match(instruction,/compact single-line JSON/);assert.match(instruction,/JSON boolean true/);assert.equal(request.options.maxTokens,2000);
+ assert.match(task,/compact single-line JSON/);assert.match(task,/JSON boolean true/);assert.doesNotMatch(task,/\b(schema|code|api)\b/i);assert.equal(request.options.maxTokens,2000);
 });
 test('semantic reader failure returns no priced fallback',async()=>{const c=fixture.cases[0];const rows=await extract({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal},async()=>{throw Error('offline model unavailable');});assert.equal(rows.length,0);});
 test('large pages preserve whole local price neighborhoods within the request bound',()=>{const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');const original=c.page.markdown,p={...c.page,markdown:'Navigation and unrelated material. '.repeat(900)+original};const text=doc(p);assert.ok(text.length<=6500);assert.ok(text.includes('125'));});
