@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next';
+import appPackage from '../../package.json';
 import { SANDBOX_NOTICE } from '@/lib/contract';
 import './globals.css';
 import './sandbox.css';
@@ -28,7 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             S
           </span>
           <p className="bu-banner-text">
-            {SANDBOX_NOTICE}
+            <span aria-label="App version">v{appPackage.version}</span> · {SANDBOX_NOTICE}
             <br />
             <span className="bu-banner-sub">
               Your itinerary, preferences and supplier confirmations, together in one place.
