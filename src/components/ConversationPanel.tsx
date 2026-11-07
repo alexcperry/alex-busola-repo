@@ -19,6 +19,7 @@ export interface ConversationPanelProps {
   /** Starter prompts, shown only while the thread is empty. */
   suggestions: string[];
   onUseSuggestion: (text: string) => void;
+  canResumeItinerary?: boolean;
   onRetry?: () => void;
   onClear?: () => void;
   /** Short, human status line such as "Hotel agent searching". */
@@ -43,6 +44,7 @@ export default function ConversationPanel({
   suggestions,
   onUseSuggestion,
   onRetry,
+  canResumeItinerary,
   onClear,
   statusLine = null,
   voiceInterim = null,
@@ -131,10 +133,13 @@ export default function ConversationPanel({
             {statusLine || 'Routing the request to specialist agents.'}
           </p>
         ) : null}
+        {canResumeItinerary && onRetry ? (
+          <button type="button" className="bu-btn bu-btn-sm" onClick={onRetry}>Resume itinerary</button>
+        ) : null}
         {error ? (
           <div className="bu-note bu-note-danger">
             <p>{error}</p>
-            {onRetry ? (
+            {onRetry && !canResumeItinerary ? (
               <button
                 type="button"
                 className="bu-btn bu-btn-sm bu-mt-sm"

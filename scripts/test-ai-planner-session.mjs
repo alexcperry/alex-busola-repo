@@ -194,3 +194,24 @@ test('upgrading legacy price memory retains traveler facts and selected identiti
  assert.equal(JSON.stringify(reloaded.previousPlan),JSON.stringify(recovered.previousPlan));assert.deepEqual(reloaded.view.brief,legacy.view.brief);
  clearPlannerState('legacy-upgrade');
 });
+
+test('an explicit itinerary retry resumes a finished search with one model call and no source reads',async()=>{
+ const report=sourceReport();
+ const messages=[user(first),user(details)];
+ let pending;
+ await assert.rejects(plannerTurn(baseInput(messages,{
+  runModel:queueModel([setBriefDecision(),new Error('gateway timeout')]),
+  readSources:async()=>report,onCheckpoint:state=>{pending=structuredClone(state);}
+ })),e=>e.code==='model_unavailable');
+ assert.equal(pending.view.canResumeItinerary,true);
+ const calls=[];
+ const result=await plannerTurn(baseInput([...messages,user(details)],{
+  savedState:{...pending,token:'retry'},retryItinerary:true,
+  runModel:queueModel([selection(report)],calls),
+  readSources:async()=>{throw Error('Resume must not fetch sources again');}
+ }));
+ assert.equal(calls.length,1);
+ assert.equal(result.state.pendingOperation,undefined);
+ assert.equal(result.response.planner.brief.budget,1300);
+ assert.equal(result.response.planner.plan.days.length,4);
+});

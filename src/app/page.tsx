@@ -375,7 +375,7 @@ export default function Page() {
   }, [chatLoading]);
 
   const runChat = useCallback(
-    async (text: string, options: { replaceLastUser?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
+    async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
       cancelChat();
       const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const };
       chatRequest.current = pending;
@@ -402,6 +402,7 @@ export default function Page() {
           signal: pending.controller.signal,
           body: JSON.stringify({
             plannerMode: 'guided',
+            ...(options.retryItinerary ? { retryItinerary: true } : {}),
             messages: requestMessages.map((message) => ({ role: message.role, content: message.content })),
             ...(accepted.token ? { conversationToken: accepted.token } : {}),
             ...(conversationScope.current ? { tripId: conversationScope.current } : {}),
@@ -446,10 +447,11 @@ export default function Page() {
   }, [input, runChat]);
 
   const retryLast = useCallback(() => {
-    const text = lastRequestRef.current;
+    const resume = plannerView?.canResumeItinerary === true;
+    const text = resume ? acceptedConversation.current.messages.filter(m=>m.role==='user').at(-1)?.content : lastRequestRef.current;
     if (!text) return;
-    void runChat(text, { replaceLastUser: true }).catch(() => undefined);
-  }, [runChat]);
+    void runChat(text, { replaceLastUser: true, retryItinerary: resume }).catch(() => undefined);
+  }, [plannerView, runChat]);
 
   const handleVoiceTurn = useCallback(
     async (text: string): Promise<string> => {
@@ -862,7 +864,8 @@ export default function Page() {
                 clarifyingQuestions={response?.clarifyingQuestions ?? []}
                 suggestions={STARTERS}
                 onUseSuggestion={(text) => setInput(text)}
-                onRetry={lastRequestRef.current ? retryLast : undefined}
+                onRetry={lastRequestRef.current || plannerView?.canResumeItinerary ? retryLast : undefined}
+                canResumeItinerary={plannerView?.canResumeItinerary && !chatLoading}
                 onClear={() => {
                   cancelChat();
                   conversationRevision.current += 1;

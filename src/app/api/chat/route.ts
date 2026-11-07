@@ -193,7 +193,7 @@ async function respond(request: Request) {
   }
   if (!validConversation(body)) return json({ error: 'Send a conversation ending with a user message.' }, 400);
 
-  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string };
+  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean };
   if (parsed.tripId && (typeof parsed.tripId !== 'string' || !store.getTrip(parsed.tripId))) return json({ error: 'This saved trip could not be found.' }, 404);
   const conversationContextStore = conversationForTrip(parsed.tripId);
   const userTexts = parsed.messages.filter(message => message.role === 'user').map(message => message.content);
@@ -221,8 +221,8 @@ async function respond(request: Request) {
         let planned;
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
-          const signal=AbortSignal.any([workSignal,AbortSignal.timeout(210000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
