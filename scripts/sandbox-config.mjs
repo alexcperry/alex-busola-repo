@@ -25,7 +25,7 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_SUPPLIER_MODE',
 ]);
 
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:20128/v1/chat/completions';
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 export const PORT_MIN = 3220;
 export const PORT_MAX = 3239;

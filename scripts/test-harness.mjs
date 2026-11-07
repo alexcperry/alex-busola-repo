@@ -363,7 +363,7 @@ test('an uncertain central gateway failure is attempted once without replay', as
   await assert.rejects(() => requestSandboxLLM([{ role: 'user', content: 'Find my trip' }], undefined, {
     env, authorize: () => 'test-token', fetcher: async (url, options) => {
       requests++;
-      assert.equal(url, 'http://127.0.0.1:20128/v1/chat/completions');
+      assert.equal(url, 'http://127.0.0.1:8791/v1/chat/completions');
       assert.equal(Object.hasOwn(options.headers, 'x-headroom-base-url'), false);
       return new Response('{"error":{"code":"execution_uncertain"}}', { status: 503 });
     },

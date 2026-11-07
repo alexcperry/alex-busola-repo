@@ -11,7 +11,7 @@ import ts from 'typescript';
 // Actual helper + scoped store + SQLite + route GET/DELETE. No provider execution.
 const nativeRequire=createRequire(import.meta.url),root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const directory=mkdtempSync(join(tmpdir(),'busola-trip-dialogue-'));
-Object.assign(process.env,{NODE_ENV:'test',BUSOLA_STATE_DB_PATH:join(directory,'private.sqlite'),DEMO_ENV:'sandbox',SANDBOX_PORT:'3221',LOCAL_LLM_URL:'http://127.0.0.1:20128/v1/chat/completions',LOCAL_LLM_MODEL:'busola-ai-local-zero-cost'});
+Object.assign(process.env,{NODE_ENV:'test',BUSOLA_STATE_DB_PATH:join(directory,'private.sqlite'),DEMO_ENV:'sandbox',SANDBOX_PORT:'3221',LOCAL_LLM_URL:'http://127.0.0.1:8791/v1/chat/completions',LOCAL_LLM_MODEL:'busola-ai-local-zero-cost'});
 const modules=new Map();
 function load(name,parent=join(root,'src/lib')) {
  if(name==='next/server')return {NextResponse:class extends Response {static json(value,init){return Response.json(value,init);}}};

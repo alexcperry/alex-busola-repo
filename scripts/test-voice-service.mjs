@@ -5,7 +5,7 @@ import { createVoiceService, VOICE_LIMITS } from '../src/lib/busola-voice-servic
 const BASE = 'http://127.0.0.1:3221';
 const env = {
   DEMO_ENV: 'sandbox',
-  LOCAL_LLM_URL: 'http://127.0.0.1:20128/v1/chat/completions',
+  LOCAL_LLM_URL: 'http://127.0.0.1:8791/v1/chat/completions',
   LOCAL_LLM_MODEL: 'busola-ai-local-zero-cost',
   SANDBOX_PORT: '3221',
   SANDBOX_VOICE_ENABLED: '1',

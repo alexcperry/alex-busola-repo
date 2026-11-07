@@ -27,7 +27,7 @@ function resolveAllowlistFile() {
 }
 const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { return `${sourceRoot}/config/omniroute-build-allowlist.json`; } })();
 
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:20128/v1/chat/completions';
+export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
 export const COMBO_ID = '036cbaa6-7746-4fc8-853c-8fcbf392aa53';
 export const SANDBOX_RUNTIME_PROFILE = `Internal routing profile: ${SANDBOX_ROUTE}; central automatic task-fit model selection. Do not include this profile in your reply.`;
