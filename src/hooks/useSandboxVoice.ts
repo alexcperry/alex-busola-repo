@@ -9,6 +9,18 @@ type Phase='off'|'connecting'|'listening'|'thinking'|'speaking';
 type Correlation={turnId?:string;conversationId?:string;requestId?:string;attempt?:number;brainMs?:number;path?:string};
 type Event=Correlation & {stage:string;at:number};
 const headers={'Content-Type':'application/json','X-Sandbox-Voice':'1'};
+type QueuedTurn={text:string;action?:UIAction;retry:boolean;turnId:string};
+function appendPending(queue:QueuedTurn[],turn:QueuedTurn){
+ let remaining=turn.text;
+ while(remaining){
+  let end=Math.min(4000,remaining.length);if(end<remaining.length){const space=remaining.lastIndexOf(' ',end);if(space>0)end=space;}
+  const piece=remaining.slice(0,end);remaining=remaining.slice(end).trimStart();
+  const pending=queue.at(-1);
+  if(!turn.action&&!turn.retry&&pending&&!pending.action&&!pending.retry&&pending.text.length+piece.length+1<=4000)pending.text+=' '+piece;
+  else queue.push({...turn,text:piece});
+ }
+}
+
 
 async function readJsonResponse(response:Response,action:string):Promise<Record<string,any>>{
  const body=await response.text();
@@ -86,24 +98,33 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const pump=useCallback(async()=>{
   if(processing.current||!connected.current)return;processing.current=true;const run=epoch.current,replyRun=replyEpoch.current;
   const current=()=>run===epoch.current&&replyRun===replyEpoch.current;
+  let activeTurn:QueuedTurn|undefined;
+  const retain=()=>{if(activeTurn){const pending=[activeTurn,...queue.current];queue.current=[];for(const turn of pending)appendPending(queue.current,turn);activeTurn=undefined;}};
   try{while(queue.current.length&&current()){
-   const turn=queue.current.shift()!;setPhase('thinking');mark('brain_requested',{turnId:turn.turnId});
+   const turn=queue.current.shift()!;activeTurn=turn;setPhase('thinking');mark('brain_requested',{turnId:turn.turnId});
    const answer=await callbacks.current.onTurn(turn.text,turn.retry,turn.action,turn.turnId);
    if(!current())return;
    const correlation:Correlation=answer?{...answer.trace,...answer.timing}:{turnId:turn.turnId};
    mark(answer?'brain_returned':'brain_failed_or_cancelled',correlation);
-   if(answer&&!queue.current.length)await speak(answer.text,run,correlation);
-  }}catch(e){if(current()){interrupt();setError(e instanceof Error?e.message:'Voice reply failed.');}}
+   if(!answer){retain();setError('Your words are kept in this session. Continue or retry when ready.');return;}
+   activeTurn=undefined;
+   if(!queue.current.length)await speak(answer.text,run,correlation);
+  }}catch(e){if(current()){retain();interrupt();setError(e instanceof Error?e.message:'Voice reply failed.');}}
   finally{if(current()){processing.current=false;setPhase('listening');clearTimeout(idleTimer.current);idleTimer.current=setTimeout(()=>{setError('Voice stopped after thirty minutes without a new turn.');void stop();},1800000);}}
  },[speak,interrupt,stop]);
  const submit=useCallback((text:string,action?:UIAction,retry=false,turnId=crypto.randomUUID())=>{
   if(!connected.current||!text.trim()||retry&&processing.current)return;
-  const clean=text.trim().replace(/\s+/g,' ').slice(0,2000);
+  const clean=text.trim().replace(/\s+/g,' ');
   if(!clean)return;
   const duplicate=clean===lastSubmitted.current.text&&Date.now()-lastSubmitted.current.at<4000;
   if(duplicate)return;
   lastSubmitted.current={text:clean,at:Date.now()};
-  clearTimeout(idleTimer.current);interrupt();if(processing.current)callbacks.current.onStop();queue.current.push({text:clean,action,retry,turnId});queue.current=queue.current.slice(-3);setInterim('');void pump();
+  clearTimeout(idleTimer.current);interrupt();
+  // Speech that continues while the AI is thinking must not cancel the turn
+  // that commits its preceding facts. Merge pending fragments, then let the
+  // existing serial pump submit them against the newly accepted history.
+  appendPending(queue.current,{text:clean,action,retry,turnId});
+  setInterim('');void pump();
  },[interrupt,pump]);
  const cutOff=useCallback(()=>{++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
 

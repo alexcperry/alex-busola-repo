@@ -108,6 +108,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     if(seenDates.has(d.date)){issue('duplicate_day','Combine suggestions for the same date into one itinerary day.');continue;}seenDates.add(d.date);
     if(typeof d.description!=='string'||!d.description.trim()||d.description.length>1800){issue('day_description_invalid','Write a concise, useful description for each proposed travel day.');continue;}
     if(d.offerIds!==undefined&&(!Array.isArray(d.offerIds)||d.offerIds.some(id=>typeof id!=='string'||!selectedIds.has(id))))issue('day_offer_not_selected','A scheduled product must reference one of the selected actual offer IDs.');
+    if(Array.isArray(d.offerIds)&&new Set(d.offerIds).size!==d.offerIds.length)issue('day_offer_duplicate','Each selected product can appear only once within a travel day.');
     for(const id of Array.isArray(d.offerIds)?d.offerIds:[]){const offer=pool.get(id);if(offer?.startsAt&&validDate(offer.startsAt.slice(0,10))&&offer.startsAt.slice(0,10)!==d.date)issue('day_source_date_mismatch','The proposed day conflicts with the product date published by its source.',offer.kind,id);}
     if(/\b(?:we|i) (?:have |already )?(?:booked|reserved|confirmed)\b|\b(?:booking|reservation|seat|room|tour|flight)(?: has been| is| are) (?:confirmed|booked|reserved|guaranteed)\b/i.test(d.description))issue('reservation_claim_unsupported','No reservation tool has confirmed this proposed itinerary.');
     days.push({date:d.date,description:clean(d.description)});

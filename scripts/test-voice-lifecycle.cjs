@@ -45,8 +45,10 @@ const native = Module.createRequire(file);
 loaded.require = name => name === 'simli-client' ? { SimliClient: FakeRenderer, LogLevel: { ERROR: 0 } } : native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
 loaded._compile(compiled.outputText, file);
 const useSandboxVoice = loaded.exports.useSandboxVoice;
-function Harness() { hook = useSandboxVoice(async () => ({ text: 'Fixture answer' }), () => 'Fixture greeting', () => {}); return React.createElement('div', { ref: hook.avatarRef }); }
+let turnHandler=async()=>({text:'Fixture answer'}),stopHandler=()=>{};
+function Harness() { hook = useSandboxVoice((...args)=>turnHandler(...args), () => 'Fixture greeting', ()=>stopHandler()); return React.createElement('div', { ref: hook.avatarRef }); }
 function setup() {
+ turnHandler=async()=>({text:'Fixture answer'});stopHandler=()=>{};
  worklet = null; socket = null; playCalls = 0; denyPlay = false; stopWait = null; sessionStarts = 0;
  getMedia = async () => {
   const acquired = { readyState: 'live', enabled: true, label: 'Synthetic microphone', stops: 0, stop() { this.stops++; this.readyState = 'ended'; } };
@@ -120,5 +122,24 @@ test('ordinary playback recovery still invokes the current audio element after a
   denyPlay = false; const before = playCalls; await act(async () => hook.enableSound());
   assert.equal(playCalls, before + 1); assert.equal(hook.soundBlocked, false);
  } finally { await close(); }
+});
+test('continued speech is merged without aborting the preceding AI turn or dropping fragments',async()=>{
+ setup();const pending=deferred(),calls=[];let stops=0;turnHandler=text=>{calls.push(text);return calls.length===1?pending.promise:Promise.resolve({text:'Accepted next details.'});};stopHandler=()=>{stops++;};const close=await mount();
+ try{await act(async()=>hook.start());const before=stops;await act(async()=>{hook.submit('May 11 to 20, 2027. Three adults, two rooms.');});
+ for(const text of ['One double and one single.','Our budget is 5500 euros.','Include flights and hotels.','Include transfers and activities.','Keep a separate meal allowance.'])await act(async()=>{hook.submit(text);});
+ assert.equal(calls.length,1,'only one model turn may be in flight');assert.equal(stops,before,'a continuation must not cancel accepted-history creation');
+ await act(async()=>{pending.resolve({text:'Accepted earlier details.'});await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,2);assert.equal(calls[1],'One double and one single. Our budget is 5500 euros. Include flights and hotels. Include transfers and activities. Keep a separate meal allowance.');
+ }finally{pending.resolve({text:'Accepted earlier details.'});await close();}
+});
+test('long spoken details are sent in bounded pieces without silent truncation',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return {text:'Saved.'};};const close=await mount();
+ try{await act(async()=>hook.start());const text=Array.from({length:850},(_,n)=>'detail'+n).join(' ');await act(async()=>{hook.submit(text);await new Promise(r=>setTimeout(r,0));});assert.equal(calls.join(' '),text);assert.ok(calls.every(t=>t.length<=4000));}finally{await close();}
+});
+test('failed voice turns retain every fragment without automatically replaying the failed request',async()=>{
+ setup();const pending=deferred(),calls=[];turnHandler=text=>{calls.push(text);return calls.length===1?pending.promise:Promise.resolve({text:'Accepted the whole request.'});};const close=await mount();
+ try{await act(async()=>hook.start());await act(async()=>{hook.submit('Depart London on May 11.');});await act(async()=>{hook.submit('Three adults in two rooms.');});
+ await act(async()=>{pending.resolve(undefined);await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,1,'a failed request must not trigger automatic model replay');
+ await act(async()=>{hook.submit('Our budget is 5500 euros.');await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,2);assert.equal(calls[1],'Depart London on May 11. Three adults in two rooms. Our budget is 5500 euros.');
+ }finally{pending.resolve(undefined);await close();}
 });
 test.after(() => dom.window.close());

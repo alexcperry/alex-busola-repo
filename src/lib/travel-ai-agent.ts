@@ -51,7 +51,7 @@ function validateBrief(b:PlannerBrief){
  if(b.currency!==null&&!/^[A-Z]{3}$/.test(b.currency))throw new TravelAIError('tool_arguments_invalid','The AI supplied an invalid currency.');
  for(const k of ['interests','pinnedInterests','preferences'] as const)if(b[k]!==undefined&&!array(b[k]))throw new TravelAIError('tool_arguments_invalid','The AI supplied an invalid preference list.');
  if(b.noExtras!==undefined&&typeof b.noExtras!=='boolean')throw new TravelAIError('tool_arguments_invalid','The AI supplied an invalid optional-suggestion setting.');
- if(b.categories!==undefined&&(!Array.isArray(b.categories)||!b.categories.length||b.categories.some(k=>!kinds.includes(k))))throw new TravelAIError('tool_arguments_invalid','The AI supplied an unsupported travel tool category.');
+ if(b.categories!==undefined&&(!Array.isArray(b.categories)||!b.categories.length||b.categories.some(k=>!kinds.includes(k))||new Set(b.categories).size!==b.categories.length))throw new TravelAIError('tool_arguments_invalid','The AI supplied an unsupported travel tool category.');
 }
 function unsupportedSuccess(reply:string){return /\bI (?:have |['’]ve )?(?:booked|reserved|purchased|paid for)|\byour (?:booking|reservation|payment) (?:is|has been) confirmed|\bguaranteed (?:availability|price|rate)\b/i.test(reply);}
 const monetaryTokens='trip_total|budget|remaining|flight_total|stay_total|transfer_total|activity_total|budget_cut';
@@ -141,7 +141,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  validateBrief(brief);
  if(['search','revise'].includes(String(v.action))&&(!brief.destination||!brief.startDate||!brief.endDate||!brief.adults||brief.budget===null||!brief.currency||((!brief.categories?.length||brief.categories.includes('flight'))&&!brief.origin)))throw new TravelAIError('tool_arguments_invalid','The AI attempted a source lookup without the necessary trip details.');
  const reply=text(v.reply,5000),reason=text(v.reason,1000),notes=v.notes===undefined?[...(input.savedState?.notes??[])]:array(v.notes),keep=array(v.keepOfferIds??[],16);
- if(!reply||!reason||!notes||!keep)throw new TravelAIError('model_output_invalid','The AI action lacks a usable reply, reason or memory.');
+ if(!reply||!reason||!notes||!keep||new Set(keep).size!==keep.length)throw new TravelAIError('model_output_invalid','The AI action lacks a usable reply, reason or memory.');
  const priorIds=new Set(input.savedState?.plan?.lines.map(l=>l.offer?.id).filter(Boolean));if(keep.some(id=>!priorIds.has(id)))throw new TravelAIError('model_evidence_invalid','The AI asked to preserve an offer absent from the saved plan.');
  for(const prose of [reply,reason]){
   const historic=historicalPrice(prose);

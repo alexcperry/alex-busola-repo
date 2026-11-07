@@ -61,3 +61,5 @@ test('the model must cover every inclusive calendar date, including leap day; th
  fails(run(choice({days:days.filter(d=>d.date!=='2028-02-29')}),{brief:leap}),'missing_calendar_days');
  const partial=pass(run(choice({offerIds:{flight:null,stay:null,transfer:null,activity:null},days} ),{brief:leap}));assert.equal(partial.complete,false);assert.equal(partial.remaining,null);assert.equal(partial.withinBudget,null);assert.equal(partial.subtotal,0);
 });
+
+test('duplicate day product references are rejected locally without decoder uniqueItems',()=>{const value=choice();value.days[0].offerIds=['f','f'];fails(run(value),'day_offer_duplicate');});

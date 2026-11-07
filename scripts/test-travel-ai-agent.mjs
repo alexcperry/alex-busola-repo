@@ -232,3 +232,14 @@ test('honest comparisons with confirmed quotes stay valid while nearby positive 
   await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale:positive})}),e=>e.code==='model_evidence_invalid');
  }
 });
+
+test('decision schema works with a backend that rejects uniqueItems',async()=>{
+ const rejectsKeyword=value=>{if(!value||typeof value!=='object')return;for(const [key,v]of Object.entries(value)){if(key==='uniqueItems')throw Error('Grammar error: Unimplemented keys: uniqueItems');rejectsKeyword(v);}};
+ const decision={action:'ask',budgetChange:null,briefPatch:{},notes:[],reply:'What dates would you like?',reason:'Travel dates are not known.',keepOfferIds:[]};
+ const r=await decideTravelTurn({messages:[msg('I want to travel.')],signal:signal(),runModel:async(_messages,_signal,options)=>{rejectsKeyword(options.jsonSchema);return {content:JSON.stringify(decision),provider:'offline-schema-backend'};}});assert.equal(r.reply,decision.reply);
+});
+test('duplicate tool categories and protected offer IDs are rejected locally',async()=>{
+ const base={action:'ask',budgetChange:null,briefPatch:{},notes:[],reply:'What else would make the trip special?',reason:'Clarify preferences.',keepOfferIds:[]};
+ await assert.rejects(decideTravelTurn({messages:[msg('Include hotel stays.')],signal:signal(),runModel:model({...base,briefPatch:{categories:['stay','stay']},evidence:{categories:'hotel stays'}})}),e=>e.code==='tool_arguments_invalid');
+ await assert.rejects(decideTravelTurn({messages:[msg('Keep the same food tour.')],savedState:{brief,plan:{lines:[{kind:'activity',offer:offers[4]}]}},signal:signal(),runModel:model({...base,keepOfferIds:['food-a','food-a']})}),e=>e.code==='model_output_invalid');
+});

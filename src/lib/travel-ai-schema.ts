@@ -17,7 +17,7 @@ function patchSchema(quote:()=>Schema){const fields:Record<string,Schema>={
  adults:integer(1,60),children:integer(0,60),rooms:integer(1,60),
  budget:nullable({type:'number',exclusiveMinimum:0,maximum:10000000}),currency:currency(),
  interests:list(),pinnedInterests:list(),preferences:list(),noExtras:{type:'boolean'},
- categories:{type:'array',items:{type:'string',enum:KINDS},minItems:1,maxItems:4,uniqueItems:true},
+ categories:{type:'array',items:{type:'string',enum:KINDS},minItems:1,maxItems:4},
  };return obj(Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,obj({value,evidence:quote()},['value','evidence'])])),[]);}
 
 export function travelDecisionSchema(priorOfferIds:readonly string[]=[],travelerMessages?:readonly string[]):Schema {
@@ -27,7 +27,7 @@ export function travelDecisionSchema(priorOfferIds:readonly string[]=[],traveler
   // Emit extraction first, citing the 0-based travelerHistory message index.
   briefPatch:patchSchema(quote),
   budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:quote()},['kind','amount','currency','evidence'])),
-  notes:list(),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0,uniqueItems:true},
+  notes:list(),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
   reply:text(5000),reason:text(1000),action:{type:'string',enum:['ask','search','revise','answer']},
  },['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
 }
@@ -42,7 +42,7 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const eligible=offers.filter(o=>wanted.includes(o.kind)),ids=[...new Set(eligible.map(o=>o.id))];
  const dates=calendarDates(brief);
  const offerIds=obj(Object.fromEntries(wanted.map(kind=>[kind,{type:['string','null'],enum:[...new Set(eligible.filter(o=>o.kind===kind).map(o=>o.id)),null]}])),wanted);
- const day=obj({date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800),offerIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:Math.min(ids.length,12),uniqueItems:true}},['date','description','offerIds']);
+ const day=obj({date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800),offerIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:Math.min(ids.length,12)}},['date','description','offerIds']);
  const optionalUpgrade=ids.length&&!brief.noExtras?nullable(obj({offerId:{type:'string',enum:ids},reason:text(1500)},['offerId','reason'])):{type:'null'};
  return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(1800),reply:text(10000),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);
 }
