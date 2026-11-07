@@ -243,3 +243,12 @@ test('duplicate tool categories and protected offer IDs are rejected locally',as
  await assert.rejects(decideTravelTurn({messages:[msg('Include hotel stays.')],signal:signal(),runModel:model({...base,briefPatch:{categories:['stay','stay']},evidence:{categories:'hotel stays'}})}),e=>e.code==='tool_arguments_invalid');
  await assert.rejects(decideTravelTurn({messages:[msg('Keep the same food tour.')],savedState:{brief,plan:{lines:[{kind:'activity',offer:offers[4]}]}},signal:signal(),runModel:model({...base,keepOfferIds:['food-a','food-a']})}),e=>e.code==='model_output_invalid');
 });
+
+test('price copy recovery preserves sourced selections and never admits invented offers or bookings',async()=>{
+ const input={messages:[msg('Show the hotel and trip costs')],brief,offers,signal:signal(),recoverPriceCopy:true};
+ const result=await recommendTravelPlan({...input,runModel:model({...selection,reply:'The trip costs €1.23.'})});
+ assert.equal(result.selection.offerIds.stay,'quiet-hotel');
+ assert.equal(result.selection.days[1].description,selection.days[1].description);
+ assert.doesNotMatch(result.selection.reply,/1\.23/);
+ await assert.rejects(recommendTravelPlan({...input,runModel:model({...selection,reply:'I have booked your flight for €1.23.'})}),e=>e.code==='model_evidence_invalid');
+});

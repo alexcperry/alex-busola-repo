@@ -109,7 +109,7 @@ test('public AI failure saves pending validated trip facts with a token and no d
   assert.equal(response.body.replySource, 'unavailable');
   assert.equal(response.body.searchStatus, 'unavailable');
   assert.equal(response.body.conversationToken, token);
-  assert.match(response.body.reply, /kept your trip details/);
+  assert.match(response.body.reply, /Your message is saved/);
   assert.doesNotMatch(response.body.reply, /Deterministic hotel recommendation/);
   assert.equal(response.body.planner.brief.budget, 1550); assert.equal(response.body.planner.plan, null);
   assert.equal(saves.length, 1); assert.equal(saves[0].prior, prior);

@@ -84,7 +84,7 @@ export async function plannerTurn(input:{
   // Invalid model choices receive tool feedback once; no rule planner replaces them.
   for(let attempt=0;attempt<2;attempt++){
    try {
-    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback});
+    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:attempt===1});
     modelCallMs+=recommendation.modelCallMs;provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}

@@ -227,7 +227,15 @@ async function respond(request: Request) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
           // unavailable, never a rule-written plan passed off as an AI answer.
-          const reply='The conversational AI is temporarily unavailable. I’ve kept your trip details; please try your last request again.';
+          const failure=error as {code?:string;diagnostic?:{status?:number}}|undefined;
+          const status=failure?.diagnostic?.status;
+          const reply=status===429
+            ? 'The AI service is busy. Your message is saved. Please wait a moment before retrying.'
+            : status===504
+              ? 'The AI service timed out. Your message is saved. Please try again in a moment.'
+              : failure?.code==='model_price_invalid'
+                ? 'I couldn’t verify the price wording in that answer. Your message is saved.'
+                : 'I couldn’t finish that request. Your message is saved. Please try again.';
           const intent=parseIntentFromMessages(messages);
           const old=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
           const token=conversationContextStore.save({userTexts,reply,prior,generation,options:[],intent,searchStatus:'unavailable'},workSignal);

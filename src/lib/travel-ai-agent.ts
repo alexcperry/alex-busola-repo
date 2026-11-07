@@ -66,6 +66,15 @@ function checkMoney(reply:string){
  const normalized=reply.replace(new RegExp('\\{\\{(?:'+monetaryTokens+')\\}\\}','g'),'');
  if(literalMoney.test(normalized)||/\b(?:EUR|USD|GBP|CAD|AUD|CHF|PLN|CZK|RON|JPY|AED|SEK|NOK|DKK|INR|CNY)\s*[-+]?\s*[0-9]|[0-9][0-9,.]*\s*(?:euros?|pounds?|dollars?)\b/iu.test(normalized)||/\p{Sc}\s*[-+]?\s*[0-9]|[0-9][0-9,.]*\s*\p{Sc}|\b(?:costs?|price|fare|rate|budget|total|premium)\s*(?:(?:is|of|comes to|will be|would be)\s*|[:=]\s*)?[-+]?\s*[0-9]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred|thousand)\s+(?:euros?|pounds?|dollars?)\b/iu.test(normalized))throw new TravelAIError('model_price_invalid','Use tool-arithmetic placeholders for all monetary claims; do not write literal prices or currency conversions.');
 }
+function checkedPriceCopy(copy:string,replacement:string,recover:boolean):string {
+ try {
+  checkMoney(copy);
+  return copy;
+ } catch(error) {
+  if(recover && error instanceof TravelAIError && error.code==='model_price_invalid')return replacement;
+  throw error;
+ }
+}
 const historicalPrice=(s:string)=>/\b(?:previous(?:ly)?|earlier|historical|last observed|last checked|old|stale|expired)\b/i.test(s)&&!/\b(?:currently costs?|costs? now|current (?:price|rate|fare) is|guaranteed)\b/i.test(s);
 function checkEstimateHonesty(prose:string,selected:readonly PlannerOffer[]){
  if(selected.length&&selected.every(o=>o.matched&&!o.fromPrice))return;
@@ -140,9 +149,15 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  }
  validateBrief(brief);
  if(['search','revise'].includes(String(v.action))&&(!brief.destination||!brief.startDate||!brief.endDate||!brief.adults||brief.budget===null||!brief.currency||((!brief.categories?.length||brief.categories.includes('flight'))&&!brief.origin)))throw new TravelAIError('tool_arguments_invalid','The AI attempted a source lookup without the necessary trip details.');
- const reply=text(v.reply,5000),reason=text(v.reason,1000),notes=v.notes===undefined?[...(input.savedState?.notes??[])]:array(v.notes),keep=array(v.keepOfferIds??[],16);
+ let reply=text(v.reply,5000),reason=text(v.reason,1000);
+ const notes=v.notes===undefined?[...(input.savedState?.notes??[])]:array(v.notes),keep=array(v.keepOfferIds??[],16);
  if(!reply||!reason||!notes||!keep||new Set(keep).size!==keep.length)throw new TravelAIError('model_output_invalid','The AI action lacks a usable reply, reason or memory.');
  const priorIds=new Set(input.savedState?.plan?.lines.map(l=>l.offer?.id).filter(Boolean));if(keep.some(id=>!priorIds.has(id)))throw new TravelAIError('model_evidence_invalid','The AI asked to preserve an offer absent from the saved plan.');
+ const searching=v.action==='search'||v.action==='revise';
+ if(searching){
+  reply=checkedPriceCopy(reply,'I’ll check the public sources for this trip.',true);
+  reason=checkedPriceCopy(reason,'Check public sources for the requested itinerary.',true);
+ }
  for(const prose of [reply,reason]){
   const historic=historicalPrice(prose);
   if(['ask','answer'].includes(String(v.action))&&!priceEvidenceFresh&&!historic&&/\{\{(?:trip_total|remaining|flight_total|stay_total|transfer_total|activity_total)\}\}/.test(prose))throw new TravelAIError('model_price_invalid','The saved quote is stale; request a fresh search or explicitly describe the earlier estimate.');
@@ -151,7 +166,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  }
  return {action:v.action as TravelDecision['action'],brief,notes,reply,reason,keepOfferIds:keep,provider:r.provider,modelCallMs:r.modelCallMs};
 }
-export async function recommendTravelPlan(input:{messages:readonly AgentMessage[];brief:PlannerBrief;notes?:string[];offers:readonly PlannerOffer[];previousPlan?:TripPlan|null;keepOfferIds?:string[];signal:AbortSignal;runModel?:TravelAIModel;feedback?:unknown;validationFeedback?:unknown}):Promise<TravelRecommendation>{
+export async function recommendTravelPlan(input:{messages:readonly AgentMessage[];brief:PlannerBrief;notes?:string[];offers:readonly PlannerOffer[];previousPlan?:TripPlan|null;keepOfferIds?:string[];signal:AbortSignal;runModel?:TravelAIModel;feedback?:unknown;validationFeedback?:unknown;recoverPriceCopy?:boolean}):Promise<TravelRecommendation>{
  const users=trustedUsers(input.messages);validateBrief(input.brief);
  const offers=input.offers.map(o=>({id:o.id,kind:o.kind,title:o.title,url:o.url,observedAt:o.observedAt,amount:o.amount,currency:o.currency,basis:o.basis,matched:o.matched,fromPrice:o.fromPrice,note:o.note,tags:o.tags,startsAt:o.startsAt,endsAt:o.endsAt,fare:o.fare,componentTotal:plannerLine(input.brief,o.kind,o).total,calculation:plannerLine(input.brief,o.kind,o).calculation}));
  const schema=[
@@ -172,8 +187,24 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  if(object(v.optionalUpgrade)&&!known.has(v.optionalUpgrade.offerId as string))throw new TravelAIError('model_evidence_invalid','The optional upgrade is not in the actual tool results.');
  for(const d of v.days as {offerIds?:string[]}[])if(d.offerIds?.some(id=>!known.has(id)))throw new TravelAIError('model_evidence_invalid','The AI schedule references an unknown offer.');
  const selected=Object.values(v.offerIds).filter((x):x is string=>typeof x==='string').map(id=>known.get(id)!);
- for(const prose of [reply,rationale,...(v.days as {description:string}[]).map(d=>d.description),...(object(v.optionalUpgrade)?[v.optionalUpgrade.reason as string]:[])]){checkMoney(prose);checkEstimateHonesty(prose,selected);}
- return {selection:{offerIds:v.offerIds as AIPlanSelection['offerIds'],days:v.days as AIPlanSelection['days'],rationale,reply,...(object(v.optionalUpgrade)?{optionalUpgrade:{offerId:v.optionalUpgrade.offerId as string,reason:v.optionalUpgrade.reason as string}}:{})},provider:r.provider,modelCallMs:r.modelCallMs};
+ const checkedCopy=(copy:string,replacement:string)=>{
+  const safeCopy=checkedPriceCopy(copy,replacement,input.recoverPriceCopy===true);
+  checkEstimateHonesty(copy,selected);
+  return safeCopy;
+ };
+ const days=(v.days as AIPlanSelection['days']).map(day=>({
+  ...day,description:checkedCopy(day.description,'See the sourced options linked to this day.')
+ }));
+ const upgrade=object(v.optionalUpgrade)?{
+  offerId:v.optionalUpgrade.offerId as string,
+  reason:checkedCopy(v.optionalUpgrade.reason as string,'See the source for the optional upgrade details.')
+ }:undefined;
+ return {selection:{
+  offerIds:v.offerIds as AIPlanSelection['offerIds'],days,
+  rationale:checkedCopy(rationale,'The itinerary uses the selected public sources.'),
+  reply:checkedCopy(reply,'Here’s the itinerary. See the cost breakdown and supplier links for the prices and their basis.'),
+  ...(upgrade?{optionalUpgrade:upgrade}:{})
+ },provider:r.provider,modelCallMs:r.modelCallMs};
 }
 /** Only executed arithmetic fills placeholders; unavailable values stay explicit. */
 export function renderTravelReply(reply:string,plan:TripPlan|null,brief:PlannerBrief,previousBudget?:number|null):string {

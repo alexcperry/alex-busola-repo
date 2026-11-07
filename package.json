@@ -1,6 +1,6 @@
 {
   "name": "busola-travel-demo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Busola travel demo: API-first public-web price discovery, with explicit fixture mode for development. No payments or bookings.",
   "scripts": {
