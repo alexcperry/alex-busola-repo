@@ -112,6 +112,14 @@
       "evidenceSHA256": "06baacb1305a6b6e434c20ac0cdb5265f2b025ffbeb5ccf795fbf4a2ec5568ab",
       "artifactManifestSHA256": "74f67f5bb008487ace97c2b9587731bed079fdc2a8332360a89871c54184139d",
       "qualificationScope": "Isolated native NVIDIA 404 recovery; public trip acceptance pending."
+    },
+    {
+      "build": "b1f73d08+union-47d5f1c8df1c",
+      "preparedAt": "2026-11-08T07:01:59.092033+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-nvidia-recovery-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "3e86acc99bec70abc9b8d0189e1adad94ad0019dc2853119209260f02f9e8400",
+      "artifactManifestSHA256": "f92e744a937dfd5bad44cb9ff5a50297d22100d305c47ba605f20e8fdc53d7d0",
+      "qualificationScope": "Exact packaged candidate prepared offline. Live fallback verification pending."
     }
   ]
 }
