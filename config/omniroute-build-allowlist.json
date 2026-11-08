@@ -128,6 +128,14 @@
       "evidenceSHA256": "7df05b5d36ea162bcaa12dab1a278c8828cf0f59a212120ea06647982874404b",
       "artifactManifestSHA256": "f443c51dcd4fdf2f006ab0d210ecc6b55a89bf3160f971f5f4bd4280ffe2c71c",
       "qualificationScope": "Exact packaged candidate prepared offline. Live fallback verification pending."
+    },
+    {
+      "build": "b1f73d08+union-da259eba3cd4",
+      "preparedAt": "2026-11-08T07:43:24.222104+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-deadline-order-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "e9c16c461bac9f45ca9cc44d2868a18bfddd2e66491c54da8dce563418ed373f",
+      "artifactManifestSHA256": "b5f785c18fca11645a6f361c127001917df1ee834918e5053a3f7a44ad56d7fb",
+      "qualificationScope": "Exact packaged candidate prepared offline. Live verification pending."
     }
   ]
 }
