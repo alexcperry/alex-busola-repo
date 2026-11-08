@@ -1,6 +1,7 @@
 /** The model owns dialogue and selections; tools own memory, public evidence and arithmetic. */
 import {store} from './store';
 import {parseIntentFromMessages} from './intent';
+import {sourceSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints} from './trip-planner-sources';
 import {validateAIPlanSelection,type AISelectedPlan} from './ai-plan-selection';
 import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision} from './travel-ai-agent';
@@ -37,7 +38,7 @@ export function loadPlannerState(tripId:string|undefined,token:unknown):PlannerS
 export function savePlannerState(tripId:string|undefined,token:string,state:Omit<PlannerState,'token'>){store.saveConversation(keyFor(tripId),{...state,token});}
 export function clearPlannerState(tripId?:string){store.removeConversation(keyFor(tripId));}
 const norm=(s:string|null|undefined)=>(s??'').trim().toLocaleLowerCase();
-function sourceKey(b:PlannerBrief,preferences:string[]){return JSON.stringify([norm(b.origin),norm(b.destination),b.startDate,b.endDate,b.adults,b.children,b.rooms,b.currency,b.categories?.slice().sort(),[...new Set(b.interests.map(norm))].sort(),normalizedPreferenceHints(preferences)]);}
+function sourceKey(b:PlannerBrief,preferences:string[]){return JSON.stringify([norm(b.origin),norm(b.destination),b.startDate,b.endDate,b.adults,b.children,b.rooms,b.currency,b.stops??null,b.roomOccupancies??null,b.categories?.slice().sort(),[...new Set(b.interests.map(norm))].sort(),normalizedPreferenceHints(preferences)]);}
 export async function plannerTurn(input:{
  userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
@@ -70,7 +71,7 @@ export async function plannerTurn(input:{
  let offers:PlannerOffer[]=old?.offers??[],plan:TripPlan|null=old?.view.plan??null;
  let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:unknown=null,sourceMs=0,modelCallMs=decision.modelCallMs;
  // Never display a previous city's itinerary under a new brief.
- const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency].join('|');
+ const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
  if(!sameScope){plan=null;offers=[];pricesReadAt=null;reused=false;}
  const previousPlan=sameScope?(old?.view.plan??old?.previousPlan):null;
  let pendingOperation=resume?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,budgetAfter:brief.budget}:old?.pendingOperation;
@@ -83,8 +84,22 @@ export async function plannerTurn(input:{
   if(!cached){
    input.onProgress?.('searching_sources');
    const before=performance.now();
-   const report=await (input.readSources??sourceTripComponents)({origin:brief.origin??'',destination:brief.destination!,startDate:brief.startDate!,endDate:brief.endDate!,travelers:brief.adults!+(brief.children??0),adults:brief.adults??undefined,children:brief.children??undefined,rooms:brief.rooms??undefined,interests:brief.interests,preferences,pinnedInterests:brief.pinnedInterests,categories:brief.categories,currency:brief.currency??undefined},{signal:input.signal,currency:brief.currency??undefined,forceRefresh:decision.action==='search'});
-   sourceMs=Math.round(performance.now()-before);traces=report.traces;offers=toPlannerOffers(report);pricesReadAt=Date.now();reused=false;checkpoint();
+   const slots=sourceSlots(brief);
+   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number])=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search'});
+   if(slots.length){
+    const sourcing=AbortSignal.any([input.signal,AbortSignal.timeout(110000)]);
+    const completed=await Promise.all(slots.map(async slot=>{
+     try {
+      const report=await read(slotBrief(brief,slot),sourcing,slot);
+      return {offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
+     }catch(error){input.signal.throwIfAborted();return {offers:[],traces:[{kind:slot.kind,sourceSlot:slot.id,phase:'read',outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
+    }));
+    offers=completed.flatMap(r=>r.offers);traces=completed.flatMap(r=>r.traces);
+   }else{
+    const report=await read(brief,input.signal);
+    traces=report.traces;offers=toPlannerOffers(report);
+   }
+   sourceMs=Math.round(performance.now()-before);pricesReadAt=Date.now();reused=false;checkpoint();
   }
   input.signal.throwIfAborted();
   if(pendingOperation){

@@ -1,9 +1,10 @@
 /** JSON schemas constrain model tool arguments. They never choose an action,
  * product, itinerary description or reply on the traveler's behalf. */
+import {sourceSlots} from './trip-source-slots';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 
 type Schema=Record<string,unknown>;
-export const TRAVEL_BRIEF_FIELDS=['origin','destination','startDate','endDate','adults','children','rooms','budget','currency','interests','pinnedInterests','categories','noExtras','preferences'] as const;
+export const TRAVEL_BRIEF_FIELDS=['origin','destination','startDate','endDate','adults','children','rooms','budget','currency','interests','pinnedInterests','categories','noExtras','preferences','stops','roomOccupancies'] as const;
 const KINDS:PlannerKind[]=['flight','stay','transfer','activity'];
 const text=(maxLength:number):Schema=>({type:'string',minLength:1,maxLength});
 const nullable=(schema:Schema):Schema=>({anyOf:[schema,{type:'null'}]});
@@ -17,6 +18,8 @@ function patchSchema(quote:()=>Schema){const fields:Record<string,Schema>={
  adults:integer(1,60),children:integer(0,60),rooms:integer(1,60),
  budget:nullable({type:'number',exclusiveMinimum:0,maximum:10000000}),currency:currency(),
  interests:list(),pinnedInterests:list(),preferences:list(),noExtras:{type:'boolean'},
+ stops:{type:'array',minItems:0,maxItems:5,items:obj({city:text(100),checkIn:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}},['city','checkIn'])},
+ roomOccupancies:{type:'array',minItems:0,maxItems:6,items:{type:'integer',minimum:1,maximum:6}},
  categories:{type:'array',items:{type:'string',enum:KINDS},minItems:1,maxItems:4},
  };return obj(Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,obj({value,evidence:quote()},['value','evidence'])])),[]);}
 
@@ -41,7 +44,9 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const wanted=[...new Set(brief.categories?.length?brief.categories:KINDS)];
  const eligible=offers.filter(o=>wanted.includes(o.kind)),ids=[...new Set(eligible.map(o=>o.id))];
  const dates=calendarDates(brief);
- const offerIds=obj(Object.fromEntries(wanted.map(kind=>[kind,{type:['string','null'],enum:[...new Set(eligible.filter(o=>o.kind===kind).map(o=>o.id)),null]}])),wanted);
+ const slots=sourceSlots(brief);
+ const keys=slots.length?slots.map(s=>s.id):wanted;
+ const offerIds=obj(Object.fromEntries(keys.map(key=>[key,{type:['string','null'],enum:[...new Set(eligible.filter(o=>(o.sourceSlot??o.kind)===key).map(o=>o.id)),null]}])),keys);
  const day=obj({date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800),offerIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:Math.min(ids.length,12)}},['date','description','offerIds']);
  const optionalUpgrade=ids.length&&!brief.noExtras?nullable(obj({offerId:{type:'string',enum:ids},reason:text(1500)},['offerId','reason'])):{type:'null'};
  return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(1800),reply:text(10000),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);

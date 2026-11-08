@@ -12,7 +12,7 @@ const dateAfter=(start:number,days:number) => new Date(start+days*86400000).toIS
 function nights(b:PlannerBrief) { return (dateMs(b.endDate)-dateMs(b.startDate))/86400000; }
 function party(b:PlannerBrief) { return b.adults && Number.isInteger(b.adults)&&b.adults>0&&Number.isInteger(b.children??0)&&(b.children??0)>=0 ? b.adults+(b.children??0) : 0; }
 const sameTripKey = (b:PlannerBrief) => JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency]);
-export interface PlannerLine { kind:PlannerKind; label:string; offer:PlannerOffer|null; total:number|null; calculation:string; locked:boolean; }
+export interface PlannerLine { sourceSlot?:string; kind:PlannerKind; label:string; offer:PlannerOffer|null; total:number|null; calculation:string; locked:boolean; }
 export interface PlannerDay { date:string; description:string; }
 export interface UpgradeSuggestion { title:string; url:string; premium:number; estimatedNewTotal:number; benefit:string; text:string; }
 export interface TripPlan { tripKey:string; budget:number|null; currency:string; lines:PlannerLine[]; days:PlannerDay[]; subtotal:number; complete:boolean; remaining:number|null; withinBudget:boolean|null; changes:string[]; optionalUpgrade:UpgradeSuggestion|null; reply:string; }
@@ -27,14 +27,15 @@ export function plannerLine(b:PlannerBrief,k:PlannerKind,offer:PlannerOffer|null
   const price=money(offer.amount,currency); let units=0,detail='';
   if (offer.basis==='party_total') { units=1;detail=`${price} for the whole requested component`; }
   else if (k==='flight'&&offer.basis==='roundtrip_per_person'&&p) {units=p;detail=`${price} return fare × ${p} traveler${p===1?'':'s'}`;}
+  else if (k==='flight'&&offer.basis==='oneway_per_person'&&offer.sourceSlot&&p) {units=p;detail=`${price} one way × ${p} travelers`;}
   else if (k==='flight'&&offer.basis==='oneway_per_person') { out.calculation=`${price} one way per traveler; the return fare is unknown.`;return out; }
   else if (k==='stay'&&offer.basis==='per_room_night'&&n>0&&n<=365&&p>0) {
     const rooms=b.rooms??(p<=2?1:0); if (rooms<=0||!Number.isInteger(rooms)) {out.calculation='Room count needed before multiplying the nightly rate.';return out;}
     units=n*rooms;detail=`${price} × ${n} night${n===1?'':'s'} × ${rooms} room${rooms===1?'':'s'}${b.rooms==null?' (assuming one shared room)':''}`;
   }
   else if (k==='activity'&&offer.basis==='per_person'&&p) {units=p;detail=`${price} × ${p} traveler${p===1?'':'s'}`;}
-  else if (k==='transfer'&&offer.basis==='transfer_oneway_per_person'&&p) {units=2*p;detail=`${price} × ${p} traveler${p===1?'':'s'} × 2 airport legs`;}
-  else if (k==='transfer'&&offer.basis==='transfer_oneway_party') {units=2;detail=`${price} for the party × 2 airport legs`;}
+  else if (k==='transfer'&&offer.basis==='transfer_oneway_per_person'&&p) {units=(offer.sourceSlot?1:2)*p;detail=`${price} × ${p} traveler${p===1?'':'s'}${offer.sourceSlot?'':' × 2 airport legs'}`;}
+  else if (k==='transfer'&&offer.basis==='transfer_oneway_party') {units=offer.sourceSlot?1:2;detail=`${price} for the party${offer.sourceSlot?'':' × 2 airport legs'}`;}
   if (!units) {out.calculation=`${price} observed; no comparable whole-component basis.`;return out;}
   const cents=CENTS(offer.amount)*units;if(!Number.isSafeInteger(cents))return out;
   out.total=cents/100;out.calculation=detail;return out;

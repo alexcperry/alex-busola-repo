@@ -1,18 +1,19 @@
 /** Price arithmetic and evidence checks for choices made by the conversational model.
  * This tool does not rank offers, invent alternatives or write a conversational reply. */
 import {plannerLine,type TripPlan,type PlannerDay,type PlannerLine,type UpgradeSuggestion} from './trip-planner-plan';
+import {sourceSlots,slotBrief} from './trip-source-slots';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 
 export interface AIPlanDay extends PlannerDay { offerIds?:string[] }
 export interface AIPlanSelection {
-  offerIds:Partial<Record<PlannerKind,string|null>>;
+  offerIds:Partial<Record<string,string|null>>;
   days:AIPlanDay[];
   rationale?:string;
   reply?:string;
   optionalUpgrade?:{offerId:string;reason:string}|null;
 }
 export interface SelectionIssue { code:string; message:string; kind?:PlannerKind; offerId?:string }
-export type AISelectedPlan=TripPlan & {decisionSource:'ai';selectionRationale:string;selectedOfferIds:Partial<Record<PlannerKind,string|null>>};
+export type AISelectedPlan=TripPlan & {decisionSource:'ai';selectionRationale:string;selectedOfferIds:Partial<Record<string,string|null>>};
 export interface AISelectionInput {
   brief:PlannerBrief;offers:readonly PlannerOffer[];selection:AIPlanSelection;
   previousPlan?:TripPlan|null;
@@ -56,11 +57,11 @@ function protectedProducts(x:AISelectionInput):PlannerOffer[]{
 function upgradeFor(x:AISelectionInput,base:TripPlan,pool:Map<string,PlannerOffer>,issues:SelectionIssue[]):UpgradeSuggestion|null {
   const request=x.selection.optionalUpgrade;if(!request)return null;
   if(typeof request!=='object'||typeof request.offerId!=='string'||typeof request.reason!=='string'){issues.push({code:'upgrade_shape',message:'Provide an actual upgrade offer ID and a supported explanation.'});return null;}
-  const o=pool.get(request.offerId);const selected=o?base.lines.find(l=>l.kind===o.kind):null;
+  const o=pool.get(request.offerId);const slot=o?.sourceSlot?sourceSlots(x.brief).find(s=>s.id===o.sourceSlot):undefined;const selected=o?base.lines.find(l=>l.kind===o.kind&&l.sourceSlot===o.sourceSlot):null;
   if(!o||!selected?.offer||selected.total===null){issues.push({code:'unknown_upgrade',message:'The optional improvement must refer to a sourced alternative for a selected, priced component.',offerId:request.offerId});return null;}
   const invalid=evidenceIssue(o);if(invalid){issues.push({code:'offer_evidence_invalid',message:invalid,offerId:o.id});return null;}
   if(x.brief.noExtras){issues.push({code:'extras_declined',message:'The traveler declined optional improvements.'});return null;}
-  const replacement=plannerLine(x.brief,o.kind,o);if(replacement.total===null||!base.complete){issues.push({code:'unpriced_upgrade',message:'The complete trip and alternative need comparable sourced totals before computing an upgrade premium.'});return null;}
+  const replacement=plannerLine(slot?slotBrief(x.brief,slot):x.brief,o.kind,o);if(replacement.total===null||!base.complete){issues.push({code:'unpriced_upgrade',message:'The complete trip and alternative need comparable sourced totals before computing an upgrade premium.'});return null;}
   if(o.kind==='flight'){
     const a=selected.offer.fare,b=o.fare;
     if(!a||!b||!o.matched||!selected.offer.matched||o.fromPrice||selected.offer.fromPrice||!a.feesIncluded||!b.feesIncluded||!a.itineraryKey||a.itineraryKey!==b.itineraryKey||!a.conditionsKey||a.conditionsKey!==b.conditionsKey||normalize(a.origin)!==normalize(b.origin)||normalize(a.destination)!==normalize(b.destination)||a.outboundDate!==b.outboundDate||a.returnDate!==b.returnDate||a.travelers!==b.travelers||o.currency!==selected.offer.currency||o.basis!==selected.offer.basis){issues.push({code:'upgrade_comparison_unverified',message:'A close-price flight upgrade needs a genuinely comparable route, dates, party, operating itinerary and priced conditions.'});return null;}
@@ -79,25 +80,32 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   if(!s||typeof s!=='object'||!s.offerIds||typeof s.offerIds!=='object'||Array.isArray(s.offerIds)||!Array.isArray(s.days))return {ok:false,issues:[{code:'selection_shape',message:'Return offerIds and a model-written days array.'}]};
   if(!validDate(b.startDate)||!validDate(b.endDate)||b.endDate<=b.startDate||(Date.parse(b.endDate)-Date.parse(b.startDate))/86400000>365||!b.destination?.trim()||!Number.isInteger(b.adults)||!b.adults||b.adults<1)return {ok:false,issues:[{code:'brief_incomplete',message:'Dates, destination and adult party information are needed before assembling a priced itinerary.'}]};
   const wanted=[...new Set(b.categories?.length?b.categories:KINDS)];
+  const slots=sourceSlots(b);
+  const bySlot=new Map(slots.map(slot=>[slot.id,slot]));
+  const wantedKeys=slots.length?slots.map(s=>s.id):wanted;
   const pool=new Map<string,PlannerOffer>();
   for(const o of x.offers){if(pool.has(o.id)){if(JSON.stringify(pool.get(o.id))!==JSON.stringify(o))issue('ambiguous_offer_id','The source pool contains conflicting data for one ID.',o.kind,o.id);}else pool.set(o.id,o);}
-  for(const kind of wanted)if(!Object.prototype.hasOwnProperty.call(s.offerIds,kind))issue('component_missing',`Choose a sourced ${kind} ID, or explicitly return null and explain that this component is still unpriced.`,kind);
+  for(const key of wantedKeys)if(!Object.prototype.hasOwnProperty.call(s.offerIds,key))issue('component_missing',`Choose a sourced ${key} ID, or explicitly return null and explain that this component is still unpriced.`,bySlot.get(key)?.kind??key as PlannerKind);
   const lines:PlannerLine[]=[];const selectedIds=new Set<string>();
   for(const [key,id] of Object.entries(s.offerIds)){
-    if(!KINDS.includes(key as PlannerKind)||!wanted.includes(key as PlannerKind)){issue('unexpected_component','Only components requested in this brief belong in the selected trip.');continue;}
-    const kind=key as PlannerKind;
-    if(id===null){lines.push(plannerLine(b,kind,null));continue;}
+    if(!wantedKeys.includes(key)){issue('unexpected_component','Only components requested in this brief belong in the selected trip.');continue;}
+    const slot=bySlot.get(key),kind=slot?.kind??key as PlannerKind;
+    const makeLine=(offer:PlannerOffer|null)=>{
+      const line=plannerLine(slot?slotBrief(b,slot):b,kind,offer);
+      return slot?{...line,label:slot.label,sourceSlot:slot.id}:line;
+    };
+    if(id===null){lines.push(makeLine(null));continue;}
     if(typeof id!=='string'||!pool.has(id)){issue('unknown_offer_id','Choose only an actual offer ID supplied by the source tools.',kind,typeof id==='string'?id:undefined);continue;}
     const offer=pool.get(id)!;
-    if(offer.kind!==kind){issue('offer_category_mismatch','The selected source product belongs to another component.',kind,id);continue;}
+    if(offer.kind!==kind||offer.sourceSlot!==slot?.id){issue('offer_category_mismatch','The selected source product belongs to another component.',kind,id);continue;}
     const invalid=evidenceIssue(offer);if(invalid){issue('offer_evidence_invalid',invalid,kind,id);continue;}
     if(offer.startsAt&&validDate(offer.startsAt.slice(0,10))&&(offer.startsAt.slice(0,10)<b.startDate||offer.startsAt.slice(0,10)>b.endDate)){issue('offer_outside_dates','The source-listed product date is outside the trip.',kind,id);continue;}
-    selectedIds.add(id);lines.push(plannerLine(b,kind,structuredClone(offer)));
+    selectedIds.add(id);lines.push(makeLine(structuredClone(offer)));
   }
   const protectedOffers=protectedProducts(x);
   if(x.protectedOfferIds?.some(id=>!x.previousPlan?.lines.some(l=>l.offer?.id===id)))issue('unknown_protected_id','A protected ID must identify a previous selected product.');
   for(const previous of protectedOffers){
-    const line=lines.find(l=>l.kind===previous.kind);
+    const line=lines.find(l=>l.kind===previous.kind&&l.sourceSlot===previous.sourceSlot);
     if(!line?.offer||!sameProduct(previous,line.offer))issue('protected_product_changed',`Keep ${previous.title}. If its fresh price is unavailable, recheck that exact product or tell the traveler before replacing it.`,previous.kind,previous.id);
     else line.locked=true;
   }
@@ -118,11 +126,11 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   for(let ms=Date.parse(b.startDate+'T12:00:00Z'),end=Date.parse(b.endDate+'T12:00:00Z');ms<=end;ms+=86400000){const date=new Date(ms).toISOString().slice(0,10);if(!seenDates.has(date))missingDates.push(date);}
   if(missingDates.length)issue('missing_calendar_days',`Write a suggested day for every calendar date of this trip. Missing: ${missingDates.slice(0,8).join(', ')}${missingDates.length>8?'…':''}. Do not fill dates outside the trip.`);
   const subtotal=lines.reduce((total,l)=>total+(l.total===null?0:cents(l.total)),0)/100;
-  const complete=lines.length===wanted.length&&lines.every(l=>l.total!==null);
+  const complete=lines.length===wantedKeys.length&&lines.every(l=>l.total!==null);
   const budget=typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0?b.budget:null,currency=(b.currency??'').toUpperCase();
   const remaining=complete&&budget!==null?(cents(budget)-cents(subtotal))/100:null;
   if(budget!==null&&subtotal>budget&&!x.allowOverBudget)issue('budget_exceeded',`The selected components total ${currency} ${subtotal.toFixed(2)}, exceeding the ${currency} ${budget.toFixed(2)} budget by ${((cents(subtotal)-cents(budget))/100).toFixed(2)}. Choose alternatives, request another search, or explain that no supported plan fits; do not claim this fits.`);
-  const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency]);
+  const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency,b.stops??null,b.roomOccupancies??null]);
   const plan:AISelectedPlan={tripKey,budget,currency,lines,days:days.sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[],optionalUpgrade:null,reply:typeof s.reply==='string'?s.reply.trim():'',decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
   plan.optionalUpgrade=upgradeFor(x,plan,pool,issues);
   return issues.length?{ok:false,issues}:{ok:true,plan};

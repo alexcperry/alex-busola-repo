@@ -5,6 +5,7 @@ export interface PlannerBrief {
   adults: number | null; children?: number | null; rooms?: number | null;
   budget: number | null; currency: string | null;
   interests: string[]; pinnedInterests: string[];
+  stops?: {city:string;checkIn:string}[]; roomOccupancies?:number[];
   categories?: PlannerKind[]; noExtras?: boolean; preferences?: string[];
 }
 export type PlannerBasis = 'party_total' | 'roundtrip_per_person' | 'oneway_per_person' | 'per_room_night' | 'per_person' | 'transfer_oneway_per_person' | 'transfer_oneway_party' | 'unknown';
@@ -21,6 +22,7 @@ export interface PlannerSemanticProof {
 }
 export interface PlannerOffer {
   semanticProof?:PlannerSemanticProof;
+  sourceSlot?:string;
   id: string; kind: PlannerKind; title: string; url: string; observedAt: string;
   amount: number | null; currency: string | null; basis: PlannerBasis;
   /** Date/party match relates only to a public price; none of these represent booking confirmation. */

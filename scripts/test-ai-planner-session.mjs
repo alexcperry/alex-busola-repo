@@ -215,3 +215,33 @@ test('an explicit itinerary retry resumes a finished search with one model call 
  assert.equal(result.response.planner.brief.budget,1300);
  assert.equal(result.response.planner.plan.days.length,4);
 });
+
+test('open-jaw sourcing prices both directions, both occupancies per city, each transfer, and the protected experience',async()=>{
+ const request='Travel from London Gatwick to Lisbon and Madrid, May 11 to May 20 2027, 3 adults, one double and one single. Budget €5500; include the Lisbon food tour and all transfers.';
+ const b={origin:'London Gatwick',destination:'Lisbon and Madrid',startDate:'2027-05-11',endDate:'2027-05-20',adults:3,children:0,rooms:2,budget:5500,currency:'EUR',interests:['Lisbon food tour'],pinnedInterests:['Lisbon food tour'],stops:[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-15'}],roomOccupancies:[2,1]};
+ const seen=[];
+ const readSources=async input=>{
+  const s=input.slot;seen.push([s.id,input.origin,input.destination,input.startDate,input.endDate,input.travelers]);
+  const kind=s.kind, basis={flight:'oneway_per_person',stay:'per_room_night',transfer:'transfer_oneway_per_person',activity:'per_person'}[kind];
+  const amount=kind==='stay'?(s.occupancy===2?100:80):kind==='flight'?100:kind==='activity'?50:10;
+  return {components:{flight:[],stay:[],transfer:[],activity:[],[kind]:[option(kind,s.label,amount,basis)]},traces:[],cached:false,elapsedMs:3};
+ };
+ let calls=0;
+ const choose=async messages=>{
+  if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
+  const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
+  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:'Follow the corresponding proposed itinerary.'})),reply:'The estimated total is {{trip_total}}.',rationale:'The proposed plan covers the requested stops.'}),provider};
+ };
+ const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
+ const plan=result.response.planner.plan;
+ assert.equal(plan.complete,true);
+ assert.equal(plan.lines.length,10);
+ assert.equal(plan.subtotal,2460);
+ assert.deepEqual(seen.find(s=>s[0]==='flight_home').slice(1,3),['Madrid','London Gatwick']);
+ assert.deepEqual(seen.find(s=>s[0]==='stay_1_2').slice(2),['Lisbon','2027-05-11','2027-05-15',1]);
+ assert.deepEqual(seen.find(s=>s[0]==='stay_2_1').slice(2),['Madrid','2027-05-15','2027-05-20',2]);
+ assert.equal(plan.lines.find(l=>l.sourceSlot==='transfer_1').total,30);
+ const {validateAIPlanSelection}=load('./ai-plan-selection');
+ const bad={offerIds:{...plan.selectedOfferIds,flight_home:plan.selectedOfferIds.flight_out},days:plan.days,reply:'Invalid split.'};
+ assert.equal(validateAIPlanSelection({brief:b,offers:result.state.offers,selection:bad}).ok,false);
+});
