@@ -156,6 +156,18 @@ export async function plannerTurn(input:{
  input.onProgress?.('answering');
  reply=renderTravelReply(reply,plan,brief,resume?pending?.budgetBefore:old?.view.brief.budget);
  if(plan&&(decision.action==='search'||decision.action==='revise')){
+  if(brief.stops?.length&&brief.endDate){
+   const lastDate=brief.endDate;
+   const stays=brief.stops.map((stop,index)=>{
+    const checkout=brief.stops?.[index+1]?.checkIn??lastDate;
+    const nights=(Date.parse(checkout)-Date.parse(stop.checkIn))/86_400_000;
+    return `${nights} ${nights===1?'night':'nights'} in ${stop.city}`;
+   });
+   const summary=`Your itinerary includes ${new Intl.ListFormat('en',{type:'conjunction'}).format(stays)}.`;
+   // The model can explain the choices. The calendar supplies duration claims.
+   const commentary=reply.split(/(?<=[.!?])\s+/).filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|\d+[ -]days?)\b/i.test(sentence)).join(' ').trim();
+   reply=[summary,commentary].filter(Boolean).join(' ');
+  }
   plan.reply=reply;
   plan.days=plan.days.map(day=>({...day,description:renderTravelReply(day.description,plan,brief,old?.view.brief.budget)}));
   if('selectionRationale' in plan)(plan as AISelectedPlan).selectionRationale=renderTravelReply((plan as AISelectedPlan).selectionRationale,plan,brief,old?.view.brief.budget);
