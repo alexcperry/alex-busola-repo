@@ -269,6 +269,18 @@ function checkoutPage(i:TripSourceInput,l:Lane):PublicSearchRow|null {
   }
   return null;
 }
+function supplierDiscoveryQuery(i:TripSourceInput):string {
+  const origin=safe(i.origin),destination=safe(i.destination);
+  switch(i.slot?.mode){
+    case 'oneway':return `${origin} to ${destination} cheap flights airline low fare calendar one way`;
+    case 'room':return `${destination} "${i.slot.occupancy===1?'single room':i.slot.occupancy===2?'double room':'room'}" "per night" "official website"`;
+    case 'intercity':return `${origin} to ${destination} bus tickets from coach operator`;
+    case 'airport-arrival':
+    case 'airport-departure':return `${destination} airport city centre fare operator airport bus metro price per trip`;
+    case 'experience':return `${destination} ${[...new Set(interest(i).split(' '))].join(' ')} tour operator tickets price`;
+    default:return '';
+  }
+}
 function rankHit(i:TripSourceInput,l:Lane,r:PublicSearchRow):number {
   const s=normalize(r.title+' '+r.description),url=r.url.toLowerCase();let score=0;
   if(has(s,i.destination))score+=3;if(l.kind==='flight'&&has(s,i.origin))score+=3;
@@ -286,6 +298,15 @@ function rankHit(i:TripSourceInput,l:Lane,r:PublicSearchRow):number {
   if(l.kind==='flight'&&/airline|airways|air\.|fly|aviation|flights-from/.test(url)&&has(r.title,i.origin)&&has(r.title,i.destination))score+=6;
   if(/average|travel guide|cost of living|blog|forum|review of/.test(s))score-=4;
   if(/round.trip|return fare|nightly rate|per (?:person|adult|night)|starting at|tickets from|single ticket/.test(s))score+=2;
+  if(i.slot){
+    const {hostname,pathname}=new URL(r.url);
+    const comparison=/\b(?:compare|best hotels|hotels in|top hotels|find and compare|hotel deals|price comparison)\b/i.test(s);
+    if(comparison&&l.kind==='stay')score-=12;
+    if(l.kind==='stay'&&/\/(?:rooms?|accommodation|habitaciones|quartos)(?:[/-]|$)/i.test(pathname)&&!comparison)score+=12;
+    if(l.kind==='flight'&&/\/(?:cheap-flights|low-fare-calendar|flights-from|vuelos-baratos)\//i.test(pathname)&&!/(?:comparison|reviews)/i.test(s))score+=8;
+    if(i.slot.mode==='intercity'&&/\/(?:bus-routes|coach-routes|bus-tickets)\//i.test(pathname))score+=14;
+    if(l.kind==='activity'&&hostname.includes('tour')&&!/activities|tourradar|tripadvisor|guide|viator/.test(hostname))score+=6;
+  }
   return score;
 }
 function pairFlights(i:TripSourceInput,rows:TripSourceOption[],reverse:TripSourceOption[]):TripSourceOption[] {
@@ -363,7 +384,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
       }
       return rows;
     }
-    const extra=deps===transport&&!i.slot&&!l.reverse?(async()=>{const q=l.kind==='stay'?buildTripSourceQuery(i,l):alternateQuery(i,l);const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6500}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} additional source candidates`:x.code});return x.ok?x.results:[];})():Promise.resolve([] as PublicSearchRow[]);
+    const extra=deps===transport&&!l.reverse?(async()=>{const q=i.slot?supplierDiscoveryQuery(i):l.kind==='stay'?buildTripSourceQuery(i,l):alternateQuery(i,l);const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6500}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} additional source candidates`:x.code});return x.ok?x.results:[];})():Promise.resolve([] as PublicSearchRow[]);
     const targeted=deps===transport&&!i.slot&&(l.kind==='stay'||l.kind==='transfer')?(async()=>{const q=l.kind==='stay'?`${i.destination} hotel guesthouse official double room "from" "per night" ${i.currency}`: `${i.destination} by metro from the airport official metro contactless price per journey`;const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6000}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} targeted source candidates`:x.code});return x.ok?x.results:await publicHtmlDiscovery(q,signal);})():Promise.resolve([] as PublicSearchRow[]);
     const extraRows=(await Promise.all([extra,targeted])).flat(); const uniqRows=new Map([...ordered,...extraRows.filter(r=>publicWebUrl(r.url))].map(r=>[r.url,r]));
     ordered.splice(0,ordered.length,...[...uniqRows.values()].sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a)));
