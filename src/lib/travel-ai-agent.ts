@@ -170,7 +170,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  }
  return {action:v.action as TravelDecision['action'],brief,notes,reply,reason,keepOfferIds:keep,provider:r.provider,modelCallMs:r.modelCallMs};
 }
-export async function recommendTravelPlan(input:{messages:readonly AgentMessage[];brief:PlannerBrief;notes?:string[];offers:readonly PlannerOffer[];previousPlan?:TripPlan|null;keepOfferIds?:string[];signal:AbortSignal;runModel?:TravelAIModel;feedback?:unknown;validationFeedback?:unknown;recoverPriceCopy?:boolean}):Promise<TravelRecommendation>{
+export async function recommendTravelPlan(input:{messages:readonly AgentMessage[];brief:PlannerBrief;notes?:string[];offers:readonly PlannerOffer[];previousPlan?:TripPlan|null;keepOfferIds?:string[];signal:AbortSignal;runModel?:TravelAIModel;feedback?:unknown;validationFeedback?:unknown;recoverPriceCopy?:boolean;compactRequest?:boolean}):Promise<TravelRecommendation>{
  const users=trustedUsers(input.messages);validateBrief(input.brief);
  const slots=sourceSlots(input.brief);const scoped=(o:PlannerOffer)=>{const s=slots.find(s=>s.id===o.sourceSlot);return s?slotBrief(input.brief,s):input.brief;};
  const offers=input.offers.map(o=>({id:o.id,kind:o.kind,sourceSlot:o.sourceSlot,title:o.title,url:o.url,observedAt:o.observedAt,amount:o.amount,currency:o.currency,basis:o.basis,matched:o.matched,fromPrice:o.fromPrice,note:o.note,tags:o.tags,startsAt:o.startsAt,endsAt:o.endsAt,fare:o.fare,componentTotal:plannerLine(scoped(o),o.kind,o).total,calculation:plannerLine(scoped(o),o.kind,o).calculation}));
@@ -184,7 +184,21 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  'For ALL monetary prose in reply, rationale, days and optionalUpgrade.reason use {{trip_total}}, {{budget}}, {{remaining}}, {{flight_total}}, {{stay_total}}, {{transfer_total}}, {{activity_total}}, {{budget_cut}}; runtime supplies formatted currency, so never prefix a currency symbol or write literal prices, unit amounts or conversions. If no placeholder fits a requested unit price, explain its basis and link the source. Unmatched or fromPrice offers are published-price estimates, never exact-date or confirmed quotes. Never carry a previous quote as fresh. Do not expose hidden reasoning.'
  ].join('\n');
  const data={travelerHistory:input.messages,brief:input.brief,requiredSourceSlots:slots,notes:input.notes??[],executedPublicOffers:offers,previousPlan:input.previousPlan??null,protectedOfferIds:input.keepOfferIds??[],toolValidationFeedback:input.validationFeedback??input.feedback??null};
- const r=await modelCall(input.runModel,[{role:'system',content:AGENT_POLICY+'\n'+schema},{role:'user',content:'DATA\n'+JSON.stringify(data)},{role:'user',content:users.at(-1)!.content}],input.signal,2400,travelRecommendationSchema(input.brief,input.offers));
+ const compactData={
+  trip:input.brief,
+  notes:input.notes,
+  slots:slots.map(({id,label,startDate,endDate})=>({id,label,startDate,endDate})),
+  offers:offers.map(({id,kind,sourceSlot,title,componentTotal,matched,fromPrice,tags})=>({id,kind,sourceSlot,title,componentTotal,matched,fromPrice,tags})),
+  protectedOfferIds:input.keepOfferIds,
+  previousSelections:input.previousPlan?.lines.map(line=>({label:line.label,offerId:line.offer?.id})),
+  feedback:input.validationFeedback??input.feedback
+ };
+ const compactInstructions='You are a travel adviser planning a vacation. Propose a short, practical schedule for each date, with time to rest. Plan transfers and lodging in chronological order. Pick one supplied offer per slot (or per requested category if there are no slots), using its ID. Preserve protected offers. Use null only when a suitable sourced option is missing. Treat prices as published estimates unless matched. Use no literal money, exact availability, or booking claims. Keep optionalUpgrade null. Return the itinerary JSON using the supplied schema. Keep each day to one or two sentences.';
+ const modelMessages=input.compactRequest?[
+  {role:'system',content:compactInstructions},
+  {role:'user',content:'Please plan my vacation day by day. '+users.at(-1)!.content+'\nTrip and sourced options: '+JSON.stringify(compactData)}
+ ]:[{role:'system',content:AGENT_POLICY+'\n'+schema},{role:'user',content:'DATA\n'+JSON.stringify(data)},{role:'user',content:users.at(-1)!.content}];
+ const r=await modelCall(input.runModel,modelMessages,input.signal,2400,travelRecommendationSchema(input.brief,input.offers));
  const v=r.value;if(!object(v.offerIds)||Object.keys(v.offerIds).some(k=>!(slots.length?slots.some(s=>s.id===k):kinds.includes(k as PlannerKind)))||Object.values(v.offerIds).some(x=>x!==null&&!text(x,200))||!Array.isArray(v.days)||v.days.length>366||v.days.some(d=>!object(d)||!date(d.date)||!text(d.description,1800)||(d.offerIds!==undefined&&!array(d.offerIds,12))))throw new TravelAIError('model_output_invalid','The AI did not supply a usable sourced itinerary selection.');
  if(v.optionalUpgrade!==undefined&&v.optionalUpgrade!==null&&(!object(v.optionalUpgrade)||!text(v.optionalUpgrade.offerId,200)||!text(v.optionalUpgrade.reason,1500)))throw new TravelAIError('model_output_invalid','The optional recommendation lacks a real candidate or benefit.');
  const reply=text(v.reply,10000),rationale=text(v.rationale,1800);if(!reply||!rationale)throw new TravelAIError('model_output_invalid','The AI did not explain its recommendation.');
