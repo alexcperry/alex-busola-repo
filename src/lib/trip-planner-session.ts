@@ -119,11 +119,14 @@ export async function plannerTurn(input:{
   input.onProgress?.('building_itinerary');
   let feedback:unknown=null,selected:AISelectedPlan|null=null;
   let retriedMissingRoute=false, correctedSelection=false;
+  // Multi-city dates and prices come from the validated plan. Correct unsafe
+  // price prose in place, while still validating the actual offer selection.
+  const hasDatedSlots=sourceSlots(brief).length>0;
   // A returned HTTP 404 permits one fresh, read-only itinerary request using
   // the saved prices. Timeouts and uncertain transport failures stay resumable.
   for(let attempt=0;attempt<3;attempt++){
    try {
-    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&sourceSlots(brief).length>0)});
+    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots)});
     modelCallMs+=recommendation.modelCallMs;provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}

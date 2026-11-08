@@ -230,10 +230,11 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  const choose=async messages=>{
   if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
   const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
-  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2?'Take the bus to Madrid and fly home.':'Follow the corresponding proposed itinerary.'})),reply:'The estimated total is {{trip_total}}.',rationale:'The proposed plan covers the requested stops.'}),provider};
+  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Follow the corresponding proposed itinerary.'})),reply:'The estimated total is {{trip_total}}.',rationale:'The proposed plan covers the requested stops.'}),provider};
  };
  const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
  const plan=result.response.planner.plan;
+ assert.equal(calls,2,'one decision and one composition despite unsupported price prose');
  assert.equal(plan.complete,true);
  assert.equal(plan.lines.length,10);
  assert.equal(plan.subtotal,2460);
