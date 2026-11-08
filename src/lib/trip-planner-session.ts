@@ -83,7 +83,7 @@ export async function plannerTurn(input:{
  let pendingOperation=resume?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,budgetAfter:brief.budget}:old?.pendingOperation;
  const availablePrices=()=>sourceSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
   const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
-  return line.total===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
+  return offer.amount===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
  }).slice(0,2));
  const checkpoint=()=>input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:traces?.slice(0,120),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();

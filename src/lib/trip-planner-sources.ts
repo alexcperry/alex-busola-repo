@@ -1,5 +1,6 @@
 /** Public travel pricing: queries find sources, only freshly read product pages supply money. */
 import { createHash } from 'node:crypto';
+import {publicOperatorPages,verifyOperatorPrices} from './public-operator-prices';
 import { directTripPage } from './trip-planner-public-read';
 import { readPlannerPage } from './planner-browser';
 import { publicWebUrl, readPublicBrowserPage, scrapePublicPage, searchPublicPages, type PublicPage, type PublicSearchRow } from './firecrawl-page';
@@ -406,7 +407,28 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   }
   const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
   const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'&&!i.slot?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'economy',reverse:true},{kind:'flight',cabin:'business'}]:[{kind:k}]);
-  const tasks=jobs.map(async l=>{try{return await lane(l);}catch(e){if(options.signal?.aborted)throw e;traces.push({kind:l.kind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Public lookup incomplete'});return [];}});
+  const tasks=jobs.map(async l=>{
+    try {
+      if(deps===transport&&i.slot){
+        for(const entry of publicOperatorPages(i)){
+          let page=await directTripPage(entry.url,signal);
+          if(!page&&!entry.directOnly&&!signal.aborted){
+            const result=await withinWebLimit(signal,()=>deps.read(entry.url,{signal,timeoutMs:6200}));
+            if(result.ok)page=result.page;
+          }
+          const verified=page?verifyOperatorPrices(i,entry,page):[];
+          traces.push({kind:l.kind,phase:'read',url:entry.url,elapsedMs:Math.round(performance.now()-began),
+            outcome:verified.length?`Verified ${verified.length} published product rates`:'No verifiable published operator rate'});
+          if(verified.length){components[l.kind].push(...verified);return [];}
+        }
+      }
+      return await lane(l);
+    }catch(error){
+      if(options.signal?.aborted)throw error;
+      traces.push({kind:l.kind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Public lookup incomplete'});
+      return [];
+    }
+  });
   const completed=await Promise.all(tasks);if(options.signal?.aborted)throw options.signal.reason;
   // Regex outputs are discovery hints only. Neither their prices nor their unit guesses enter inventory.
   const asDiscovery=(row:TripSourceOption):TripSourceOption=>({...row,unitPrice:null,currency:null,basis:'unknown',quantity:null,estimatedTotal:null,match:'unpriced',fromPrice:false,fare:undefined,semanticProof:undefined,assumptions:['Public discovery link; no semantic product/price evidence has been accepted.'],evidenceText:''});

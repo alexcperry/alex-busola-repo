@@ -123,3 +123,16 @@ test('mixed-currency one-way pairing occurs after evidenced FX and preserves bot
 test('adult-only one-way evidence never becomes an unverified whole-party child fare through pairing',async()=>{
  const entries=[{url:'https://air.example.org/go',kind:'flight',amount:58,currency:'EUR',basis:'oneway_per_person',direction:'outbound',cabin:'economy'},{url:'https://air.example.org/back',kind:'flight',amount:61,currency:'EUR',basis:'oneway_per_person',direction:'inbound',cabin:'economy'}];const deps={search:async q=>({ok:true,results:[{url:entries[q.includes('Lyon to Oslo')?1:0].url,title:'Airline route',description:''}]}),read:async url=>{const e=entries.find(e=>e.url===url);return {ok:true,page:page('Airline route','Airline route adult one-way economy EUR '+e.amount+' per passenger',url)};},browser:async()=>{throw Error('no browser')},fx:async()=>null,semantic:async batch=>semanticFixture(batch,entries)};const report=await sourceTripComponents({...trip,travelers:3,adults:2,children:1,categories:['flight']},{},deps);assert.equal(report.components.flight.some(o=>o.tags.includes('separate one-way fares')),false);assert.ok(report.components.flight.every(o=>o.estimatedTotal===null));
 });
+
+test('direct public prices bind a room amount to its occupancy and never mark the rate as date matched',()=>{
+ const {publicOperatorPages,verifyOperatorPrices}=load('public-operator-prices');
+ const input={...trip,origin:'',destination:'Lisbon',travelers:2,slot:{mode:'room',kind:'stay',occupancy:2}};
+ const entry=publicOperatorPages(input)[0];
+ const read=page('Property in Lisbon','# Rooms\n### Family Room\nMax. 4 guests, double bed. From €42 per night\n### Double Room\nMax. 2 guests. From €99 per night',entry.url);
+ const rows=verifyOperatorPrices(input,entry,read);
+ assert.equal(rows.length,1);
+ assert.equal(rows[0].unitPrice,99);
+ assert.equal(rows[0].estimatedTotal,297);
+ assert.equal(rows[0].match,'advertised');
+ assert.equal(verifyOperatorPrices(input,entry,{...read,url:'https://unrelated.example.org/rooms'}).length,0);
+});
