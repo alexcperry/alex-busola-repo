@@ -1,17 +1,18 @@
 /** The model owns dialogue and selections; tools own memory, public evidence and arithmetic. */
 import {store} from './store';
 import {parseIntentFromMessages} from './intent';
+import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints} from './trip-planner-sources';
 import {validateAIPlanSelection,type AISelectedPlan} from './ai-plan-selection';
 import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision} from './travel-ai-agent';
-import type {TripPlan} from './trip-planner-plan';
+import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
 import type {PlannerBrief,PlannerOffer} from './trip-planner-types';
 
 export interface PlannerView {
  brief:PlannerBrief;plan:TripPlan|null;pricesReadAt:number|null;reused:boolean;preferences:string[];elapsedMs:number;
- canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
+ sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
 }
 export interface PlannerState {priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
@@ -55,6 +56,11 @@ export async function plannerTurn(input:{
   ...pending.recommendation,brief:old.view.brief,notes:old.view.notes??old.view.preferences,
   reply:'',reason:'Resume the itinerary from the saved search.',provider:'',modelCallMs:0
  }:null;
+ if(!decision&&!old&&messages.length===1&&messages[0].role==='user'){
+  const explicit=explicitOpenJawBrief(messages[0].content);
+  if(explicit)decision={action:'search',brief:explicit,notes:explicit.preferences??[],keepOfferIds:[],reply:'',
+    reason:'Use your explicit route and a proposed split of nights.',provider:'',modelCallMs:0};
+ }
  let decisionFeedback:string|undefined;
  for(let attempt=0;!decision&&attempt<2;attempt++){
   try {
@@ -75,7 +81,11 @@ export async function plannerTurn(input:{
  if(!sameScope){plan=null;offers=[];pricesReadAt=null;reused=false;}
  const previousPlan=sameScope?(old?.view.plan??old?.previousPlan):null;
  let pendingOperation=resume?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,budgetAfter:brief.budget}:old?.pendingOperation;
- const checkpoint=()=>input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,key,offers,at:Date.now(),previousPlan,pendingOperation,view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
+ const availablePrices=()=>sourceSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
+  const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
+  return line.total===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
+ }).slice(0,2));
+ const checkpoint=()=>input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,key,offers,at:Date.now(),previousPlan,pendingOperation,view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();
  let reply=decision.reply,provider=decision.provider;
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';

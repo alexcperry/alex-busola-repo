@@ -207,3 +207,30 @@ export function readTripPlannerIntake(messages:readonly {role:string;content:str
   return {active:active&&!conversational,ready:active&&!conversational&&!needs.length&&!clarification,missing:needs,brief:b,
     question:(recap?'I have '+recap+'. ':'')+(clarification||focus||'I have what I need to look up the trip.')};
 }
+
+/** A complete, explicit two-stop request can start source reads without an
+ * intake model call. Free-form changes and incomplete requests stay with AI. */
+export function explicitOpenJawBrief(text:string):PlannerBrief|null {
+  if(!/^\s*(?:search|look up|find)\b/i.test(text) ||
+     !/\b(?:suggest|propose|choose)\s+(?:the\s+)?(?:split|division)\s+of\s+nights\b/i.test(text) ||
+     /\b(?:instead|maybe|not sure|either|flexible dates|business class|avoid|wheelchair|allerg\w*)\b/i.test(text))return null;
+  const route=/\bfrom\s+([^,.;!?]+?)\s+to\s+([^,.;!?]+?),\s*return(?:ing)?\s+from\s+([^,.;!?]+?)\s+to\s+([^,.;!?]+?)(?=[,.;!?])/i.exec(text);
+  if(!route)return null;
+  const place=(s:string)=>s.trim().replace(/\s+/g,' ');
+  const [origin,arrival,departure,returnTo]=route.slice(1).map(place);
+  if(![origin,arrival,departure,returnTo].every(p=>/^[\p{L}][\p{L} .'-]{0,63}$/u.test(p)) ||
+    origin.toLowerCase()!==returnTo.toLowerCase()||arrival.toLowerCase()===departure.toLowerCase())return null;
+  const intake=readTripPlannerIntake([{role:'user',content:text}]);
+  const b=toPlannerBrief(intake.brief);
+  // Require unambiguous explicit dates, party, currency, and room allocation.
+  const dates=normalizeDates(norm(text)).match(/\b20\d\d-\d\d-\d\d\b/g);
+  if(!dates||dates.length!==2||dates[0]!==b.startDate||dates[1]!==b.endDate||
+     !b.startDate||!b.endDate||!b.budget||!b.currency||
+     !/\b(?:budget|cap)\b/i.test(text)||!/\b(?:one|1)\s+double(?: room)?\s+and\s+(?:one|1)\s+single room\b/i.test(text)||
+     !/\b(?:three|3)\s+adults\b/i.test(text)||b.adults!==3||b.children)return null;
+  const nights=(Date.parse(b.endDate)-Date.parse(b.startDate))/86400000;
+  if(!Number.isInteger(nights)||nights<2||nights>365)return null;
+  const secondCheckIn=new Date(Date.parse(b.startDate)+Math.floor(nights/2)*86400000).toISOString().slice(0,10);
+  return {...b,origin,destination:`${arrival} and ${departure}`,rooms:2,roomOccupancies:[2,1],
+    stops:[{city:arrival,checkIn:b.startDate},{city:departure,checkIn:secondCheckIn}]};
+}

@@ -245,3 +245,20 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  const bad={offerIds:{...plan.selectedOfferIds,flight_home:plan.selectedOfferIds.flight_out},days:plan.days,reply:'Invalid split.'};
  assert.equal(validateAIPlanSelection({brief:b,offers:result.state.offers,selection:bad}).ok,false);
 });
+
+test('complete explicit open-jaw intake starts source lookup without a model call',async()=>{
+ const {explicitOpenJawBrief}=load('./trip-planner-intake');
+ const prompt='Search now and build an itinerary from London Gatwick to Lisbon, returning from Madrid to London Gatwick, May 11 to May 20, 2027. Three adults, one double and one single room. Our cap is 5500 EUR for flights, hotels, airport and intercity transport, and activities. Keep the Alfama food tour with 18 tastings. Suggest the split of nights between the cities.';
+ assert.equal(explicitOpenJawBrief(prompt)?.budget,5500);
+ assert.equal(explicitOpenJawBrief(prompt.replace('Suggest the split of nights between the cities.','')),null);
+ let sources=0;let checkpoint;
+ await assert.rejects(plannerTurn(baseInput([user(prompt)],{readSources:async input=>{
+   assert.ok(input.slot);sources++;
+   return {components:{flight:[],stay:[],transfer:[],activity:[],[input.slot.kind]:[option(input.slot.kind,input.slot.label,50,{flight:'oneway_per_person',stay:'per_room_night',transfer:'transfer_oneway_per_person',activity:'per_person'}[input.slot.kind])]},traces:[],elapsedMs:0,cached:false};
+  },runModel:async()=>{assert.equal(sources,10);throw new Error('Simulated recommendation timeout');},
+  onCheckpoint:state=>{checkpoint=state;}
+ })),e=>e.code==='model_unavailable');
+ assert.equal(sources,10);
+ assert.equal(checkpoint.view.canResumeItinerary,true);
+ assert.equal(checkpoint.view.sourcedOptions.length,10);
+});
