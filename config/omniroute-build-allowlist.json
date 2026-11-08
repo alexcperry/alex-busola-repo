@@ -160,6 +160,14 @@
       "evidenceSHA256": "e493c90deafdbef63b713633e694b110c090e992c99188923410565adda66609",
       "artifactManifestSHA256": "f133247fd25c5d0705d5aef3d4eb87d17b65e39137bebab73bbca9d553698f5f",
       "qualificationScope": "Exact packaged tracing candidate prepared offline. Live verification pending."
+    },
+    {
+      "build": "b1f73d08+union-cc32483b513a",
+      "preparedAt": "2026-11-08T09:21:49.539293+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-fast-fallback-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "de61818fea5596390f153f7137f16aaf38bcbddba30eee7e9e0b111dcaa4a10b",
+      "artifactManifestSHA256": "f10a3623dffb56b769a49ca65d39e6e813ea1fa5b8b1f4e187c0ecf3cd798c90",
+      "qualificationScope": "Exact packaged fast-fallback candidate prepared offline. Live verification pending."
     }
   ]
 }
