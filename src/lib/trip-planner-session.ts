@@ -102,7 +102,7 @@ export async function plannerTurn(input:{
      try {
       const report=await read(slotBrief(brief,slot),sourcing,slot);
       return {offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
-     }catch(error){input.signal.throwIfAborted();return {offers:[],traces:[{kind:slot.kind,sourceSlot:slot.id,phase:'read',outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
+     }catch(error){input.signal.throwIfAborted();return {offers:[],traces:[{kind:slot.kind,sourceSlot:slot.id,phase:'read' as const,elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
     }));
     offers=completed.flatMap(r=>r.offers);traces=completed.flatMap(r=>r.traces);
    }else{
