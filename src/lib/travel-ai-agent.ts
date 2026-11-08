@@ -193,7 +193,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   previousSelections:input.previousPlan?.lines.map(line=>({label:line.label,offerId:line.offer?.id})),
   feedback:input.validationFeedback??input.feedback
  };
- const compactInstructions='You are a travel adviser planning a vacation. Propose a short, practical schedule for each date, with time to rest. Plan transfers and lodging in chronological order. Pick one supplied offer per slot (or per requested category if there are no slots), using its ID. Preserve protected offers. Use null only when a suitable sourced option is missing. Treat prices as published estimates unless matched. Use no literal money, exact availability, or booking claims. Keep optionalUpgrade null. Return the itinerary JSON using the supplied schema. Keep each day to one or two sentences.';
+ const compactInstructions='You are a travel adviser planning a vacation. Propose a short, practical schedule for each date, with time to rest. Plan transfers and lodging in chronological order. Pick one supplied offer per slot (or per requested category if there are no slots), using its ID. Preserve protected offers. Use null only when a suitable sourced option is missing. Treat prices as published estimates unless matched. Leave all prices to the app. Never mention a numeric cost or make a booking or availability claim. Describe the schedule and travel choices. Keep optionalUpgrade null. Return the itinerary JSON using the supplied schema. Keep each day to one or two sentences.';
  const modelMessages=input.compactRequest?[
   {role:'system',content:compactInstructions},
   {role:'user',content:'Please plan my vacation day by day. '+users.at(-1)!.content+'\nTrip and sourced options: '+JSON.stringify(compactData)}
@@ -208,7 +208,11 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  const selected=Object.values(v.offerIds).filter((x):x is string=>typeof x==='string').map(id=>known.get(id)!);
  const checkedCopy=(copy:string,replacement:string)=>{
   const safeCopy=checkedPriceCopy(copy,replacement,input.recoverPriceCopy===true);
-  checkEstimateHonesty(copy,selected);
+  try{checkEstimateHonesty(safeCopy,selected);}
+  catch(error){
+   if(!input.recoverPriceCopy||!(error instanceof TravelAIError)||unsupportedSuccess(copy))throw error;
+   return replacement;
+  }
   return safeCopy;
  };
  const days=(v.days as AIPlanSelection['days']).map(day=>({

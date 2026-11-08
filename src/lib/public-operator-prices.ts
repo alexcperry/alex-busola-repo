@@ -97,7 +97,15 @@ export function publicOperatorPages(i:TripSourceInput):OperatorPage[]{
   return url?[{url,read:p=>roomRates(p,city,occupancy)}]:[];
  }
  if(slot.mode==='airport-arrival'&&city==='lisbon')return [{url:'https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/',read:p=>one(airportRate(p,city))}];
- if(slot.mode==='airport-departure'&&city==='madrid')return [{url:'https://www.emtmadrid.es/ViajarenBus/Titulosytarifas.aspx?lang=en-GB',read:p=>one(airportRate(p,city))}];
+ if(slot.mode==='airport-departure'&&city==='madrid')return [
+  {url:'https://www.esmadrid.com/en/airport-express-shuttle',read:page=>{
+   const text=flat(page.markdown);
+   const fare=text.match(/a single ticket on the Airport Express Shuttle costs ( €[0-9]+(?:[.,][0-9]{1,2})?|€[0-9]+(?:[.,][0-9]{1,2})?)/i);
+   return fare&&/from Madrid to Barajas Airport/i.test(text)
+    ?[{product:'Madrid Airport Express Shuttle',price:fare[1].trim(),unit:fare[0],basis:'transfer_oneway_per_person'}]:[];
+  }},
+  {url:'https://www.emtmadrid.es/ViajarenBus/Titulosytarifas.aspx?lang=en-GB',read:p=>one(airportRate(p,city))}
+ ];
  if(slot.mode==='intercity'&&/^[a-z]+(?: [a-z]+)*$/.test(origin)&&/^[a-z]+(?: [a-z]+)*$/.test(city)){
   return [{url:`https://global.flixbus.com/bus-routes/bus-${origin.replaceAll(' ','-')}-${city.replaceAll(' ','-')}`,read:p=>one(busRate(p,origin,city))}];
  }

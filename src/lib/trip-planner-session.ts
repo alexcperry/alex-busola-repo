@@ -123,7 +123,7 @@ export async function plannerTurn(input:{
   // the saved prices. Timeouts and uncertain transport failures stay resumable.
   for(let attempt=0;attempt<3;attempt++){
    try {
-    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:correctedSelection,compactRequest:retriedMissingRoute});
+    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&sourceSlots(brief).length>0)});
     modelCallMs+=recommendation.modelCallMs;provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}
@@ -140,9 +140,9 @@ export async function plannerTurn(input:{
      console.info(JSON.stringify({event:'busola_itinerary_route_retry',requestId:input.requestId,status:404}));
      continue;
     }
+    console.warn(JSON.stringify({event:'busola_ai_recommendation_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
     if(correctedSelection)throw error;
     correctedSelection=true;
-    console.warn(JSON.stringify({event:'busola_ai_recommendation_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
     feedback=[{code:error.code,message:error.message}];
    }
   }
