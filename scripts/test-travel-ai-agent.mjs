@@ -252,3 +252,14 @@ test('price copy recovery preserves sourced selections and never admits invented
  assert.doesNotMatch(result.selection.reply,/1\.23/);
  await assert.rejects(recommendTravelPlan({...input,runModel:model({...selection,reply:'I have booked your flight for €1.23.'})}),e=>e.code==='model_evidence_invalid');
 });
+
+test('a null model reply preserves the sourced itinerary and gives the traveler usable copy',async()=>{
+ for(const reply of [null,' null ','NULL']){
+  const result=await recommendTravelPlan({
+   messages:[msg('Build the itinerary')],brief,offers,signal:signal(),
+   runModel:model({...selection,reply})
+  });
+  assert.match(result.selection.reply,/day-by-day plan/);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.selection.offerIds)),selection.offerIds);
+ }
+});

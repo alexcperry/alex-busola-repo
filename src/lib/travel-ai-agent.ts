@@ -193,7 +193,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   previousSelections:input.previousPlan?.lines.map(line=>({label:line.label,offerId:line.offer?.id})),
   feedback:input.validationFeedback??input.feedback
  };
- const compactInstructions='You are a travel adviser planning a vacation. Propose a short, practical schedule for each date, with time to rest. Plan transfers and lodging in chronological order. Pick one supplied offer per slot (or per requested category if there are no slots), using its ID. Preserve protected offers. Use null only when a suitable sourced option is missing. Treat prices as published estimates unless matched. Leave all prices to the app. Never mention a numeric cost or make a booking or availability claim. Describe the schedule and travel choices. Keep optionalUpgrade null. Return the itinerary JSON using the supplied schema. Keep each day to one or two sentences.';
+ const compactInstructions='You are a travel adviser planning a vacation. Propose a short, practical schedule for each date, with time to rest. Plan transfers and lodging in chronological order. Pick one supplied offer per slot (or per requested category if there are no slots), using its ID. Preserve protected offers. Use null only when a suitable sourced option is missing. Treat prices as published estimates unless matched. Leave all prices to the app. Never mention a numeric cost or make a booking or availability claim. Describe the schedule and travel choices. Write a short, warm traveler-facing reply introducing the itinerary. Never use null in the reply. Keep optionalUpgrade null. Return the itinerary JSON using the supplied schema. Keep each day to one or two sentences.';
  const modelMessages=input.compactRequest?[
   {role:'system',content:compactInstructions},
   {role:'user',content:'Please plan my vacation day by day. '+users.at(-1)!.content+'\nTrip and sourced options: '+JSON.stringify(compactData)}
@@ -201,7 +201,11 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  const r=await modelCall(input.runModel,modelMessages,input.signal,2400,travelRecommendationSchema(input.brief,input.offers));
  const v=r.value;if(!object(v.offerIds)||Object.keys(v.offerIds).some(k=>!(slots.length?slots.some(s=>s.id===k):kinds.includes(k as PlannerKind)))||Object.values(v.offerIds).some(x=>x!==null&&!text(x,200))||!Array.isArray(v.days)||v.days.length>366||v.days.some(d=>!object(d)||!date(d.date)||!text(d.description,1800)||(d.offerIds!==undefined&&!array(d.offerIds,12))))throw new TravelAIError('model_output_invalid','The AI did not supply a usable sourced itinerary selection.');
  if(v.optionalUpgrade!==undefined&&v.optionalUpgrade!==null&&(!object(v.optionalUpgrade)||!text(v.optionalUpgrade.offerId,200)||!text(v.optionalUpgrade.reason,1500)))throw new TravelAIError('model_output_invalid','The optional recommendation lacks a real candidate or benefit.');
- const reply=text(v.reply,10000),rationale=text(v.rationale,1800);if(!reply||!rationale)throw new TravelAIError('model_output_invalid','The AI did not explain its recommendation.');
+ const modelReply=text(v.reply,10000);
+ const rationale=text(v.rationale,1800);
+ const missingReply=v.reply===null||modelReply?.toLowerCase()==='null';
+ if((!modelReply&&!missingReply)||!rationale)throw new TravelAIError('model_output_invalid','The AI did not explain its recommendation.');
+ const itineraryReply='Here’s the itinerary I put together. The day-by-day plan includes the sourced options and shows how each price was calculated.';
  const known=new Map(input.offers.map(o=>[o.id,o]));for(const [kind,id] of Object.entries(v.offerIds))if(id!==null&&(!known.has(id as string)||(known.get(id as string)?.sourceSlot??known.get(id as string)?.kind)!==kind))throw new TravelAIError('model_evidence_invalid','The AI recommended an offer that the public-price tool did not return.');
  if(object(v.optionalUpgrade)&&!known.has(v.optionalUpgrade.offerId as string))throw new TravelAIError('model_evidence_invalid','The optional upgrade is not in the actual tool results.');
  for(const d of v.days as {offerIds?:string[]}[])if(d.offerIds?.some(id=>!known.has(id)))throw new TravelAIError('model_evidence_invalid','The AI schedule references an unknown offer.');
@@ -225,7 +229,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  return {selection:{
   offerIds:v.offerIds as AIPlanSelection['offerIds'],days,
   rationale:checkedCopy(rationale,'The itinerary uses the selected public sources.'),
-  reply:checkedCopy(reply,'Here’s the itinerary. See the cost breakdown and supplier links for the prices and their basis.'),
+  reply:missingReply?itineraryReply:checkedCopy(modelReply!,itineraryReply),
   ...(upgrade?{optionalUpgrade:upgrade}:{})
  },provider:r.provider,modelCallMs:r.modelCallMs};
 }
