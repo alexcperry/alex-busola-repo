@@ -192,6 +192,9 @@ export async function requestSandboxLLM(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      // Structured answers cite literal source spans. Preserve those spans and
+      // keep Headroom retrieval tools out of the text-only response contract.
+      ...(jsonSchema === undefined ? {} : { 'X-Headroom-Mode': 'passthrough' }),
     },
     body: JSON.stringify({
       model: SANDBOX_ROUTE,

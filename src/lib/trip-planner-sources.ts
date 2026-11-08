@@ -401,7 +401,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const semanticReader=options.semanticReader??deps.semantic;
   if(semanticReader&&batchPages.length){
     const start=performance.now();let semantic:TripSourceOption[]=[];
-    try{semantic=await semanticReader({input:i,pages:batchPages,signal:options.signal??new AbortController().signal});}catch(error){if(options.signal?.aborted)throw error;}
+    try{semantic=await semanticReader({input:i,pages:batchPages,signal:options.signal??new AbortController().signal,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-start),outcome})});}catch(error){if(options.signal?.aborted)throw error;}
     const proven=semantic.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product');
     for(const row of proven)if(wanted.includes(row.component))components[row.component].push(row);
     for(const kind of wanted)traces.push({kind,phase:'read',elapsedMs:Math.round(performance.now()-start),outcome:`${proven.filter(row=>row.component===kind).length} semantically verified base product rates from one shared central AI batch; absent components remain unpriced.`});

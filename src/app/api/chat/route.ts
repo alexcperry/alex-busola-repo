@@ -243,7 +243,7 @@ async function respond(request: Request) {
           const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
           console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
-          return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,sandbox:true,transactions:'disabled'});
+          return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
         }
         workSignal.throwIfAborted();
         if(planned){

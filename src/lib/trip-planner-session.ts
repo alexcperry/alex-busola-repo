@@ -3,7 +3,7 @@ import {store} from './store';
 import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
-import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints} from './trip-planner-sources';
+import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,type SourceTrace} from './trip-planner-sources';
 import {validateAIPlanSelection,type AISelectedPlan} from './ai-plan-selection';
 import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
@@ -14,7 +14,7 @@ export interface PlannerView {
  brief:PlannerBrief;plan:TripPlan|null;pricesReadAt:number|null;reused:boolean;preferences:string[];elapsedMs:number;
  sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
 }
-export interface PlannerState {priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
+export interface PlannerState {sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
 const SOURCE_CONTRACT='public-source-semantics-v1';
@@ -75,7 +75,7 @@ export async function plannerTurn(input:{
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');
  const brief=decision.brief,preferences=brief.preferences??[],key=sourceKey(brief,preferences);
  let offers:PlannerOffer[]=old?.offers??[],plan:TripPlan|null=old?.view.plan??null;
- let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:unknown=null,sourceMs=0,modelCallMs=decision.modelCallMs;
+ let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:SourceTrace[]|null=null,sourceMs=0,modelCallMs=decision.modelCallMs;
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
  if(!sameScope){plan=null;offers=[];pricesReadAt=null;reused=false;}
@@ -85,7 +85,7 @@ export async function plannerTurn(input:{
   const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
   return line.total===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
  }).slice(0,2));
- const checkpoint=()=>input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,key,offers,at:Date.now(),previousPlan,pendingOperation,view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
+ const checkpoint=()=>input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:traces?.slice(0,120),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();
  let reply=decision.reply,provider=decision.provider;
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';

@@ -320,6 +320,7 @@ test('JSON schema reaches the supported OpenAI wire without introducing API tool
   let wire;
   await requestSandboxLLM([{ role: 'user', content: 'Extract what I provided' }], undefined, {
     env, jsonSchema: schema, authorize: () => 'test-token', fetcher: async (_url, options) => {
+      assert.equal(options.headers['X-Headroom-Mode'], 'passthrough');
       wire = JSON.parse(options.body);
       return new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"evidence":"what I provided"}' } }] }), { headers: { 'x-omniroute-provider': 'ollama' } });
     },

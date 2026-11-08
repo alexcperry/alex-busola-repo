@@ -7,7 +7,7 @@ import {explicitAmount} from './web-price-evidence';
 import type {TripSourceInput,TripSourceOption} from './trip-planner-sources';
 export const SEMANTIC_SOURCE_CONTRACT='public-source-semantics-v1' as const;
 export interface PlannerSemanticPage {page:PublicPage;kinds:PlannerKind[];evidenceText?:string}
-export interface PlannerBatchInput {input:TripSourceInput;pages:PlannerSemanticPage[];signal:AbortSignal}
+export interface PlannerBatchInput {input:TripSourceInput;pages:PlannerSemanticPage[];signal:AbortSignal;onRead?:(kind:PlannerKind,url:string,outcome:string)=>void}
 export interface PlannerExtractionInput {input:TripSourceInput;kind:PlannerKind;page:PublicPage;signal:AbortSignal;reverse?:boolean;cabin?:'economy'|'business'}
 export type PlannerSemanticModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema:Record<string,unknown>;reasoningEffort:'low'})=>Promise<{content:string;provider?:string;model?:string}>;
 const compact=(s:string)=>s.normalize('NFKC').replace(/\s+/gu,' ').trim();
@@ -142,7 +142,29 @@ export function plannerComponentRequests(x:PlannerBatchInput){
 export async function extractPlannerBatchOffers(x:PlannerBatchInput,runModel?:PlannerSemanticModel):Promise<TripSourceOption[]>{
  x.signal.throwIfAborted();if(!x.pages.length)return [];
  const requests=plannerComponentRequests(x),results:TripSourceOption[][]=new Array(requests.length).fill(null).map(()=>[]);let next=0;
- const worker=async()=>{for(;;){const index=next++;if(index>=requests.length)return;const task=requests[index];x.signal.throwIfAborted();const signal=AbortSignal.any([x.signal,AbortSignal.timeout(45000)]);try{const call=runModel??(await import('./busola-omniroute.mjs')).requestSandboxLLM;const r=await call(task.messages,signal,task.options);results[index]=verifyPlannerBatchExtraction(task.context,r.content,r);}catch{if(x.signal.aborted)x.signal.throwIfAborted();}}};
+ const worker=async()=>{
+  for(;;){
+   const index=next++;
+   if(index>=requests.length)return;
+   const task=requests[index];
+   x.signal.throwIfAborted();
+   const signal=AbortSignal.any([x.signal,AbortSignal.timeout(45000)]);
+   const source=task.context.pages[0];
+   const report=(outcome:string)=>{if(source)x.onRead?.(source.kinds[0],source.page.url,outcome);};
+   try{
+    const call=runModel??(await import('./busola-omniroute.mjs')).requestSandboxLLM;
+    const result=await call(task.messages,signal,task.options);
+    results[index]=verifyPlannerBatchExtraction(task.context,result.content,result);
+    report(results[index].length?'Verified source evidence':'Model response yielded no verifiable price');
+   }catch(error){
+    if(x.signal.aborted)x.signal.throwIfAborted();
+    const diagnostic=error as {code?:unknown;diagnostic?:{status?:unknown}};
+    const code=typeof diagnostic?.code==='string'&&/^gateway_[a-z_]+$/.test(diagnostic.code)?diagnostic.code:'unavailable';
+    const status=diagnostic?.diagnostic?.status;
+    report(signal.aborted?'Price interpretation deadline':`Price interpretation failed (${code}${Number.isInteger(status)?' '+status:''})`);
+   }
+  }
+ };
  await Promise.all([worker(),worker()]);return results.flat();
 }
 export async function extractPlannerPageOffers(x:PlannerExtractionInput,runModel?:PlannerSemanticModel){return extractPlannerBatchOffers({input:x.input,pages:[{page:x.page,kinds:[x.kind]}],signal:x.signal},runModel);}
