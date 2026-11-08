@@ -166,8 +166,11 @@ export async function plannerTurn(input:{
    const summary=`Your itinerary includes ${new Intl.ListFormat('en',{type:'conjunction'}).format(stays)}.`;
    // The model can explain the choices. The calendar supplies duration claims.
    const withoutDuration=(copy:string)=>copy.split(/(?<=[.!?])\s+/)
-    .filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[ -]days?)\b/i.test(sentence))
-    .join(' ').trim();
+    .filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)[ -](?:days?|hours?|minutes?))\b/i.test(sentence))
+    .join(' ')
+    .replace(/\b(?:short|quick|fast|lengthy|long|slow)\s+(?=(?:(?:bus|coach|train|rail|car|ferry|airport)\s+)?(?:ride|trip|journey|transfer|flight|drive|connection)\b)/gi,'')
+    .replace(/\ba airport\b/gi,match=>match[0]==='A'?'An airport':'an airport')
+    .trim();
    const rationale='selectionRationale' in plan?(plan as AISelectedPlan).selectionRationale:'';
    const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,old?.view.brief.budget));
    reply=[summary,commentary].filter(Boolean).join(' ');
