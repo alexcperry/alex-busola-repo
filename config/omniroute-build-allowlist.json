@@ -168,6 +168,14 @@
       "evidenceSHA256": "de61818fea5596390f153f7137f16aaf38bcbddba30eee7e9e0b111dcaa4a10b",
       "artifactManifestSHA256": "f10a3623dffb56b769a49ca65d39e6e813ea1fa5b8b1f4e187c0ecf3cd798c90",
       "qualificationScope": "Exact packaged fast-fallback candidate prepared offline. Live verification pending."
+    },
+    {
+      "build": "b1f73d08+union-927118158afb",
+      "preparedAt": "2026-11-08T09:36:06.406434+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-repeat-miss-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "a4a888d8a8f15c576f8c12bbe50dab0b7cbb98b56cf28755366e5eac2ca64535",
+      "artifactManifestSHA256": "249626d0277d76a214509582ea368655039b00c759540aaa3b1c9176fd48268b",
+      "qualificationScope": "Exact packaged repeat-miss candidate prepared offline. Live verification pending."
     }
   ]
 }
