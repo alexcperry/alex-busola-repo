@@ -1,7 +1,7 @@
 /** Price arithmetic and evidence checks for choices made by the conversational model.
  * This tool does not rank offers, invent alternatives or write a conversational reply. */
 import {plannerLine,type TripPlan,type PlannerDay,type PlannerLine,type UpgradeSuggestion} from './trip-planner-plan';
-import {sourceSlots,slotBrief} from './trip-source-slots';
+import {sourceSlots,slotBrief,type SourceSlot} from './trip-source-slots';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 
 export interface AIPlanDay extends PlannerDay { offerIds?:string[] }
@@ -74,6 +74,41 @@ function upgradeFor(x:AISelectionInput,base:TripPlan,pool:Map<string,PlannerOffe
 
 /** Reject unsupported actions with feedback for the model. A legitimate model
  * choice is retained verbatim; there is no cheapest-offer fallback or template itinerary. */
+// Use the same dates that drove sourcing and room-night arithmetic. Model
+// prose is not a reliable calendar for an open-jaw trip.
+function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot[], lines:PlannerLine[]):PlannerDay[] {
+  const offers=new Map(lines.map(line=>[line.sourceSlot,line.offer]));
+  const activities=new Map<string,string[]>();
+  for(const slot of slots.filter(slot=>slot.mode==='experience')){
+    const offer=offers.get(slot.id);
+    if(!offer)continue;
+    const eligible=days.filter(day=>day.date>=slot.startDate&&day.date<slot.endDate);
+    const dated=offer.startsAt?.slice(0,10);
+    const chosen=dated&&validDate(dated)
+      ?eligible.find(day=>day.date===dated)
+      :eligible.find(day=>proposed.some(item=>item.date===day.date&&item.offerIds?.includes(offer.id)))??eligible[1]??eligible[0];
+    if(chosen)activities.set(chosen.date,[...(activities.get(chosen.date)??[]),`Suggested activity in ${slot.destination}: ${clean(offer.title)}.`]);
+  }
+  return days.map(({date})=>{
+    const items:string[]=[];
+    const add=(mode:SourceSlot['mode'],wording:(slot:SourceSlot)=>string,when:(slot:SourceSlot)=>boolean=slot=>slot.startDate===date)=>{
+      for(const slot of slots.filter(slot=>slot.mode===mode&&when(slot)))items.push(wording(slot));
+    };
+    add('room',slot=>`Check out of ${slot.label}.`,slot=>slot.endDate===date);
+    add('airport-departure',slot=>`Transfer from ${slot.destination} to the airport.`);
+    add('oneway',slot=>`Planned flight from ${slot.origin} to ${slot.destination}.`);
+    add('airport-arrival',slot=>`Transfer from the airport into ${slot.destination}.`);
+    add('intercity',slot=>`Travel from ${slot.origin} to ${slot.destination}.`);
+    add('room',slot=>`Check in to ${slot.label}.`);
+    items.push(...(activities.get(date)??[]));
+    if(!items.length){
+      const city=slots.find(slot=>slot.mode==='room'&&slot.startDate<=date&&date<slot.endDate)?.destination;
+      items.push(city?`Free time in ${city}.`:'Free time.');
+    }
+    return {date,description:items.join(' ')};
+  });
+}
+
 export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const issues:SelectionIssue[]=[];const {brief:b,selection:s}=x;
   const issue=(code:string,message:string,kind?:PlannerKind,offerId?:string)=>issues.push({code,message,...kind?{kind}:{},...offerId?{offerId}:{}});
@@ -100,6 +135,11 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     if(offer.kind!==kind||offer.sourceSlot!==slot?.id){issue('offer_category_mismatch','The selected source product belongs to another component.',kind,id);continue;}
     const invalid=evidenceIssue(offer);if(invalid){issue('offer_evidence_invalid',invalid,kind,id);continue;}
     if(offer.startsAt&&validDate(offer.startsAt.slice(0,10))&&(offer.startsAt.slice(0,10)<b.startDate||offer.startsAt.slice(0,10)>b.endDate)){issue('offer_outside_dates','The source-listed product date is outside the trip.',kind,id);continue;}
+    const sourceDate=offer.startsAt?.slice(0,10);
+    if(slot&&sourceDate&&validDate(sourceDate)&&(sourceDate<slot.startDate||
+      (slot.mode==='experience'?sourceDate>=slot.endDate:sourceDate>slot.startDate))){
+      issue('offer_outside_slot_dates','The source-listed date conflicts with the planned component dates.',kind,id);continue;
+    }
     selectedIds.add(id);lines.push(makeLine(structuredClone(offer)));
   }
   const protectedOffers=protectedProducts(x);
@@ -131,7 +171,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const remaining=complete&&budget!==null?(cents(budget)-cents(subtotal))/100:null;
   if(budget!==null&&subtotal>budget&&!x.allowOverBudget)issue('budget_exceeded',`The selected components total ${currency} ${subtotal.toFixed(2)}, exceeding the ${currency} ${budget.toFixed(2)} budget by ${((cents(subtotal)-cents(budget))/100).toFixed(2)}. Choose alternatives, request another search, or explain that no supported plan fits; do not claim this fits.`);
   const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency,b.stops??null,b.roomOccupancies??null]);
-  const plan:AISelectedPlan={tripKey,budget,currency,lines,days:days.sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[],optionalUpgrade:null,reply:typeof s.reply==='string'?s.reply.trim():'',decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
+  const plan:AISelectedPlan={tripKey,budget,currency,lines,days:(slots.length?datedSchedule(days,s.days,slots,lines):days).sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[],optionalUpgrade:null,reply:typeof s.reply==='string'?s.reply.trim():'',decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
   plan.optionalUpgrade=upgradeFor(x,plan,pool,issues);
   return issues.length?{ok:false,issues}:{ok:true,plan};
 }

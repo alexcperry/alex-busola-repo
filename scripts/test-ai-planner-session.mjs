@@ -230,7 +230,7 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  const choose=async messages=>{
   if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
   const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
-  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:'Follow the corresponding proposed itinerary.'})),reply:'The estimated total is {{trip_total}}.',rationale:'The proposed plan covers the requested stops.'}),provider};
+  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2?'Take the bus to Madrid and fly home.':'Follow the corresponding proposed itinerary.'})),reply:'The estimated total is {{trip_total}}.',rationale:'The proposed plan covers the requested stops.'}),provider};
  };
  const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
  const plan=result.response.planner.plan;
@@ -241,6 +241,13 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  assert.deepEqual(seen.find(s=>s[0]==='stay_1_2').slice(2),['Lisbon','2027-05-11','2027-05-15',1]);
  assert.deepEqual(seen.find(s=>s[0]==='stay_2_1').slice(2),['Madrid','2027-05-15','2027-05-20',2]);
  assert.equal(plan.lines.find(l=>l.sourceSlot==='transfer_1').total,30);
+ const day=date=>plan.days.find(d=>d.date===date).description;
+ assert.match(day('2027-05-11'),/Planned flight from London Gatwick to Lisbon.*airport into Lisbon.*Check in/);
+ assert.match(day('2027-05-13'),/Free time in Lisbon/);
+ assert.match(day('2027-05-15'),/Check out.*Travel from Lisbon to Madrid.*Check in/);
+ assert.match(day('2027-05-20'),/Check out.*Madrid to the airport.*flight from Madrid to London Gatwick/);
+ assert.equal(plan.days.filter(d=>d.description.includes('flight from Madrid')).length,1);
+
  const {validateAIPlanSelection}=load('./ai-plan-selection');
  const bad={offerIds:{...plan.selectedOfferIds,flight_home:plan.selectedOfferIds.flight_out},days:plan.days,reply:'Invalid split.'};
  assert.equal(validateAIPlanSelection({brief:b,offers:result.state.offers,selection:bad}).ok,false);
