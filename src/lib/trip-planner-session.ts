@@ -118,17 +118,30 @@ export async function plannerTurn(input:{
   }
   input.onProgress?.('building_itinerary');
   let feedback:unknown=null,selected:AISelectedPlan|null=null;
-  // Invalid model choices receive tool feedback once; no rule planner replaces them.
-  for(let attempt=0;attempt<2;attempt++){
+  let retriedMissingRoute=false, correctedSelection=false;
+  // A returned HTTP 404 permits one fresh, read-only itinerary request using
+  // the saved prices. Timeouts and uncertain transport failures stay resumable.
+  for(let attempt=0;attempt<3;attempt++){
    try {
-    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:attempt===1});
+    const recommendation=await recommendTravelPlan({messages,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:correctedSelection});
     modelCallMs+=recommendation.modelCallMs;provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}
     console.warn(JSON.stringify({event:'busola_ai_selection_rejected',requestId:input.requestId,attempt:attempt+1,issues:checked.issues.map(({code,message})=>({code,message:message.slice(0,500)}))}));
+    if(correctedSelection)break;
+    correctedSelection=true;
     feedback=checked.issues;
    } catch(error){
-    if(!(error instanceof TravelAIError)||error.code==='model_unavailable'||attempt===1)throw error;
+    if(!(error instanceof TravelAIError))throw error;
+    if(error.code==='model_unavailable'){
+     if(retriedMissingRoute||error.diagnostic?.kind!=='http'||error.diagnostic.status!==404)throw error;
+     input.signal.throwIfAborted();
+     retriedMissingRoute=true;
+     console.info(JSON.stringify({event:'busola_itinerary_route_retry',requestId:input.requestId,status:404}));
+     continue;
+    }
+    if(correctedSelection)throw error;
+    correctedSelection=true;
     console.warn(JSON.stringify({event:'busola_ai_recommendation_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
     feedback=[{code:error.code,message:error.message}];
    }

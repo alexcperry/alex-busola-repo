@@ -262,3 +262,17 @@ test('complete explicit open-jaw intake starts source lookup without a model cal
  assert.equal(checkpoint.view.canResumeItinerary,true);
  assert.equal(checkpoint.view.sourcedOptions.length,10);
 });
+
+test('one explicit itinerary HTTP 404 retries the model with existing sources',async()=>{
+ const report=sourceReport();
+ const missing=Object.assign(new Error('Route not found'),{code:'gateway_unavailable',diagnostic:{kind:'http',status:404}});
+ let searches=0;
+ const calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details)],{
+  readSources:async()=>{searches++;return report;},
+  runModel:queueModel([setBriefDecision(),missing,selection(report)],calls)
+ }));
+ assert.equal(searches,1);
+ assert.equal(calls.length,3);
+ assert.equal(result.response.planner.plan.complete,true);
+});
