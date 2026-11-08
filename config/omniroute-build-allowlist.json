@@ -88,6 +88,14 @@
       "evidenceSHA256": "9809d3aec68431432ea9aa5daf24ef9ae3ebb75f033ca8495481bf98d40e3961",
       "artifactManifestSHA256": "176006061cef3ded4f40beb81e9e79abb2bb28a2c30558266bc3401d2b958502",
       "qualificationScope": "Exact source/artifact qualified in isolation. Activate this binding only after actual matching router passive readiness; no model availability or real trip acceptance claim."
+    },
+    {
+      "build": "b1f73d08+union-aa408a8147cc",
+      "preparedAt": "2026-11-07T22:29:06.519927+00:00",
+      "evidence": "/Users/atescivitci/Library/CloudStorage/OneDrive-Personal/ChatGBT/2026-10-31/task/autonomous-implementation-20261031/reports/provider-managed-credit-20261107/package/packaging.json",
+      "evidenceSHA256": "a76b7d4a27749469a79503421c3a8ed9fbadf3a95308f54cb11a19852efbd364",
+      "artifactManifestSHA256": "a63425939de47d214bc04692656ac93a183b6a87988f924cb8f29a91e8efed78",
+      "qualificationScope": "Exact source/artifact qualified in isolation. Activate this binding only after actual matching router passive readiness; no model availability or real trip acceptance claim."
     }
   ]
 }
