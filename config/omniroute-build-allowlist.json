@@ -152,6 +152,14 @@
       "evidenceSHA256": "aedaa0a2c5c804dc14c0c7f593f4fa3d12470ebc60ad1eda917a4492c0eb664e",
       "artifactManifestSHA256": "44821a9f53230b16aa860d4e570c12cb233ae5671ad05d3d09cc4fcd71e5b9ba",
       "qualificationScope": "Exact packaged candidate prepared offline. Live verification pending."
+    },
+    {
+      "build": "b1f73d08+union-97b99634a871",
+      "preparedAt": "2026-11-08T08:38:32.797622+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-live-rank-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "e493c90deafdbef63b713633e694b110c090e992c99188923410565adda66609",
+      "artifactManifestSHA256": "f133247fd25c5d0705d5aef3d4eb87d17b65e39137bebab73bbca9d553698f5f",
+      "qualificationScope": "Exact packaged tracing candidate prepared offline. Live verification pending."
     }
   ]
 }
