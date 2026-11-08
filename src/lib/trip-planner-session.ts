@@ -165,7 +165,11 @@ export async function plannerTurn(input:{
    });
    const summary=`Your itinerary includes ${new Intl.ListFormat('en',{type:'conjunction'}).format(stays)}.`;
    // The model can explain the choices. The calendar supplies duration claims.
-   const commentary=reply.split(/(?<=[.!?])\s+/).filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|\d+[ -]days?)\b/i.test(sentence)).join(' ').trim();
+   const withoutDuration=(copy:string)=>copy.split(/(?<=[.!?])\s+/)
+    .filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)[ -]days?)\b/i.test(sentence))
+    .join(' ').trim();
+   const rationale='selectionRationale' in plan?(plan as AISelectedPlan).selectionRationale:'';
+   const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,old?.view.brief.budget));
    reply=[summary,commentary].filter(Boolean).join(' ');
   }
   plan.reply=reply;
