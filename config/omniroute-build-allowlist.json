@@ -120,6 +120,14 @@
       "evidenceSHA256": "3e86acc99bec70abc9b8d0189e1adad94ad0019dc2853119209260f02f9e8400",
       "artifactManifestSHA256": "f92e744a937dfd5bad44cb9ff5a50297d22100d305c47ba605f20e8fdc53d7d0",
       "qualificationScope": "Exact packaged candidate prepared offline. Live fallback verification pending."
+    },
+    {
+      "build": "b1f73d08+union-9391304a5005",
+      "preparedAt": "2026-11-08T07:26:59.072181+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-nvidia-live-boundary-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "7df05b5d36ea162bcaa12dab1a278c8828cf0f59a212120ea06647982874404b",
+      "artifactManifestSHA256": "f443c51dcd4fdf2f006ab0d210ecc6b55a89bf3160f971f5f4bd4280ffe2c71c",
+      "qualificationScope": "Exact packaged candidate prepared offline. Live fallback verification pending."
     }
   ]
 }
