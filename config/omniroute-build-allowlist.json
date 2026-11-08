@@ -104,6 +104,14 @@
       "evidenceSHA256": "06baacb1305a6b6e434c20ac0cdb5265f2b025ffbeb5ccf795fbf4a2ec5568ab",
       "artifactManifestSHA256": "74f67f5bb008487ace97c2b9587731bed079fdc2a8332360a89871c54184139d",
       "qualificationScope": "Isolated native NVIDIA 404 recovery; public trip acceptance pending."
+    },
+    {
+      "build": "b1f73d08+union-3337791170d2",
+      "preparedAt": "2026-11-08T04:59:37.229758+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-native-404-20261107/live-baseline/checks/package/packaging.json",
+      "evidenceSHA256": "06baacb1305a6b6e434c20ac0cdb5265f2b025ffbeb5ccf795fbf4a2ec5568ab",
+      "artifactManifestSHA256": "74f67f5bb008487ace97c2b9587731bed079fdc2a8332360a89871c54184139d",
+      "qualificationScope": "Isolated native NVIDIA 404 recovery; public trip acceptance pending."
     }
   ]
 }
