@@ -109,7 +109,8 @@ export function publicOperatorPages(i:TripSourceInput):OperatorPage[]{
  if(slot.mode==='intercity'&&/^[a-z]+(?: [a-z]+)*$/.test(origin)&&/^[a-z]+(?: [a-z]+)*$/.test(city)){
   return [{url:`https://global.flixbus.com/bus-routes/bus-${origin.replaceAll(' ','-')}-${city.replaceAll(' ','-')}`,read:p=>one(busRate(p,origin,city))}];
  }
- if(slot.mode==='experience'&&city==='lisbon'&&/alfama.*18 tastings/i.test([...(i.interests??[]),...(i.pinnedInterests??[])].join(' '))){
+ const experience=[...(i.interests??[]),...(i.pinnedInterests??[])].join(' ');
+ if(slot.mode==='experience'&&city==='lisbon'&&/\balfama\b/i.test(experience)&&/food|culinary|tastings?/i.test(experience)){
   return [{url:'https://treasuresoflisboa.com/',read:p=>one(tourRate(p))}];
  }
  if(slot.mode==='oneway'&&[origin,city].every(value=>/^[a-z]+(?: [a-z]+)*$/.test(value))){

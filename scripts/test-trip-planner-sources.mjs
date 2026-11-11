@@ -136,3 +136,19 @@ test('direct public prices bind a room amount to its occupancy and never mark th
  assert.equal(rows[0].match,'advertised');
  assert.equal(verifyOperatorPrices(input,entry,{...read,url:'https://unrelated.example.org/rooms'}).length,0);
 });
+
+test('an Alfama food-tour request finds the existing supplier without naming its tasting count',()=>{
+ const {publicOperatorPages,verifyOperatorPrices}=load('public-operator-prices');
+ const input={...trip,origin:'',destination:'Lisbon',travelers:3,interests:['Alfama food tour'],pinnedInterests:['Alfama food tour'],slot:{mode:'experience',kind:'activity'}};
+ const entry=publicOperatorPages(input)[0];
+ assert.equal(entry.url,'https://treasuresoflisboa.com/');
+ for(const amount of [93,117]){
+  const supplied=page('Lisbon Food Tours','##### Alfama Food Tour\n18 Tastings\n'+amount+'€\n4 hours',entry.url);
+  const rows=verifyOperatorPrices(input,entry,supplied);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].unitPrice,amount);
+  assert.equal(rows[0].estimatedTotal,amount*3);
+  assert.equal(rows[0].semanticProof.priceRole,'base_product');
+ }
+ assert.equal(publicOperatorPages({...input,interests:['Alfama architecture walk'],pinnedInterests:[]}).length,0);
+});

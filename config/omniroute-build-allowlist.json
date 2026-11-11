@@ -216,6 +216,14 @@
       "evidenceSHA256": "d55107d94ddd838c2a7e21accecbdcb3faf3b64c78928663a0c21b1864b0ca91",
       "artifactManifestSHA256": "47685ef8bc1cb74715e12c2f0cfc8e7931780c1bb6be91a2a023718404e00283",
       "qualificationScope": "Recovered deadline routing, 39 focused router tests and 633 Busola tests; prior staging free-form trip and budget revision. Exact Alfama tour product remains unverified."
+    },
+    {
+      "build": "b1f73d08+union-863fd51af07c",
+      "preparedAt": "2026-11-11T11:03:14.239321+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-busola-followup-20261111/production-package.json",
+      "evidenceSHA256": "26fb2534b0304a42e1e822b6c0520414c1ed02f7aa4e27153c4c5903301ece85",
+      "artifactManifestSHA256": "c9066c221097b8d325421e43f6ed835d5fb4ce3f605eba786f2f7a1817e1a1fa",
+      "qualificationScope": "Bounded verified-artifact caching and mixed-class evidence coverage; 41 router regressions and 634 Busola tests. Actual supplier reader verified the requested Alfama product and its published rate."
     }
   ]
 }
