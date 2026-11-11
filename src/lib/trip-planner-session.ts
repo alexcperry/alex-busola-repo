@@ -68,8 +68,10 @@ export async function plannerTurn(input:{
    if((old?.view.plan??old?.previousPlan)&&candidate.brief.budget!==old.view.brief.budget&&['ask','answer'].includes(candidate.action))throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');
    decision=candidate;break;
   } catch(error){
-   if(!(error instanceof TravelAIError)||error.code==='model_unavailable'||attempt===1)throw error;
-   decisionFeedback=error.message;
+   if(!(error instanceof TravelAIError)||attempt===1)throw error;
+   const rejectedResponse=error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_shape';
+   if(error.code==='model_unavailable'&&!rejectedResponse)throw error;
+   decisionFeedback=rejectedResponse?'The previous response was incomplete. Return one complete, short JSON decision.':error.message;
   }
  }
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');
@@ -79,6 +81,8 @@ export async function plannerTurn(input:{
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
  if(!sameScope){plan=null;offers=[];pricesReadAt=null;reused=false;}
+ // Budget edits do not invalidate fresh quotes for the same sourcing scope.
+ if(decision.action==='search'&&sameScope&&old.key===key&&brief.budget!==old.view.brief.budget&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime)decision={...decision,action:'revise'};
  const previousPlan=sameScope?(old?.view.plan??old?.previousPlan):null;
  let pendingOperation=resume?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,budgetAfter:brief.budget}:old?.pendingOperation;
  const availablePrices=()=>sourceSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
@@ -166,6 +170,7 @@ export async function plannerTurn(input:{
    const summary=`Your itinerary includes ${new Intl.ListFormat('en',{type:'conjunction'}).format(stays)}.`;
    // The model can explain the choices. The calendar supplies duration claims.
    const withoutDuration=(copy:string)=>copy.split(/(?<=[.!?])\s+/)
+    .filter(sentence=>plan!.complete||!/\b(?:within|under|fits?|affordab\w*)\b[^.!?]*\bbudget\b/i.test(sentence))
     .filter(sentence=>!/\b(?:nights?|weeks?|weeklong|weekends?|(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten)[ -](?:days?|hours?|minutes?))\b/i.test(sentence))
     .join(' ')
     .replace(/\b(?:short|quick|fast|lengthy|long|slow)\s+(?=(?:(?:bus|coach|train|rail|car|ferry|airport)\s+)?(?:ride|trip|journey|transfer|flight|drive|connection)\b)/gi,'')
@@ -173,7 +178,7 @@ export async function plannerTurn(input:{
     .trim();
    const rationale='selectionRationale' in plan?(plan as AISelectedPlan).selectionRationale:'';
    const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,old?.view.brief.budget));
-   reply=[summary,commentary].filter(Boolean).join(' ');
+   reply=[summary,commentary,plan.complete?'':'Some components still need prices before I can confirm the trip fits your budget.'].filter(Boolean).join(' ');
   }
   plan.reply=reply;
   plan.days=plan.days.map(day=>({...day,description:renderTravelReply(day.description,plan,brief,old?.view.brief.budget)}));

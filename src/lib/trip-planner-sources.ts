@@ -37,7 +37,9 @@ const unique=<T>(xs:T[])=>[...new Set(xs)];
 const nights=(i:TripSourceInput)=>Math.round((Date.parse(i.endDate)-Date.parse(i.startDate))/86400000);
 const wordsFood=/\b(food|culinary|gourmet|gastronom|tasting|gastron[oó]mic[ao]|gastronom[ií]a|gastronomia)/i;
 const dateOK=(s:string)=>/^\d{4}-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
-const interest=(i:TripSourceInput)=>[...(i.pinnedInterests??[]),...(i.interests??[])].map(safe).filter(s=>s&&!/[\w.+-]+@[\w.-]+|(?:https?:|www\.)|\+?\d[\d ()-]{6,}\d|\b(?:passport|card number|confirmation number|medical record)\b/i.test(s)).slice(0,4).join(' ');
+const interest=(i:TripSourceInput)=>[...new Set(i.slot?.mode==='experience'&&i.pinnedInterests?.length
+ ?i.pinnedInterests
+ :[...(i.pinnedInterests??[]),...(i.interests??[])])].map(safe).filter(s=>s&&!/[\w.+-]+@[\w.-]+|(?:https?:|www\.)|\+?\d[\d ()-]{6,}\d|\b(?:passport|card number|confirmation number|medical record)\b/i.test(s)).slice(0,4).join(' ');
 /** Translate preferences into whitelisted public search terms; never submit the free-text preference record. */
 export function lookupHints(i:Pick<TripSourceInput,'preferences'>,k:PlannerKind):string {
   const prefs=(i.preferences??[]).join(' ').slice(0,2000);

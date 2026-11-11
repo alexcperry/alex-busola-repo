@@ -184,6 +184,38 @@
       "evidenceSHA256": "73ef9e87ea588dd7c6217b476fd259e2d673f71560aca8eabee111c6e3f9c318",
       "artifactManifestSHA256": "8c4df039ce2222bd22d7bbf651ff9d7adfcca651d7a56392306b4901e58faee5",
       "qualificationScope": "Exact packaged evidence-read candidate prepared offline. Live verification pending."
+    },
+    {
+      "build": "b1f73d08+union-d2c1e620f15f",
+      "preparedAt": "2026-11-08T10:20:06.282181+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-claude-protocol-71e3-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "f42bf419b3db8dd433d2486a8510154e44afc857a6b2ad05ca892ec6f87ad2f8",
+      "artifactManifestSHA256": "f3a886608910d7b426d92638014dddd6d667f53878f5ff23d83120a68812fa23",
+      "qualificationScope": "Exact narrow Claude safeguards source, offline regression tests, fresh Next graph and packaged artifact. Passive live readiness required at activation; no model availability or private-session replay claim."
+    },
+    {
+      "build": "b1f73d08+union-3d6f76388d8d",
+      "preparedAt": "2026-11-08T13:27:09.445069+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-translator-3d6f-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "4989bfbaa5caf15b95aaaf5567c68386d3795468253d6bf77b0ee62961ca1c99",
+      "artifactManifestSHA256": "54e496df2205518735d43aabbaffcaac4b60d46fe411cd9562739695e6b8d836",
+      "qualificationScope": "Exact frozen Coding/404 and translator source, offline regression tests, fresh Next graph and packaged artifact. Passive live readiness required at activation; no model availability or private-session replay claim."
+    },
+    {
+      "build": "b1f73d08+union-d2bfef16411f",
+      "preparedAt": "2026-11-08T14:52:23.153902+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-durability-followup-20261108/checks/package/packaging.json",
+      "evidenceSHA256": "b8f73c53ee5d73f0d808bfef8f260a8795ae0c54ee5d3dfb409d4c71987cbf04",
+      "artifactManifestSHA256": "500eb01a63d3758b63fe9e3160113e030c6a2afc33b2270b94a575446bbb7250",
+      "qualificationScope": "Exact scoped route-miss durability and success-qualified reliability source; 662 offline regressions, fresh Next graph and packaged artifact. Passive live readiness required at activation; no provider-availability or private-session replay claim."
+    },
+    {
+      "build": "b1f73d08+union-e5fc9914e22b",
+      "preparedAt": "2026-11-11T10:35:56.944800+00:00",
+      "evidence": "/Users/atescivitci/cammy/_artifacts/omniroute-busola-504-staging.g760oQ/production-package.json",
+      "evidenceSHA256": "d55107d94ddd838c2a7e21accecbdcb3faf3b64c78928663a0c21b1864b0ca91",
+      "artifactManifestSHA256": "47685ef8bc1cb74715e12c2f0cfc8e7931780c1bb6be91a2a023718404e00283",
+      "qualificationScope": "Recovered deadline routing, 39 focused router tests and 633 Busola tests; prior staging free-form trip and budget revision. Exact Alfama tour product remains unverified."
     }
   ]
 }
