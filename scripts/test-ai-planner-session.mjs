@@ -16,6 +16,7 @@ const memoryStore={
 function load(name){
  if(name.startsWith('node:'))return native(name);
  const short=name.split('/').at(-1);
+ if(short.endsWith('.mjs'))return native(new URL('../src/lib/'+short,import.meta.url).pathname);
  if(short==='store')return {store:memoryStore};
  if(short==='firecrawl-key')return {getFirecrawlKey(){throw Error('Live credentials are not used in offline integration tests.');}};
  if(modules.has(short))return modules.get(short);

@@ -93,6 +93,7 @@ export function assertBuildQualified(build, allowlist) {
 }
 
 /** The central router owns candidate eligibility, cost admission and task-fit selection. */
+// Historical diagnostic validator, not invoked by runtime authorization.
 export function assertRoutePolicy(snapshot) {
   const c = snapshot?.combo;
   const validProviders = values => Array.isArray(values) && values.length > 0 &&
@@ -145,20 +146,14 @@ export function readPolicySnapshot() {
   return snapshot;
 }
 
-export function authorizeGateway() {
-  let snapshot;
-  try {
-    snapshot = readPolicySnapshot();
-  } catch {
-    throw new SandboxReplyError('gateway_policy');
-  }
-  assertRoutePolicy(snapshot);
-  assertBuildQualified(snapshot.build, readBuildAllowlist());
-  try {
-    return parseGatewayToken(readFileSync(vault, 'utf8'));
-  } catch {
-    throw new SandboxReplyError('gateway_policy');
-  }
+/** Credentials authenticate Busola to the central stack. Model eligibility,
+ * cost admission, task policy and router upgrades belong to Headroom/OmniRoute,
+ * not to a client-side build stamp or a duplicate selection-policy allowlist.
+ * The actual response identity and structured output are still validated below.
+ */
+export function authorizeGateway({readVault = () => readFileSync(vault, 'utf8')} = {}) {
+  try { return parseGatewayToken(readVault()); }
+  catch { throw new SandboxReplyError('gateway_policy'); }
 }
 
 export async function requestSandboxLLM(
@@ -192,9 +187,9 @@ export async function requestSandboxLLM(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
-      // Structured answers cite literal source spans. Preserve those spans and
-      // keep Headroom retrieval tools out of the text-only response contract.
-      ...(jsonSchema === undefined ? {} : { 'X-Headroom-Mode': 'passthrough' }),
+      // Headroom owns context processing. Do not force passthrough merely
+      // because the requested answer uses a JSON schema. Preserve that schema
+      // and let the central stack process and select the model normally.
     },
     body: JSON.stringify({
       model: SANDBOX_ROUTE,

@@ -1,4 +1,5 @@
-/** Node-only public page reader. The worker uses an isolated system Chrome over a private DevTools pipe. */
+/** Browserbase-first public reader, with isolated local Chrome fallback. */
+import {readBrowserbasePage} from './browserbase-page.mjs';
 import {fork,type ChildProcess} from 'node:child_process';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
@@ -6,7 +7,7 @@ import {publicWebUrl,type PageOptions,type PageOutcome} from './firecrawl-page';
 const unavailable: PageOutcome = {ok:false,code:'web_browser_unavailable',message:'Public browser reader is unavailable.'};
 const service=globalThis as typeof globalThis & {__busolaPublicReader?:ChildProcess};
 type Msg={id:string;outcome:PageOutcome};
-export function readPlannerPage(url:string,{signal,timeoutMs=10000}:PageOptions):Promise<PageOutcome>{
+function readLocalPlannerPage(url:string,{signal,timeoutMs=10000}:PageOptions):Promise<PageOutcome>{
  if(!publicWebUrl(url))return Promise.resolve({ok:false,code:'web_url_refused',message:'This source is not an ordinary public page.'});
  if(signal.aborted)return Promise.resolve({ok:false,code:'web_cancelled',message:'Public browser lookup cancelled.'});
  let worker=service.__busolaPublicReader;
@@ -27,4 +28,17 @@ export function readPlannerPage(url:string,{signal,timeoutMs=10000}:PageOptions)
   signal.addEventListener('abort',cancel,{once:true});child.on('message',receive);child.once('exit',gone);child.once('error',gone);child.once('disconnect',gone);
   child.send({action:'read',id,url,deadline:Date.now()+budget},error=>{if(error)gone();});
  });
+}
+
+/** The browser backend changes no model selection: page text still flows through
+ * the existing Headroom -> OmniRoute source analyst. No browser-side AI runs. */
+export async function readPlannerPage(url:string,{signal,timeoutMs=10000}:PageOptions):Promise<PageOutcome>{
+ if(!publicWebUrl(url))return {ok:false,code:'web_url_refused',message:'This source is not an ordinary public page.'};
+ if(signal.aborted)return {ok:false,code:'web_cancelled',message:'Public browser lookup cancelled.'};
+ const began=Date.now(),budget=Math.min(30000,Math.max(1,timeoutMs));
+ const remote=await readBrowserbasePage(url,{signal,timeoutMs:Math.max(1,budget-2000)}) as PageOutcome;
+ if(remote.ok||remote.code==='web_page_restricted'||remote.code==='web_url_refused'||remote.code==='web_browser_cleanup_unconfirmed'||signal.aborted)return remote;
+ const remaining=budget-(Date.now()-began);
+ if(remaining<500)return remote;
+ return readLocalPlannerPage(url,{signal,timeoutMs:remaining});
 }

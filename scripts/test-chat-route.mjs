@@ -176,17 +176,17 @@ test('observed online prices reach dialogue with decimals, provenance and limits
   assert.match(system, /Taxes not stated\. Other fees are unverified/);
 });
 
-function setup({ streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
+function setup({ streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, sharedScope, sharedBrain = {}, memoryEnabled = false, memoryRows = new Map(), requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
   const calls = [];
   const events = [];
   const module = { exports: {} };
   const dependencies = {
     'next/server': { NextResponse: { json: (body, options) => streaming ? Response.json(body,options) : ({ body, ...options }) } },
     '@/lib/sandbox-guard.mjs': { allowedOrigin: () => true, sandboxEnabled: () => true, validConversation: () => true },
-    '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler() },
+    '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler(), travelerContext: () => sharedScope ? {scope:sharedScope} : undefined },
     '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
     '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
-    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled: false }), getConfig: () => ({}) } },
+    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled }), getConfig: () => ({}), getConversation:key=>memoryRows.get(key),saveConversation:(key,value)=>memoryRows.set(key,value),removeConversation:key=>memoryRows.delete(key) } },
     '@/lib/orchestrator': { orchestrate: async (...args) => { onOrchestrate(...args); return structuredClone(result); } },
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
@@ -194,6 +194,7 @@ function setup({ streaming = false, result = resultFixture(), moduleAvailable = 
     '@/lib/price-display': priceModule.exports,
     '@/lib/intent': intentModule,
     '@/lib/trip-planner-session': plannerSession,
+    '@/lib/busola-brain-memory.mjs': sharedBrain,
     '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
@@ -206,7 +207,7 @@ function setup({ streaming = false, result = resultFixture(), moduleAvailable = 
   const run = (signal, messages = [{ role: 'user', content: 'Find hotels in Lisbon for four nights' }], conversationToken) => module.exports.POST(new Request('http://127.0.0.1:3221/api/chat', {
     method: 'POST', headers:streaming?{Accept:'text/event-stream'}:{}, body: JSON.stringify({ messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
   }));
-  return { run, calls, events };
+  return { run, calls, events, clear:()=>module.exports.DELETE(new Request('http://127.0.0.1:3221/api/chat',{method:'DELETE'})) };
 }
 
 test('clarification, no-result and explicit conversational turns each get one grounded model reply', async () => {
@@ -645,4 +646,26 @@ test('cancelling the actual public stream aborts its planner and refuses an igno
   plannerSession:{plannerTurn:async input=>{workSignal=input.signal;enter();await gate;return {response:{...resultFixture(),planner:null},state:{},traces:null};},savePlannerState:()=>{saves++;},loadPlannerState:()=>null},
  });
  const response=await run(),reader=response.body.getReader();await entered;await reader.read();await reader.cancel('traveler stopped');assert.equal(workSignal.aborted,true);release();await new Promise(resolve=>setTimeout(resolve,0));assert.equal(saves,0);
+});
+
+function sharedBridgeFixture(overrides={}) {
+ const observed=[],rows=new Map(),token='owned-test-token';
+ const view={brief:{origin:null,destination:null,startDate:null,endDate:null,adults:null,children:null,rooms:null,budget:null,currency:null,interests:[],pinnedInterests:[],preferences:[]},plan:null,pricesReadAt:null,reused:false,preferences:[],notes:[],elapsedMs:1};
+ const plannerSession={loadPlannerState:()=>null,savePlannerState:()=>{},plannerTurn:async input=>{observed.push(input.sharedMemory);return {state:{view},response:{reply:'What trip do you have in mind?',intent:resultFixture().intent,searchStatus:'needs_details',planner:view}};}};
+ const instance=setup({env:{NODE_ENV:'production',NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW:'1'},memoryEnabled:true,sharedScope:{tenantId:'fixture-tenant',travelerId:'fixture-traveler'},memoryRows:rows,contextStore:{load:()=>null,save:()=>token,resume:()=>({conversationToken:token}),clear:()=>{}},plannerSession,
+ sharedBrain:{readSharedBrief:async()=>({status:'found',recordId:'fixture',version:'v1',memory:{updatedAt:Date.now()-100000,brief:{...view.brief,destination:'Old trip'},notes:[]}}),saveSharedBrief:async()=>({status:'unavailable',recordId:'fixture',diagnostic:'offline'}),clearSharedBrief:async()=>({status:'unconfirmed',recordId:'fixture',diagnostic:'offline'})},...overrides});
+ return {...instance,observed,rows};
+}
+test('clear suppression prevents old shared facts returning when remote clear is unconfirmed',async()=>{
+ const x=sharedBridgeFixture();await x.clear();assert.ok(x.rows.get('shared-memory-clear:general:v1').at);
+ const result=await x.run();assert.equal(result.body.aiStatus,'ready');assert.equal(x.observed[0],null);
+});
+test('paused memory makes no shared read or write',async()=>{
+ let calls=0;const x=sharedBridgeFixture({memoryEnabled:false,sharedBrain:{readSharedBrief:async()=>{calls++;throw Error('must not read');},saveSharedBrief:async()=>{calls++;throw Error('must not write');}}});await x.run();assert.equal(calls,0);assert.equal(x.observed[0],null);
+});
+
+test('pausing shared memory during a running turn prevents its later write',async()=>{
+ let enabled=true,writes=0;
+ const x=sharedBridgeFixture({memoryEnabled:()=>enabled,sharedBrain:{readSharedBrief:async()=>{enabled=false;return {status:'not_found',recordId:'fixture'};},saveSharedBrief:async()=>{writes++;return {status:'saved',recordId:'fixture',version:'v1'};}}});
+ await x.run();assert.equal(writes,0);
 });

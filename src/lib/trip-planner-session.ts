@@ -5,7 +5,7 @@ import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,type SourceTrace} from './trip-planner-sources';
 import {validateAIPlanSelection,type AISelectedPlan} from './ai-plan-selection';
-import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision} from './travel-ai-agent';
+import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
 import type {PlannerBrief,PlannerOffer} from './trip-planner-types';
@@ -43,7 +43,7 @@ function sourceKey(b:PlannerBrief,preferences:string[]){return JSON.stringify([n
 export async function plannerTurn(input:{
  userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
- onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
+ sharedMemory?:AITravelMemory|null;onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
 }){
  const start=performance.now(),messages=input.messages??input.userTexts.map(content=>({role:'user' as const,content}));
  const old=input.savedState!==undefined?input.savedState:loadPlannerState(input.tripId,input.priorToken);
@@ -64,7 +64,7 @@ export async function plannerTurn(input:{
  let decisionFeedback:string|undefined;
  for(let attempt=0;!decision&&attempt<2;attempt++){
   try {
-   const candidate=await decideTravelTurn({messages,savedState:old?{brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:null,signal:input.signal,runModel:input.runModel,validationFeedback:decisionFeedback});
+   const candidate=await decideTravelTurn({messages,savedState:old?{brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory??null,signal:input.signal,runModel:input.runModel,validationFeedback:decisionFeedback});
    if((old?.view.plan??old?.previousPlan)&&candidate.brief.budget!==old.view.brief.budget&&['ask','answer'].includes(candidate.action))throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');
    decision=candidate;break;
   } catch(error){

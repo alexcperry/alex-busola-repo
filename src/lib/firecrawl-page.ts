@@ -6,7 +6,7 @@ const API = 'https://api.firecrawl.dev/v2';
 const MAX_BYTES = 1_500_000;
 export interface PublicPage {
   url: string; title: string; markdown: string; html: string; observedAt: string;
-  scrapeId?: string;
+  scrapeId?: string; browserProvider?: 'browserbase'|'local-chrome';
 }
 export interface PublicSearchRow { url: string; title: string; description: string }
 export type WebFailure = { ok: false; code: string; message: string };

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { parseConfig, PORT_MIN, PORT_MAX, SANDBOX_GATEWAY, SANDBOX_ROUTE } from './sandbox-config.mjs';
 import { sandboxEnabled, validConversation, allowedOrigin, supplierMode } from '../src/lib/sandbox-guard.mjs';
 import {
+  authorizeGateway,
   assertRoutePolicy,
   assertBuildQualified,
   readBuildAllowlist,
@@ -320,7 +321,9 @@ test('JSON schema reaches the supported OpenAI wire without introducing API tool
   let wire;
   await requestSandboxLLM([{ role: 'user', content: 'Extract what I provided' }], undefined, {
     env, jsonSchema: schema, authorize: () => 'test-token', fetcher: async (_url, options) => {
-      assert.equal(options.headers['X-Headroom-Mode'], 'passthrough');
+      assert.equal(options.headers['X-Headroom-Mode'], undefined);
+      assert.equal(options.headers['X-Headroom-Bypass'], undefined);
+      assert.equal(_url, SANDBOX_GATEWAY);
       wire = JSON.parse(options.body);
       return new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"evidence":"what I provided"}' } }] }), { headers: { 'x-omniroute-provider': 'ollama' } });
     },
@@ -370,4 +373,14 @@ test('an uncertain central gateway failure is attempted once without replay', as
     },
   }), error => sandboxFailureCode(error) === 'gateway_unavailable');
   assert.equal(requests, 1);
+});
+
+// A router version or policy update must reach the central selector without
+// requiring a Busola source/config edit and rebuild.
+test('runtime authorization reads credentials only, not router build or selection policy', () => {
+ let reads=0;
+ assert.equal(authorizeGateway({readVault:()=>{reads++;return 'OMNIROUTE_ENDPOINT_TOKEN=fixture-token';}}),'fixture-token');
+ assert.equal(reads,1);
+ assert.throws(()=>authorizeGateway({readVault:()=>''}),/gateway_policy/);
+ assert.throws(()=>authorizeGateway({readVault:()=>{throw Error('missing');}}),/gateway_policy/);
 });

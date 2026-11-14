@@ -109,6 +109,49 @@ function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot
   });
 }
 
+type TransportMode='bus'|'rail'|'ferry'|'car'|'flight';
+const modeOf=(word:string):TransportMode=>/^(?:bus|coach)$/i.test(word)?'bus':/^(?:train|rail|railway|metro|subway)$/i.test(word)?'rail':/^ferry$/i.test(word)?'ferry':/^(?:taxi|car)$/i.test(word)?'car':'flight';
+function sourcedTransportMode(offer:PlannerOffer):TransportMode|null {
+  // Prefer the product name to a longer source quote that may discuss alternatives.
+  // Ambiguous/unmentioned modes remain unknown; a provider name is not a mode.
+  for(const text of [offer.title,offer.semanticProof?.productQuote??'']){
+    const modes=new Set([...text.matchAll(/\b(bus|coach|train|rail|railway|metro|ferry|taxi|car|plane|flight)\b/gi)].map(m=>modeOf(m[1])));
+    if(modes.size===1)return [...modes][0];
+    if(modes.size>1)return null;
+  }
+  return null;
+}
+function transportNarrativeIssues(selection:AIPlanSelection,slots:SourceSlot[],lines:PlannerLine[]):SelectionIssue[] {
+  const intercity=slots.filter(slot=>slot.mode==='intercity').flatMap(slot=>{
+    const offer=lines.find(line=>line.sourceSlot===slot.id)?.offer,mode=offer?sourcedTransportMode(offer):null;
+    return offer&&mode?[{slot,offer,mode}]:[];
+  });
+  if(!intercity.length)return [];
+  const issues:SelectionIssue[]=[],seen=new Set<string>();
+  const prose:{text:string;date?:string}[]=[{text:typeof selection.reply==='string'?selection.reply:''},{text:typeof selection.rationale==='string'?selection.rationale:''},...selection.days.flatMap(day=>day&&typeof day.description==='string'?[{text:day.description,date:day.date}]:[])];
+  for(const entry of prose)for(const clause of entry.text.split(/[.!?;\n]/)){
+    // A separately proposed alternative or local excursion does not assert the
+    // transport mode of the selected intercity component.
+    const claims=[...clause.matchAll(/\b(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\s+(?:ride|journey|trip|transfer|crossing|connection|from|to|between)\b|\b(?:by|aboard|on|board(?:ing)?|catch(?:ing)?|tak(?:e|ing))\s+(?:(?:a|an|the|your|our|selected|smooth|comfortable|scenic|direct|overnight)\s+){0,3}(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\b/gi)].map(match=>modeOf(match[1]??match[2]));
+    if(!claims.length||/\b(?:optional|alternative|instead|consider)\b/i.test(clause))continue;
+    for(const leg of intercity){
+      const routeNamed=normalize(clause).includes(normalize(leg.slot.origin))&&normalize(clause).includes(normalize(leg.slot.destination));
+      const legDay=entry.date===leg.slot.startDate;
+      if(!routeNamed&&!legDay&&intercity.length!==1)continue;
+      if(!routeNamed&&/\b(?:day trip|excursion|local|sightseeing|airport|metro|subway)\b/i.test(clause))continue;
+      for(const claimed of claims){
+        // Outbound/return flight prose is not an unstated intercity claim.
+        if(claimed==='flight'&&!routeNamed&&!legDay)continue;
+        const key=leg.slot.id+':'+claimed;
+        if(claimed!==leg.mode&&!seen.has(key)){
+          seen.add(key);issues.push({code:'transport_mode_mismatch',message:`The selected ${leg.slot.origin} to ${leg.slot.destination} product is ${leg.mode} transport, not ${claimed}. Describe the selected source mode without changing the chosen offer.`,kind:'transfer',offerId:leg.offer.id});
+        }
+      }
+    }
+  }
+  return issues;
+}
+
 export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const issues:SelectionIssue[]=[];const {brief:b,selection:s}=x;
   const issue=(code:string,message:string,kind?:PlannerKind,offerId?:string)=>issues.push({code,message,...kind?{kind}:{},...offerId?{offerId}:{}});
@@ -142,6 +185,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     }
     selectedIds.add(id);lines.push(makeLine(structuredClone(offer)));
   }
+  issues.push(...transportNarrativeIssues(s,slots,lines));
   const protectedOffers=protectedProducts(x);
   if(x.protectedOfferIds?.some(id=>!x.previousPlan?.lines.some(l=>l.offer?.id===id)))issue('unknown_protected_id','A protected ID must identify a previous selected product.');
   for(const previous of protectedOffers){

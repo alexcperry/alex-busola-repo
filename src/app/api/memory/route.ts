@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { sandboxEnabled, allowedOrigin } from '@/lib/sandbox-guard.mjs';
 import { store } from '@/lib/store';
-import { withTravelerSession } from '@/lib/traveler-session';
+import { withTravelerSession, travelerContext } from '@/lib/traveler-session';
 import { RepositoryError } from '@/lib/traveler-repository.mjs';
 import { emptyProfile, type TravelerProfile } from '@/lib/contract';
 import { prepareProfileReplacement } from '@/lib/profile-replacement';
@@ -38,7 +38,16 @@ export async function POST(request: Request) {
       const version = Number(body.expectedVersion);
       if (current.storageVersion !== version) throw new RepositoryError('Your preferences changed. Reload before editing.', 409, 'version_conflict');
       const save = (profile: TravelerProfile) => store.setProfile(profile, version);
-      if (body.deleteAll === true) return json(store.eraseProfile(version));
+      if (body.deleteAll === true) {
+        const tripIds=store.listTrips().map(trip=>trip.tripId);
+        const erased=store.eraseProfile(version);
+        // Durable local erase boundary survives a temporarily unavailable shared
+        // service; re-enabling memory cannot resurrect older shared facts.
+        store.saveConversation('shared-memory-erased-at:v1',{at:Date.now()});
+        const scope=process.env.NODE_ENV==='test'?undefined:travelerContext?.()?.scope;
+        if(scope){const {clearSharedBrief}=await import('@/lib/busola-brain-memory.mjs');await Promise.all([undefined,...tripIds].map(tripId=>clearSharedBrief(scope,{tripId,signal:request.signal})));}
+        return json(erased);
+      }
       if (body.disable === true) return json(save(disableMemory(current)));
       if (body.enable === true) return json(save(enableMemory(current)));
       if (body.clearConsent === true) return json(save(clearAllConsentRequests(current)));

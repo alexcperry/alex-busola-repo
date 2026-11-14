@@ -63,3 +63,26 @@ test('the model must cover every inclusive calendar date, including leap day; th
 });
 
 test('duplicate day product references are rejected locally without decoder uniqueItems',()=>{const value=choice();value.days[0].offerIds=['f','f'];fails(run(value),'day_offer_duplicate');});
+
+function transportCase(patch={},productTitle='Coach tickets Berlin to Hamburg'){
+ const b={...brief,origin:'London',destination:'Berlin, Hamburg',startDate:'2027-05-13',endDate:'2027-05-17',categories:['transfer'],stops:[{city:'Berlin',checkIn:'2027-05-13'},{city:'Hamburg',checkIn:'2027-05-15'}]};
+ const o=offer('intercity','transfer',20,'transfer_oneway_party',{title:productTitle,sourceSlot:'transfer_1'});
+ const days=['13','14','15','16','17'].map(day=>({date:'2027-05-'+day,description:'Free time to explore the city.'}));
+ return validate({brief:b,offers:[o],selection:{offerIds:{transfer_1:o.id},days,reply:'Travel between the cities by coach.',rationale:'The selected coach connects the two stops.',...patch}});
+}
+test('an AI reply or rationale cannot call a selected coach a train ride',()=>{
+ fails(transportCase({reply:'Enjoy a smooth train ride between the cities.'}),'transport_mode_mismatch');
+ fails(transportCase({rationale:'The train journey from Berlin to Hamburg keeps the trip simple.'}),'transport_mode_mismatch');
+ pass(transportCase({reply:'Enjoy the coach ride between Berlin and Hamburg.'}));
+});
+test('the dated intercity day cannot contradict the selected transport mode',()=>{
+ const days=['13','14','15','16','17'].map(day=>({date:'2027-05-'+day,description:day==='15'?'Take the train to Hamburg.':'Explore at your own pace.'}));
+ fails(transportCase({days}),'transport_mode_mismatch');
+});
+test('local metro suggestions and explicitly optional alternatives do not change the coach selection',()=>{
+ const p=pass(transportCase({reply:'Travel by coach between Berlin and Hamburg. In Berlin, take the metro to a museum.'}));assert.equal(p.lines[0].offer.id,'intercity');
+ pass(transportCase({rationale:'As an optional alternative, consider a train from Berlin to Hamburg.'}));
+});
+test('ambiguous source mode remains unknown rather than being guessed from a provider',()=>{
+ pass(transportCase({reply:'A train ride is a possibility.'},'Intercity transfer service'));
+});

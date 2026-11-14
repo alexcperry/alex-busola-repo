@@ -1,14 +1,7 @@
-/**
- * Qualify the installed OmniRoute build for the Busola sandbox model path.
- *
- * This is the opposite of trusting a hardcoded build string: it calls the
- * gateway exactly the way the sandbox route calls it, with the real policy
- * check and the real vault token, and only writes the build into the allowlist
- * when the response came back with a consistent actual identity selected by the central router.
- *
- * Run: node scripts/qualify-gateway.mjs
- * It makes ONE small request on the zero-additional-cost route and writes
- * evidence to evidence/gateway-qualification-<timestamp>.json.
+/** Optional diagnostic smoke test through Headroom and OmniRoute.
+ * This probe neither selects a provider/model nor qualifies a build for runtime
+ * admission. It records the central selector's actual response identity and
+ * never edits a config file or invalidates an existing Busola build.
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -17,21 +10,21 @@ import { fileURLToPath } from 'node:url';
 import {
   SANDBOX_GATEWAY,
   SANDBOX_ROUTE,
-  assertRoutePolicy,
   readPolicySnapshot,
   parseGatewayToken,
   requestSandboxLLM,
 } from '../src/lib/busola-omniroute.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const allowlistPath = path.join(root, 'config', 'omniroute-build-allowlist.json');
 const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
 
-const snapshot = readPolicySnapshot();
-assertRoutePolicy(snapshot);
-console.log(`policy: OK  build: ${snapshot.build}  route: ${SANDBOX_ROUTE}`);
+let snapshot;
+try { snapshot = readPolicySnapshot(); }
+catch { snapshot = { build: 'unavailable', combo: {} }; }
+// Diagnostics only: do not duplicate the central selection policy or gate builds.
+console.log(`diagnostic build: ${snapshot.build}  route: ${SANDBOX_ROUTE}`);
 
-// Skip only the build check for this probe. Policy and credential checks still run.
+// The same credential and authenticated response contract as the app.
 const authorize = () => parseGatewayToken(readFileSync(vault, 'utf8'));
 
 const env = {
@@ -61,7 +54,7 @@ const ok = text.trim() === 'READY';
 console.log(`reply: ${JSON.stringify(text.trim()).slice(0, 80)}  provider: ${content.provider ?? '-'}  elapsedMs: ${elapsedMs}  match: ${ok}`);
 
 if (!ok) {
-  console.error('FAIL: gateway answered but not with the expected probe token. Build not qualified.');
+  console.error('FAIL: gateway answered but not with the expected probe token. Probe did not pass.');
   process.exit(1);
 }
 
@@ -73,33 +66,22 @@ const evidence = {
   qualifiedAt: new Date().toISOString(),
   build: snapshot.build,
   route: SANDBOX_ROUTE,
-  comboId: snapshot.combo.id,
-  comboVersion: snapshot.combo.version,
-  selectionPolicy: snapshot.combo.config.selectionPolicy,
-  zeroAdditionalCostProviders: snapshot.combo.config.zeroAdditionalCostProviders,
+  comboId: snapshot.combo?.id,
+  comboVersion: snapshot.combo?.version,
+  selectionPolicy: snapshot.combo?.config?.selectionPolicy,
+  zeroAdditionalCostProviders: snapshot.combo?.config?.zeroAdditionalCostProviders,
   globalFallback: snapshot.globalFallback,
   routingOverrides: snapshot.routingOverrides,
-  modelFreeAutomaticSelection: snapshot.combo.models.length === 0,
+  modelFreeAutomaticSelection: Array.isArray(snapshot.combo?.models) && snapshot.combo.models.length === 0,
   actualProvider: content.provider,
   actualModel: content.model,
   upstreamRequestId: content.requestId,
   probeElapsedMs: elapsedMs,
   probeMaxTokens: 128,
   probeReplyMatched: ok,
-  note: 'Qualified by an actual loopback gateway call, not by a build-string assumption. No credential value is recorded here.',
+  note: 'Observed through Headroom and automatic central routing; diagnostic evidence, not a runtime build allowlist. No credential value is recorded here.',
 };
 writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
 
-const allowlist = JSON.parse(readFileSync(allowlistPath, 'utf8'));
-if (!allowlist.qualified.some(entry => entry.build === snapshot.build)) {
-  allowlist.qualified.push({
-    build: snapshot.build,
-    qualifiedAt: evidence.qualifiedAt,
-    evidence: path.relative(root, evidencePath),
-  });
-  writeFileSync(allowlistPath, `${JSON.stringify(allowlist, null, 2)}\n`);
-  console.log(`allowlisted build ${snapshot.build}`);
-} else {
-  console.log(`build ${snapshot.build} already allowlisted`);
-}
+console.log('Probe passed. Runtime compatibility follows the authenticated protocol, not a build allowlist.');
 console.log(`evidence: ${path.relative(root, evidencePath)}`);

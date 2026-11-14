@@ -10,7 +10,7 @@ import type { InventoryResult, OrchestratorResponse } from '@/lib/contract';
 import { hasDisplayPrice, isUnverifiedWebResult, priceEvidenceSummary, validatedPriceEvidence } from '@/lib/price-display';
 import type { TrustedConversationContext } from '@/lib/conversation-context';
 import { conversationForTrip } from '@/lib/trip-conversation';
-import { withTravelerSession } from '@/lib/traveler-session';
+import { withTravelerSession, travelerContext } from '@/lib/traveler-session';
 import { issueOptionReceipt } from '@/lib/option-receipts';
 import { buildConciergeGuidance } from '@/lib/concierge-guidance';
 
@@ -201,6 +201,7 @@ async function respond(request: Request) {
   const generation = conversationContextStore.captureGeneration();
   const requestId = crypto.randomUUID();
   const started = performance.now();
+  const sharedMemoryTurnAt = Date.now();
   const profile = store.getProfile();
   const preferences = profile.memoryEnabled ? readPreferences(profile) : null;
   const effectiveProfile = profile.memoryEnabled ? profile : { ...profile, memoryEnabled: false };
@@ -218,11 +219,31 @@ async function respond(request: Request) {
             ? [{role:'user' as const,content},{role:'assistant' as const,content:exchange.assistant}]
             : [{role:'user' as const,content}];
         });
+        const memoryScope=process.env.NODE_ENV==='test'||!profile.memoryEnabled?undefined:travelerContext?.()?.scope;
+        const brain=memoryScope?await import('@/lib/busola-brain-memory.mjs'):null;
+        const memoryOptions={tripId:parsed.tripId,signal:workSignal};
+        // SQLite owns working state and prices. One Brain supplies shared facts
+        // only when local planner memory is absent; it never supplies old quotes.
+        const localMemory=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
+        const shared=brain&&memoryScope&&!localMemory?await brain.readSharedBrief(memoryScope,memoryOptions):null;
+        const memoryClearKey=`shared-memory-clear:${parsed.tripId??'general'}:v1`;
+        const clearFloor=memoryScope?Math.max(store.getConversation<{at:number}>(memoryClearKey)?.at??0,store.getConversation<{at:number}>('shared-memory-erased-at:v1')?.at??0):0;
+        let sharedMemory:import('@/lib/travel-ai-agent').AITravelMemory|null=shared?.status==='found'&&shared.memory.updatedAt>clearFloor?{brief:shared.memory.brief,notes:shared.memory.notes,plan:null,pricesReadAt:null}:null;
+        if(sharedMemory?.brief.endDate&&sharedMemory.brief.endDate<new Date().toISOString().slice(0,10)){
+          sharedMemory={...sharedMemory,brief:{...sharedMemory.brief,startDate:null,endDate:null,stops:undefined,budget:null},notes:[...(sharedMemory.notes??[]),'The remembered trip is historical. Ask for new dates and budget before a new search.']};
+        }
+        const persistShared=async(view:import('@/lib/trip-planner-session').PlannerView)=>{
+          if(!brain||!memoryScope||workSignal.aborted||!store.getProfile().memoryEnabled)return null;
+          const outcome=await brain.saveSharedBrief(memoryScope,{brief:view.brief,notes:view.notes??view.preferences,updatedAt:sharedMemoryTurnAt,
+            ...(view.plan?{summary:{complete:view.plan.complete,selectedOfferIds:view.plan.lines.flatMap(line=>line.offer?[line.offer.id]:[]),sourceUrls:view.plan.lines.flatMap(line=>line.offer?[line.offer.url]:[])}}:{})},memoryOptions);
+          console.info(JSON.stringify({event:'busola_shared_memory',requestId,status:outcome.status,recordId:outcome.recordId,version:'version' in outcome?outcome.version:undefined,diagnostic:'diagnostic' in outcome?outcome.diagnostic:undefined}));
+          return {status:outcome.status,recordId:outcome.recordId,...('version' in outcome?{version:outcome.version}:{})};
+        };
         let planned;
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,sharedMemory,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
@@ -242,6 +263,7 @@ async function respond(request: Request) {
           if(!token)return json({error:'The conversation changed. Reopen it and try again.'},409);
           const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
+          if(retained&&conversationContextStore.resume()?.conversationToken===token)await persistShared(retained.view);
           console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
           return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
         }
@@ -252,7 +274,8 @@ async function respond(request: Request) {
           if(!token)return json({error:'The conversation changed before this plan could be saved. Reopen the conversation and try again.'},409);
           if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
           console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
-          return json({...r,conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
+          const sharedMemoryReceipt=await persistShared(planned.state.view);
+          return json({...r,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
         }
         return json({error:'The travel request did not produce a response.'},503);
       };
@@ -400,6 +423,10 @@ export async function DELETE(request: Request) {
   return withTravelerSession(request, async () => {
     const tripId = new URL(request.url).searchParams.get('tripId') || undefined;
     if (tripId && !store.getTrip(tripId)) return json({ error: 'This saved trip could not be found.' }, 404);
-    conversationForTrip(tripId).clear(); store.removeConversation(`dialogue:${tripId?encodeURIComponent(tripId):'general'}:web-plan-v1`); return json({ cleared: true });
+    conversationForTrip(tripId).clear(); store.removeConversation(`dialogue:${tripId?encodeURIComponent(tripId):'general'}:web-plan-v1`);
+    const scope=process.env.NODE_ENV==='test'?undefined:travelerContext?.()?.scope;
+    if(scope)store.saveConversation(`shared-memory-clear:${tripId??'general'}:v1`,{at:Date.now()});
+    if(scope){const {clearSharedBrief}=await import('@/lib/busola-brain-memory.mjs');const cleared=await clearSharedBrief(scope,{tripId,signal:request.signal});console.info(JSON.stringify({event:'busola_shared_memory_clear',status:cleared.status,recordId:cleared.recordId}));}
+    return json({ cleared: true });
   });
 }
