@@ -1,0 +1,82 @@
+{
+  "verifiedAt": "2026-11-14T16:12:45.723748+00:00",
+  "source": "local",
+  "namespace": "cammy",
+  "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+  "version": "feee05a31b0dd216911c8c2809b8b73762fea5f64e2f2dabb9ed73261155f554",
+  "exactVersionMatchesPublicReceipt": true,
+  "contentSHA256": "310b5440b607790705ee29285b5103ee6b2cd6ef7f450a9b18dcb52d1aa80540",
+  "storedContentSHA256": "310b5440b607790705ee29285b5103ee6b2cd6ef7f450a9b18dcb52d1aa80540",
+  "memory": {
+    "schemaVersion": 1,
+    "updatedAt": 1794672705189,
+    "brief": {
+      "origin": "London Gatwick",
+      "destination": "Lisbon, Madrid",
+      "startDate": "2027-05-11",
+      "endDate": "2027-05-20",
+      "adults": 3,
+      "children": null,
+      "rooms": 2,
+      "budget": 5250,
+      "currency": "EUR",
+      "interests": [
+        "Alfama food tour"
+      ],
+      "pinnedInterests": [
+        "Alfama food tour"
+      ],
+      "preferences": [],
+      "stops": [
+        {
+          "city": "Lisbon",
+          "checkIn": "2027-05-11"
+        },
+        {
+          "city": "Madrid",
+          "checkIn": "2027-05-15"
+        }
+      ],
+      "roomOccupancies": [
+        2,
+        1
+      ]
+    },
+    "notes": [],
+    "summary": {
+      "complete": true,
+      "selectedOfferIds": [
+        "flight_out:4a41591330d9383d3b97c8",
+        "flight_home:5ab370de9226c2ce6f6c41",
+        "stay_1_1:ef35397dbc54b637c0a13d",
+        "stay_1_2:013d3ba3ccbd39a7b10072",
+        "activity_1:d7732b7ba71c285718bf4d",
+        "stay_2_1:0ef4d60a9a9b056ee2cb7a",
+        "stay_2_2:c8e3b803b2e3e7c33588ba",
+        "transfer_1:25ddebb8eedcc2c6c0c7fa",
+        "airport_arrival:2261f5fad2f471d090d7d7",
+        "airport_departure:ae561b404adc696ea6805d"
+      ],
+      "sourceUrls": [
+        "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+        "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+        "https://www.lishotels.pt/en/baixa/rooms/",
+        "https://www.lishotels.pt/en/baixa/rooms/",
+        "https://treasuresoflisboa.com/",
+        "https://www.hostal-madrid.info/en/rooms/",
+        "https://www.hostal-madrid.info/en/rooms/",
+        "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+        "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+        "https://www.esmadrid.com/en/airport-express-shuttle"
+      ]
+    }
+  },
+  "checks": {
+    "budget5250": true,
+    "datesMay11to20": true,
+    "LisbonFourMadridFiveNights": true,
+    "doubleAndSingleRooms": true,
+    "AlfamaProtected": true,
+    "notCleared": true
+  }
+}
