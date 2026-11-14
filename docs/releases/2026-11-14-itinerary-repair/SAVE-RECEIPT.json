@@ -1,0 +1,11 @@
+{
+  "at": "2026-11-14T15:10:53.303523+00:00",
+  "recordId": "busola-live-itinerary-baseline-20261114",
+  "version": "a71e360cac8cbcf7ca8f80fe74cd462bb6849ff3aabd9d544464fa08de31c53d",
+  "exactReadbackMatches": true,
+  "sha256": "41f86fc66ba3482ed6bac5b0a36e2ca22c2df623c27b63f7615edd1c829dee86",
+  "appCommit": "19a0996",
+  "brainCommit": "39f55e45",
+  "memoryNote": "/Users/atescivitci/.codex/memories/extensions/ad_hoc/notes/2026-11-14-busola-live-itinerary-baseline.md",
+  "logs": "/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/change_log.md"
+}
