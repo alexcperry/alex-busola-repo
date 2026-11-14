@@ -69,6 +69,7 @@ export async function plannerTurn(input:{
    decision=candidate;break;
   } catch(error){
    if(!(error instanceof TravelAIError)||attempt===1)throw error;
+   console.warn(JSON.stringify({event:'busola_intake_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
    const rejectedResponse=error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_shape';
    if(error.code==='model_unavailable'&&!rejectedResponse)throw error;
    decisionFeedback=rejectedResponse?'The previous response was incomplete. Return one complete, short JSON decision.':error.message;

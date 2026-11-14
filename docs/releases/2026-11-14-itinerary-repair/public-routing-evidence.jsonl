@@ -1,0 +1,8 @@
+{"event":"busola_gateway_reply","route":"busola-ai-local-zero-cost","provider":"nvidia","model":"minimaxai/minimax-m3.1-flash","requestId":"38c6e3cb-8558-4182-82a5-95af9d7b75a3","appRequestId":"aa24e0da-5077-4173-9bdd-f4d534055949"}
+{"event":"busola_ai_chat_reply","requestId":"aa24e0da-5077-4173-9bdd-f4d534055949","action":"ask","provider":"nvidia","modelMs":60,"searchStatus":"needs_details"}
+{"event":"busola_gateway_reply","route":"busola-ai-local-zero-cost","provider":"nvidia","model":"minimaxai/minimax-m3.1-flash","requestId":"9ffef481-10f4-4067-a088-d5018835ba94","appRequestId":"7205f169-974e-41eb-8fb9-a3385dd45519"}
+{"event":"busola_gateway_reply","route":"busola-ai-local-zero-cost","provider":"nvidia","model":"minimaxai/minimax-m3.1-flash","requestId":"2e43eebe-d071-4647-897e-260db8139db2","appRequestId":"7205f169-974e-41eb-8fb9-a3385dd45519"}
+{"event":"busola_ai_chat_reply","requestId":"7205f169-974e-41eb-8fb9-a3385dd45519","action":"search","provider":"nvidia","modelMs":53265,"searchStatus":"results"}
+{"event":"busola_gateway_reply","route":"busola-ai-local-zero-cost","provider":"nvidia","model":"minimaxai/minimax-m3.1-flash","requestId":"65949cfc-b01e-4de6-a7b5-03be2e7bded4","appRequestId":"1112d146-309e-47cc-9a80-f50aa45be86d"}
+{"event":"busola_gateway_reply","route":"busola-ai-local-zero-cost","provider":"nvidia","model":"nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","requestId":"7edc44ad-552c-4693-bae6-92f4dc13d537","appRequestId":"1112d146-309e-47cc-9a80-f50aa45be86d"}
+{"event":"busola_ai_chat_reply","requestId":"1112d146-309e-47cc-9a80-f50aa45be86d","action":"revise","provider":"nvidia","modelMs":29947,"searchStatus":"results"}

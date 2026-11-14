@@ -294,3 +294,16 @@ test('a named experience survives an omitted model patch and a later generic kee
  assert.deepEqual(Array.from(second.brief.pinnedInterests),['Alfama food tour']);
  assert.deepEqual(Array.from(second.brief.interests),['Alfama food tour']);
 });
+test('country label cannot discard an explicitly supplied city night split',async()=>{
+ const statement='Three adults. Four nights Lisbon then five nights Madrid. One double and one single room. Budget is €5,500.';
+ const r=await decideTravelTurn({messages:[msg(statement)],signal:signal(),runModel:model({action:'search',briefPatch:{...brief,destination:'Portugal and Spain',origin:'London Gatwick',startDate:'2027-05-11',endDate:'2027-05-20',adults:3,rooms:2,budget:5500,currency:'EUR'},evidence:Object.fromEntries(Object.keys({...brief}).map(k=>[k,statement])),notes:[],reply:'I will check public sources.',reason:'Checking your trip.',keepOfferIds:[]})});
+ assert.deepEqual(JSON.parse(JSON.stringify(r.brief.stops)),[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-15'}]);assert.equal(r.brief.destination,'Lisbon, Madrid');
+});
+test('omitted budget action recovers a literal traveler cut without applying it twice',async()=>{
+ const first='Plan Porto. Budget is €5,500.';const cut='Reduce the total budget by €250 to €5,250. Keep the Alfama food tour.';
+ const saved={brief:{...brief,budget:5500},plan:null};
+ const proposal={action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'I will preserve your tour.',reason:'Keep the requested experience.',keepOfferIds:[]};
+ const r=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:saved,signal:signal(),runModel:model(proposal)});
+ assert.equal(r.brief.budget,5250);assert.equal(r.action,'revise');assert.ok(r.brief.pinnedInterests.includes('Alfama food tour'));
+ const retry=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:{brief:r.brief},signal:signal(),runModel:model(proposal)});assert.equal(retry.brief.budget,5250);
+});

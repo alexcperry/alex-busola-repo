@@ -1,0 +1,24 @@
+{
+  "at": "2026-11-14T15:02:29.298414+00:00",
+  "release": "/Users/atescivitci/cammy/busola-sandboxes/releases/busola-itinerary-repair-20261114",
+  "baseCommit": "b0022f15442d615a02e1dc1307a9e400c15539b7",
+  "buildReceipt": {
+    "version": 1,
+    "buildId": "OpNdK_ejMruif6ZgvELpn",
+    "publicFlags": {
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW": "1",
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE": "1"
+    },
+    "sourceFingerprint": "99c53dfc82b834d12269ee9682db23068237001d9a617705e55f612e7b5d1d9d"
+  },
+  "fileSHA256": {
+    "src/lib/travel-ai-agent.ts": "3d17ebd49182a69acc711aee856a8cd789a35b4e35ba1543f0cef4fdd0f63e32",
+    "src/lib/trip-planner-session.ts": "6ecb4e500ae2b3af2f1a343b5cad5d5fc287b4109cfe36acc59393a19ec5a4ed",
+    "scripts/test-travel-ai-agent.mjs": "9776ac22a922925d24db4324289706a84a4f7f2a2ada3a3b3ded985b0521ca88",
+    "config/omniroute-build-allowlist.json": "96b07758ce6e80fefde917ef959ffde6862e399424bc71d7231596477ed6dff9"
+  },
+  "travelerStatePath": "/Users/atescivitci/cammy/busola-sandboxes/state/busola-public-v32",
+  "inferencePath": "Busola -> Headroom8791 -> OmniRoute20128 automatic selection; no routing/model edits",
+  "rollback": "Restore pre-itinerary-launchagent.plist into original LaunchAgents location, then run ops/svc_restart.sh io.simplesmartai.busola-review-app http://127.0.0.1:3221. Original release and shared state retained unchanged.",
+  "commitPush": "Not performed; release source changes captured by exact hashes and patch."
+}

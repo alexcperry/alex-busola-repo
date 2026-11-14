@@ -1,0 +1,108 @@
+{
+  "passed": true,
+  "publicURL": "https://busola-sandbox.simplesmartai.io",
+  "initialRequestId": "7205f169-974e-41eb-8fb9-a3385dd45519",
+  "revisionRequestId": "1112d146-309e-47cc-9a80-f50aa45be86d",
+  "initialMs": 54784,
+  "revisionMs": 30118,
+  "budgetBefore": 5500,
+  "budgetAfter": 5250,
+  "sourceSearchOnRevisionMs": 0,
+  "components": 10,
+  "subtotal": 1655.77,
+  "remainingBeforeMeals": 3594.23,
+  "prices": "Freshly read published estimates, not date-specific supplier-confirmed quotes",
+  "protectedTour": "Alfama Food Tour (18 tastings)",
+  "links": [
+    {
+      "label": "Outbound flight: London Gatwick \u2192 Lisbon",
+      "totalEUR": 129.24,
+      "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+      "observedAt": "2026-11-14T15:02:06.674Z",
+      "basis": "oneway_per_person",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Return flight: Madrid \u2192 London Gatwick",
+      "totalEUR": 100.53,
+      "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+      "observedAt": "2026-11-14T15:02:06.662Z",
+      "basis": "oneway_per_person",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Lisbon \u00b7 Double room",
+      "totalEUR": 244,
+      "url": "https://www.lishotels.pt/en/baixa/rooms/",
+      "observedAt": "2026-11-14T15:02:06.165Z",
+      "basis": "per_room_night",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Lisbon \u00b7 Single room",
+      "totalEUR": 220,
+      "url": "https://www.lishotels.pt/en/baixa/rooms/",
+      "observedAt": "2026-11-14T15:02:06.132Z",
+      "basis": "per_room_night",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Experience: Lisbon",
+      "totalEUR": 279,
+      "url": "https://treasuresoflisboa.com/",
+      "observedAt": "2026-11-14T15:02:06.282Z",
+      "basis": "per_person",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Madrid \u00b7 Double room",
+      "totalEUR": 340,
+      "url": "https://www.hostal-madrid.info/en/rooms/",
+      "observedAt": "2026-11-14T15:02:06.542Z",
+      "basis": "per_room_night",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Madrid \u00b7 Single room",
+      "totalEUR": 295,
+      "url": "https://www.hostal-madrid.info/en/rooms/",
+      "observedAt": "2026-11-14T15:02:06.538Z",
+      "basis": "per_room_night",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Intercity: Lisbon \u2192 Madrid",
+      "totalEUR": 26.94,
+      "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+      "observedAt": "2026-11-14T15:02:06.758Z",
+      "basis": "transfer_oneway_per_person",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Lisbon airport \u2192 city",
+      "totalEUR": 5.76,
+      "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+      "observedAt": "2026-11-14T15:02:07.191Z",
+      "basis": "transfer_oneway_per_person",
+      "matched": false,
+      "fromPrice": true
+    },
+    {
+      "label": "Madrid city \u2192 airport",
+      "totalEUR": 15.3,
+      "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+      "observedAt": "2026-11-14T15:02:06.780Z",
+      "basis": "transfer_oneway_per_person",
+      "matched": false,
+      "fromPrice": true
+    }
+  ]
+}

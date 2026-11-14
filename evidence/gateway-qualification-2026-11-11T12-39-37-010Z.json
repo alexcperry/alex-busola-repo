@@ -1,0 +1,25 @@
+{
+  "qualifiedAt": "2026-11-11T12:39:37.011Z",
+  "build": "b1f73d08+union-20dbacc02c6a",
+  "route": "busola-ai-local-zero-cost",
+  "comboId": "036cbaa6-7746-4fc8-853c-8fcbf392aa53",
+  "comboVersion": 2,
+  "selectionPolicy": "fit-first-free",
+  "zeroAdditionalCostProviders": [
+    "claude",
+    "codex",
+    "github",
+    "nvidia",
+    "ollama-local"
+  ],
+  "globalFallback": "",
+  "routingOverrides": 0,
+  "modelFreeAutomaticSelection": true,
+  "actualProvider": "nvidia",
+  "actualModel": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+  "upstreamRequestId": "7313d9c5-842e-4aca-9478-b67edaf87de1",
+  "probeElapsedMs": 1955,
+  "probeMaxTokens": 128,
+  "probeReplyMatched": true,
+  "note": "Qualified by an actual loopback gateway call, not by a build-string assumption. No credential value is recorded here."
+}
