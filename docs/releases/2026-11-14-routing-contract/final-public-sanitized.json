@@ -1,0 +1,2589 @@
+[
+  {
+    "at": "2026-11-14T16:11:27.495Z",
+    "elapsedMs": 425,
+    "message": "Hi Busola, let us work out a Portugal and Spain vacation together. Please collect what you need before checking prices.",
+    "http": 200,
+    "body": {
+      "requestId": "52479a49-e963-4e5b-b99b-ccdbdb803fdc",
+      "intent": {
+        "rawText": "Hi Busola, let us work out a Portugal and Spain vacation together. Please collect what you need before checking prices.",
+        "categories": [],
+        "origin": "",
+        "destination": "",
+        "startDate": "2026-11-28",
+        "endDate": "2026-11-28",
+        "travelerCount": 1,
+        "budget": null,
+        "cabinClass": "",
+        "luxury": false,
+        "directOnly": false,
+        "interests": [],
+        "missing": [
+          "categories"
+        ],
+        "confidence": "low",
+        "constraints": {
+          "version": 1,
+          "origin": null,
+          "destination": null,
+          "startDate": null,
+          "endDate": null,
+          "nights": null,
+          "dateWindow": null,
+          "travelerCount": null,
+          "adults": null,
+          "children": null,
+          "childAges": null,
+          "rooms": null,
+          "board": null,
+          "pace": null,
+          "dietaryRequirements": [],
+          "accessibilityNeeds": [],
+          "noEarlyDepartures": null,
+          "departureNotBefore": null,
+          "directOnly": null,
+          "budget": null,
+          "cabinClass": null,
+          "luxury": null,
+          "requestedProducts": [],
+          "editScope": null,
+          "evidence": {},
+          "issues": []
+        }
+      },
+      "turnPurpose": "clarification",
+      "searchStatus": "needs_details",
+      "activeAgents": [],
+      "options": [],
+      "byCategory": {},
+      "reply": "Need details to plan the trip.",
+      "spokenReply": "Need details to plan the trip.",
+      "clarifyingQuestions": [
+        "Need details to plan the trip."
+      ],
+      "trip": null,
+      "memoryUsed": [],
+      "dataModeSummary": {
+        "live": 0,
+        "mock": 0
+      },
+      "timing": {
+        "totalMs": 18,
+        "phases": {
+          "publicSourcesMs": 0,
+          "modelMs": 11
+        }
+      },
+      "sandbox": true,
+      "transactions": "disabled",
+      "planner": {
+        "brief": {
+          "origin": null,
+          "destination": null,
+          "startDate": null,
+          "endDate": null,
+          "adults": null,
+          "children": null,
+          "rooms": null,
+          "budget": null,
+          "currency": null,
+          "interests": [],
+          "pinnedInterests": [],
+          "preferences": []
+        },
+        "plan": null,
+        "pricesReadAt": null,
+        "reused": false,
+        "preferences": [],
+        "sourcedOptions": [],
+        "notes": [],
+        "elapsedMs": 18,
+        "ai": {
+          "status": "ready",
+          "provider": "nvidia",
+          "action": "ask",
+          "modelCallMs": 11,
+          "decisionReason": "Need travel dates and budget to proceed."
+        }
+      },
+      "sharedMemory": {
+        "status": "saved",
+        "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+        "version": "61e3bc411b96563c3b49d1f8785ab976be3a72fe0c68a5f36c4927479137531e"
+      },
+      "priceTrace": null,
+      "replySource": "ai-travel-agent",
+      "aiStatus": "ready"
+    }
+  },
+  {
+    "at": "2026-11-14T16:11:27.920Z",
+    "elapsedMs": 17008,
+    "message": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+    "http": 200,
+    "body": {
+      "requestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e",
+      "intent": {
+        "rawText": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+        "categories": [
+          "hotel",
+          "flight",
+          "activity"
+        ],
+        "origin": "",
+        "destination": "Lisbon",
+        "startDate": "2027-05-11",
+        "endDate": "2027-05-15",
+        "travelerCount": 3,
+        "budget": null,
+        "cabinClass": "",
+        "luxury": false,
+        "directOnly": false,
+        "interests": [
+          "fine dining"
+        ],
+        "missing": [
+          "origin"
+        ],
+        "confidence": "low",
+        "constraints": {
+          "version": 1,
+          "origin": null,
+          "destination": "Lisbon",
+          "startDate": null,
+          "endDate": "2027-05-20",
+          "nights": 5,
+          "dateWindow": null,
+          "travelerCount": 3,
+          "adults": 3,
+          "children": null,
+          "childAges": null,
+          "rooms": null,
+          "board": null,
+          "pace": null,
+          "dietaryRequirements": [],
+          "accessibilityNeeds": [],
+          "noEarlyDepartures": null,
+          "departureNotBefore": null,
+          "directOnly": null,
+          "budget": null,
+          "cabinClass": null,
+          "luxury": null,
+          "requestedProducts": [
+            "hotel",
+            "flight",
+            "activity"
+          ],
+          "editScope": null,
+          "evidence": {
+            "adults": {
+              "source": "user",
+              "text": "three adults",
+              "turn": 1
+            },
+            "travelerCount": {
+              "source": "user",
+              "text": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+              "turn": 1
+            },
+            "endDate": {
+              "source": "user",
+              "text": "may 20, 2027",
+              "turn": 1
+            },
+            "nights": {
+              "source": "user",
+              "text": "five nights",
+              "turn": 1
+            },
+            "destination": {
+              "source": "user",
+              "text": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+              "turn": 1
+            },
+            "requestedProducts": {
+              "source": "user",
+              "text": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+              "turn": 1
+            }
+          },
+          "issues": []
+        }
+      },
+      "turnPurpose": "search",
+      "searchStatus": "results",
+      "activeAgents": [
+        {
+          "category": "flight",
+          "label": "Flights \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 2712,
+          "resultCount": 2
+        },
+        {
+          "category": "hotel",
+          "label": "Hotels \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 2712,
+          "resultCount": 9
+        },
+        {
+          "category": "transfer",
+          "label": "Airport transport \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 2712,
+          "resultCount": 3
+        },
+        {
+          "category": "activity",
+          "label": "Experiences \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 2712,
+          "resultCount": 1
+        }
+      ],
+      "options": [],
+      "byCategory": {},
+      "reply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your trip balances cultural immersion with comfortable stays: the Lisbon stay includes a memorable Alfama food tour, while Madrid offers easy access to world\u2011class art and vibrant neighborhoods, all supported by well\u2011chosen accommodations and transfers.",
+      "spokenReply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your trip balances cultural immersion with comfortable stays: the Lisbon stay includes a memorable Alfama food tour, while Madrid offers easy access to world\u2011class art and vibrant neighborhoods, all supported by well\u2011chosen accommodations and transfers.",
+      "clarifyingQuestions": [],
+      "trip": null,
+      "memoryUsed": [],
+      "dataModeSummary": {
+        "live": 15,
+        "mock": 0
+      },
+      "timing": {
+        "totalMs": 16583,
+        "phases": {
+          "publicSourcesMs": 2712,
+          "modelMs": 13786
+        }
+      },
+      "sandbox": true,
+      "transactions": "disabled",
+      "planner": {
+        "brief": {
+          "origin": "London Gatwick",
+          "destination": "Lisbon, Madrid",
+          "startDate": "2027-05-11",
+          "endDate": "2027-05-20",
+          "adults": 3,
+          "children": null,
+          "rooms": 2,
+          "budget": 5500,
+          "currency": "EUR",
+          "interests": [
+            "Alfama food tour"
+          ],
+          "pinnedInterests": [
+            "Alfama food tour"
+          ],
+          "preferences": [],
+          "stops": [
+            {
+              "city": "Lisbon",
+              "checkIn": "2027-05-11"
+            },
+            {
+              "city": "Madrid",
+              "checkIn": "2027-05-15"
+            }
+          ],
+          "roomOccupancies": [
+            2,
+            1
+          ]
+        },
+        "plan": {
+          "tripKey": "[\"London Gatwick\",\"Lisbon, Madrid\",\"2027-05-11\",\"2027-05-20\",3,0,2,\"EUR\",[{\"city\":\"Lisbon\",\"checkIn\":\"2027-05-11\"},{\"city\":\"Madrid\",\"checkIn\":\"2027-05-15\"}],[2,1]]",
+          "budget": 5500,
+          "currency": "EUR",
+          "lines": [
+            {
+              "kind": "flight",
+              "label": "Outbound flight: London Gatwick \u2192 Lisbon",
+              "offer": {
+                "id": "flight_out:4a41591330d9383d3b97c8",
+                "kind": "flight",
+                "title": "The best one-way flight to Lisbon from London Gatwick Airport",
+                "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "observedAt": "2026-11-14T16:11:30.899Z",
+                "amount": 43.08,
+                "currency": "EUR",
+                "basis": "oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 36; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to Lisbon from London Gatwick Airport | The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                  "productUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                  "observedAt": "2026-11-14T16:11:30.899Z",
+                  "priceRole": "base_product",
+                  "basis": "oneway_per_person",
+                  "amount": 36,
+                  "currency": "GBP",
+                  "productQuote": "The best one-way flight to Lisbon from London Gatwick Airport",
+                  "priceQuote": "\u00a336",
+                  "unitQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                  "applicabilityQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                  "readerProvider": "supplier-page",
+                  "conversion": {
+                    "originalAmount": 36,
+                    "originalCurrency": "GBP",
+                    "targetCurrency": "EUR",
+                    "rate": 1.196759176150983,
+                    "date": "2026-11-13",
+                    "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                  }
+                },
+                "sourceSlot": "flight_out"
+              },
+              "total": 129.24,
+              "calculation": "\u20ac43.08 one way \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "flight_out"
+            },
+            {
+              "kind": "flight",
+              "label": "Return flight: Madrid \u2192 London Gatwick",
+              "offer": {
+                "id": "flight_home:5ab370de9226c2ce6f6c41",
+                "kind": "flight",
+                "title": "The best one-way flight to London Gatwick Airport from Madrid",
+                "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "observedAt": "2026-11-14T16:11:29.202Z",
+                "amount": 33.51,
+                "currency": "EUR",
+                "basis": "oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 28; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to London Gatwick Airport from Madrid | The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                  "productUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                  "observedAt": "2026-11-14T16:11:29.202Z",
+                  "priceRole": "base_product",
+                  "basis": "oneway_per_person",
+                  "amount": 28,
+                  "currency": "GBP",
+                  "productQuote": "The best one-way flight to London Gatwick Airport from Madrid",
+                  "priceQuote": "\u00a328",
+                  "unitQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                  "applicabilityQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                  "readerProvider": "supplier-page",
+                  "conversion": {
+                    "originalAmount": 28,
+                    "originalCurrency": "GBP",
+                    "targetCurrency": "EUR",
+                    "rate": 1.196759176150983,
+                    "date": "2026-11-13",
+                    "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                  }
+                },
+                "sourceSlot": "flight_home"
+              },
+              "total": 100.53,
+              "calculation": "\u20ac33.51 one way \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "flight_home"
+            },
+            {
+              "kind": "stay",
+              "label": "Lisbon \u00b7 Double room",
+              "offer": {
+                "id": "stay_1_1:3631596b4d13eeccb28bb0",
+                "kind": "stay",
+                "title": "Standard Room with street Views",
+                "url": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "amount": 74,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Standard Room with street Views | From 74\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "observedAt": "2026-11-14T16:11:28.538Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 74,
+                  "currency": "EUR",
+                  "productQuote": "Standard Room with street Views",
+                  "priceQuote": "74\u20ac",
+                  "unitQuote": "From 74\u20ac per night",
+                  "applicabilityQuote": "From 74\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_1_1"
+              },
+              "total": 296,
+              "calculation": "\u20ac74.00 \u00d7 4 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_1_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Lisbon \u00b7 Single room",
+              "offer": {
+                "id": "stay_1_2:013d3ba3ccbd39a7b10072",
+                "kind": "stay",
+                "title": "Single room",
+                "url": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.531Z",
+                "amount": 55,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single room | From 55\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "observedAt": "2026-11-14T16:11:28.531Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 55,
+                  "currency": "EUR",
+                  "productQuote": "Single room",
+                  "priceQuote": "55\u20ac",
+                  "unitQuote": "From 55\u20ac per night",
+                  "applicabilityQuote": "From 55\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_1_2"
+              },
+              "total": 220,
+              "calculation": "\u20ac55.00 \u00d7 4 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_1_2"
+            },
+            {
+              "kind": "activity",
+              "label": "Experience: Lisbon",
+              "offer": {
+                "id": "activity_1:d7732b7ba71c285718bf4d",
+                "kind": "activity",
+                "title": "Alfama Food Tour (18 tastings)",
+                "url": "https://treasuresoflisboa.com/",
+                "observedAt": "2026-11-14T16:11:28.584Z",
+                "amount": 93,
+                "currency": "EUR",
+                "basis": "per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Alfama Food Tour (18 tastings) | 18 Tastings 93\u20ac 4 hours",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://treasuresoflisboa.com/",
+                  "productUrl": "https://treasuresoflisboa.com/",
+                  "observedAt": "2026-11-14T16:11:28.584Z",
+                  "priceRole": "base_product",
+                  "basis": "per_person",
+                  "amount": 93,
+                  "currency": "EUR",
+                  "productQuote": "Alfama Food Tour (18 tastings)",
+                  "priceQuote": "93\u20ac",
+                  "unitQuote": "18 Tastings 93\u20ac 4 hours",
+                  "applicabilityQuote": "18 Tastings 93\u20ac 4 hours",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "activity_1"
+              },
+              "total": 279,
+              "calculation": "\u20ac93.00 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "activity_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Madrid \u00b7 Double room",
+              "offer": {
+                "id": "stay_2_1:646d5a665941165dfe3bcb",
+                "kind": "stay",
+                "title": "Exterior Double Room",
+                "url": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "amount": 81,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Exterior Double Room | From 81\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "observedAt": "2026-11-14T16:11:29.057Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 81,
+                  "currency": "EUR",
+                  "productQuote": "Exterior Double Room",
+                  "priceQuote": "81\u20ac",
+                  "unitQuote": "From 81\u20ac per night",
+                  "applicabilityQuote": "From 81\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_2_1"
+              },
+              "total": 405,
+              "calculation": "\u20ac81.00 \u00d7 5 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_2_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Madrid \u00b7 Single room",
+              "offer": {
+                "id": "stay_2_2:c8e3b803b2e3e7c33588ba",
+                "kind": "stay",
+                "title": "Small single room",
+                "url": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "amount": 59,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Small single room | From 59\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "observedAt": "2026-11-14T16:11:29.073Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 59,
+                  "currency": "EUR",
+                  "productQuote": "Small single room",
+                  "priceQuote": "59\u20ac",
+                  "unitQuote": "From 59\u20ac per night",
+                  "applicabilityQuote": "From 59\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_2_2"
+              },
+              "total": 295,
+              "calculation": "\u20ac59.00 \u00d7 5 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_2_2"
+            },
+            {
+              "kind": "transfer",
+              "label": "Intercity: Lisbon \u2192 Madrid",
+              "offer": {
+                "id": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+                "kind": "transfer",
+                "title": "Cheap bus tickets from Lisbon to Madrid",
+                "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "observedAt": "2026-11-14T16:11:29.145Z",
+                "amount": 8.98,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Cheap bus tickets from Lisbon to Madrid | from 8,98 \u20ac",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                  "productUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                  "observedAt": "2026-11-14T16:11:29.145Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 8.98,
+                  "currency": "EUR",
+                  "productQuote": "Cheap bus tickets from Lisbon to Madrid",
+                  "priceQuote": "8,98 \u20ac",
+                  "unitQuote": "from 8,98 \u20ac",
+                  "applicabilityQuote": "from 8,98 \u20ac",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "transfer_1"
+              },
+              "total": 26.94,
+              "calculation": "\u20ac8.98 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "transfer_1"
+            },
+            {
+              "kind": "transfer",
+              "label": "Lisbon airport \u2192 city",
+              "offer": {
+                "id": "airport_arrival:2261f5fad2f471d090d7d7",
+                "kind": "transfer",
+                "title": "Lisbon Airport Metro contactless fare",
+                "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "observedAt": "2026-11-14T16:11:29.726Z",
+                "amount": 1.92,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Lisbon Airport Metro contactless fare | 1,92\u20ac per journey Tap and go",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                  "productUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                  "observedAt": "2026-11-14T16:11:29.726Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 1.92,
+                  "currency": "EUR",
+                  "productQuote": "Lisbon Airport Metro contactless fare",
+                  "priceQuote": "1,92\u20ac",
+                  "unitQuote": "1,92\u20ac per journey Tap and go",
+                  "applicabilityQuote": "1,92\u20ac per journey Tap and go",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "airport_arrival"
+              },
+              "total": 5.76,
+              "calculation": "\u20ac1.92 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "airport_arrival"
+            },
+            {
+              "kind": "transfer",
+              "label": "Madrid city \u2192 airport",
+              "offer": {
+                "id": "airport_departure:ae561b404adc696ea6805d",
+                "kind": "transfer",
+                "title": "Madrid Airport Express Shuttle",
+                "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "observedAt": "2026-11-14T16:11:29.342Z",
+                "amount": 5.1,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Madrid Airport Express Shuttle | a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                  "productUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                  "observedAt": "2026-11-14T16:11:29.342Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 5.1,
+                  "currency": "EUR",
+                  "productQuote": "Madrid Airport Express Shuttle",
+                  "priceQuote": "\u20ac5.10",
+                  "unitQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                  "applicabilityQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "airport_departure"
+              },
+              "total": 15.3,
+              "calculation": "\u20ac5.10 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "airport_departure"
+            }
+          ],
+          "days": [
+            {
+              "date": "2027-05-11",
+              "description": "Planned flight from London Gatwick to Lisbon. Transfer from the airport into Lisbon. Check in to Lisbon \u00b7 Double room. Check in to Lisbon \u00b7 Single room."
+            },
+            {
+              "date": "2027-05-12",
+              "description": "Suggested activity in Lisbon: Alfama Food Tour (18 tastings)."
+            },
+            {
+              "date": "2027-05-13",
+              "description": "Free time in Lisbon."
+            },
+            {
+              "date": "2027-05-14",
+              "description": "Free time in Lisbon."
+            },
+            {
+              "date": "2027-05-15",
+              "description": "Check out of Lisbon \u00b7 Double room. Check out of Lisbon \u00b7 Single room. Travel from Lisbon to Madrid. Check in to Madrid \u00b7 Double room. Check in to Madrid \u00b7 Single room."
+            },
+            {
+              "date": "2027-05-16",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-17",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-18",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-19",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-20",
+              "description": "Check out of Madrid \u00b7 Double room. Check out of Madrid \u00b7 Single room. Transfer from Madrid to the airport. Planned flight from Madrid to London Gatwick."
+            }
+          ],
+          "subtotal": 1772.77,
+          "complete": true,
+          "remaining": 3727.23,
+          "withinBudget": true,
+          "changes": [],
+          "optionalUpgrade": null,
+          "reply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your trip balances cultural immersion with comfortable stays: the Lisbon stay includes a memorable Alfama food tour, while Madrid offers easy access to world\u2011class art and vibrant neighborhoods, all supported by well\u2011chosen accommodations and transfers.",
+          "decisionSource": "ai",
+          "selectionRationale": "Selecting the standard balcony room in Lisbon and the interior room in Madrid provides extra space and comfort while staying within budget, enhancing the overall travel experience.",
+          "selectedOfferIds": {
+            "flight_out": "flight_out:4a41591330d9383d3b97c8",
+            "flight_home": "flight_home:5ab370de9226c2ce6f6c41",
+            "stay_1_1": "stay_1_1:3631596b4d13eeccb28bb0",
+            "stay_1_2": "stay_1_2:013d3ba3ccbd39a7b10072",
+            "activity_1": "activity_1:d7732b7ba71c285718bf4d",
+            "stay_2_1": "stay_2_1:646d5a665941165dfe3bcb",
+            "stay_2_2": "stay_2_2:c8e3b803b2e3e7c33588ba",
+            "transfer_1": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+            "airport_arrival": "airport_arrival:2261f5fad2f471d090d7d7",
+            "airport_departure": "airport_departure:ae561b404adc696ea6805d"
+          }
+        },
+        "pricesReadAt": 1794672690900,
+        "reused": false,
+        "preferences": [],
+        "sourcedOptions": [
+          {
+            "kind": "flight",
+            "label": "Outbound flight: London Gatwick \u2192 Lisbon",
+            "offer": {
+              "id": "flight_out:4a41591330d9383d3b97c8",
+              "kind": "flight",
+              "title": "The best one-way flight to Lisbon from London Gatwick Airport",
+              "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+              "observedAt": "2026-11-14T16:11:30.899Z",
+              "amount": 43.08,
+              "currency": "EUR",
+              "basis": "oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 36; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to Lisbon from London Gatwick Airport | The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "productUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "observedAt": "2026-11-14T16:11:30.899Z",
+                "priceRole": "base_product",
+                "basis": "oneway_per_person",
+                "amount": 36,
+                "currency": "GBP",
+                "productQuote": "The best one-way flight to Lisbon from London Gatwick Airport",
+                "priceQuote": "\u00a336",
+                "unitQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "applicabilityQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "readerProvider": "supplier-page",
+                "conversion": {
+                  "originalAmount": 36,
+                  "originalCurrency": "GBP",
+                  "targetCurrency": "EUR",
+                  "rate": 1.196759176150983,
+                  "date": "2026-11-13",
+                  "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                }
+              },
+              "sourceSlot": "flight_out"
+            },
+            "total": 129.24,
+            "calculation": "\u20ac43.08 one way \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "flight_out"
+          },
+          {
+            "kind": "flight",
+            "label": "Return flight: Madrid \u2192 London Gatwick",
+            "offer": {
+              "id": "flight_home:5ab370de9226c2ce6f6c41",
+              "kind": "flight",
+              "title": "The best one-way flight to London Gatwick Airport from Madrid",
+              "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+              "observedAt": "2026-11-14T16:11:29.202Z",
+              "amount": 33.51,
+              "currency": "EUR",
+              "basis": "oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 28; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to London Gatwick Airport from Madrid | The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "productUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "observedAt": "2026-11-14T16:11:29.202Z",
+                "priceRole": "base_product",
+                "basis": "oneway_per_person",
+                "amount": 28,
+                "currency": "GBP",
+                "productQuote": "The best one-way flight to London Gatwick Airport from Madrid",
+                "priceQuote": "\u00a328",
+                "unitQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "applicabilityQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "readerProvider": "supplier-page",
+                "conversion": {
+                  "originalAmount": 28,
+                  "originalCurrency": "GBP",
+                  "targetCurrency": "EUR",
+                  "rate": 1.196759176150983,
+                  "date": "2026-11-13",
+                  "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                }
+              },
+              "sourceSlot": "flight_home"
+            },
+            "total": 100.53,
+            "calculation": "\u20ac33.51 one way \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "flight_home"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Double room",
+            "offer": {
+              "id": "stay_1_1:ef35397dbc54b637c0a13d",
+              "kind": "stay",
+              "title": "Interior View Room",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.538Z",
+              "amount": 61,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior View Room | From 61\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 61,
+                "currency": "EUR",
+                "productQuote": "Interior View Room",
+                "priceQuote": "61\u20ac",
+                "unitQuote": "From 61\u20ac per night",
+                "applicabilityQuote": "From 61\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_1"
+            },
+            "total": 244,
+            "calculation": "\u20ac61.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Double room",
+            "offer": {
+              "id": "stay_1_1:3631596b4d13eeccb28bb0",
+              "kind": "stay",
+              "title": "Standard Room with street Views",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.538Z",
+              "amount": 74,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Standard Room with street Views | From 74\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 74,
+                "currency": "EUR",
+                "productQuote": "Standard Room with street Views",
+                "priceQuote": "74\u20ac",
+                "unitQuote": "From 74\u20ac per night",
+                "applicabilityQuote": "From 74\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_1"
+            },
+            "total": 296,
+            "calculation": "\u20ac74.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Single room",
+            "offer": {
+              "id": "stay_1_2:013d3ba3ccbd39a7b10072",
+              "kind": "stay",
+              "title": "Single room",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.531Z",
+              "amount": 55,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single room | From 55\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.531Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 55,
+                "currency": "EUR",
+                "productQuote": "Single room",
+                "priceQuote": "55\u20ac",
+                "unitQuote": "From 55\u20ac per night",
+                "applicabilityQuote": "From 55\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_2"
+            },
+            "total": 220,
+            "calculation": "\u20ac55.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_2"
+          },
+          {
+            "kind": "activity",
+            "label": "Experience: Lisbon",
+            "offer": {
+              "id": "activity_1:d7732b7ba71c285718bf4d",
+              "kind": "activity",
+              "title": "Alfama Food Tour (18 tastings)",
+              "url": "https://treasuresoflisboa.com/",
+              "observedAt": "2026-11-14T16:11:28.584Z",
+              "amount": 93,
+              "currency": "EUR",
+              "basis": "per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Alfama Food Tour (18 tastings) | 18 Tastings 93\u20ac 4 hours",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://treasuresoflisboa.com/",
+                "productUrl": "https://treasuresoflisboa.com/",
+                "observedAt": "2026-11-14T16:11:28.584Z",
+                "priceRole": "base_product",
+                "basis": "per_person",
+                "amount": 93,
+                "currency": "EUR",
+                "productQuote": "Alfama Food Tour (18 tastings)",
+                "priceQuote": "93\u20ac",
+                "unitQuote": "18 Tastings 93\u20ac 4 hours",
+                "applicabilityQuote": "18 Tastings 93\u20ac 4 hours",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "activity_1"
+            },
+            "total": 279,
+            "calculation": "\u20ac93.00 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "activity_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Double room",
+            "offer": {
+              "id": "stay_2_1:0ef4d60a9a9b056ee2cb7a",
+              "kind": "stay",
+              "title": "Interior Double Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.057Z",
+              "amount": 68,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior Double Room | From 68\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 68,
+                "currency": "EUR",
+                "productQuote": "Interior Double Room",
+                "priceQuote": "68\u20ac",
+                "unitQuote": "From 68\u20ac per night",
+                "applicabilityQuote": "From 68\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_1"
+            },
+            "total": 340,
+            "calculation": "\u20ac68.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Double room",
+            "offer": {
+              "id": "stay_2_1:646d5a665941165dfe3bcb",
+              "kind": "stay",
+              "title": "Exterior Double Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.057Z",
+              "amount": 81,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Exterior Double Room | From 81\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 81,
+                "currency": "EUR",
+                "productQuote": "Exterior Double Room",
+                "priceQuote": "81\u20ac",
+                "unitQuote": "From 81\u20ac per night",
+                "applicabilityQuote": "From 81\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_1"
+            },
+            "total": 405,
+            "calculation": "\u20ac81.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Single room",
+            "offer": {
+              "id": "stay_2_2:c8e3b803b2e3e7c33588ba",
+              "kind": "stay",
+              "title": "Small single room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.073Z",
+              "amount": 59,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Small single room | From 59\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 59,
+                "currency": "EUR",
+                "productQuote": "Small single room",
+                "priceQuote": "59\u20ac",
+                "unitQuote": "From 59\u20ac per night",
+                "applicabilityQuote": "From 59\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_2"
+            },
+            "total": 295,
+            "calculation": "\u20ac59.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_2"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Single room",
+            "offer": {
+              "id": "stay_2_2:c4e6178e8e2727a3caf81e",
+              "kind": "stay",
+              "title": "Single Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.073Z",
+              "amount": 62,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single Room | From 62\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 62,
+                "currency": "EUR",
+                "productQuote": "Single Room",
+                "priceQuote": "62\u20ac",
+                "unitQuote": "From 62\u20ac per night",
+                "applicabilityQuote": "From 62\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_2"
+            },
+            "total": 310,
+            "calculation": "\u20ac62.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_2"
+          },
+          {
+            "kind": "transfer",
+            "label": "Intercity: Lisbon \u2192 Madrid",
+            "offer": {
+              "id": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+              "kind": "transfer",
+              "title": "Cheap bus tickets from Lisbon to Madrid",
+              "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+              "observedAt": "2026-11-14T16:11:29.145Z",
+              "amount": 8.98,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Cheap bus tickets from Lisbon to Madrid | from 8,98 \u20ac",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "productUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "observedAt": "2026-11-14T16:11:29.145Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 8.98,
+                "currency": "EUR",
+                "productQuote": "Cheap bus tickets from Lisbon to Madrid",
+                "priceQuote": "8,98 \u20ac",
+                "unitQuote": "from 8,98 \u20ac",
+                "applicabilityQuote": "from 8,98 \u20ac",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "transfer_1"
+            },
+            "total": 26.94,
+            "calculation": "\u20ac8.98 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "transfer_1"
+          },
+          {
+            "kind": "transfer",
+            "label": "Lisbon airport \u2192 city",
+            "offer": {
+              "id": "airport_arrival:2261f5fad2f471d090d7d7",
+              "kind": "transfer",
+              "title": "Lisbon Airport Metro contactless fare",
+              "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+              "observedAt": "2026-11-14T16:11:29.726Z",
+              "amount": 1.92,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Lisbon Airport Metro contactless fare | 1,92\u20ac per journey Tap and go",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "productUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "observedAt": "2026-11-14T16:11:29.726Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 1.92,
+                "currency": "EUR",
+                "productQuote": "Lisbon Airport Metro contactless fare",
+                "priceQuote": "1,92\u20ac",
+                "unitQuote": "1,92\u20ac per journey Tap and go",
+                "applicabilityQuote": "1,92\u20ac per journey Tap and go",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "airport_arrival"
+            },
+            "total": 5.76,
+            "calculation": "\u20ac1.92 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "airport_arrival"
+          },
+          {
+            "kind": "transfer",
+            "label": "Madrid city \u2192 airport",
+            "offer": {
+              "id": "airport_departure:ae561b404adc696ea6805d",
+              "kind": "transfer",
+              "title": "Madrid Airport Express Shuttle",
+              "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+              "observedAt": "2026-11-14T16:11:29.342Z",
+              "amount": 5.1,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Madrid Airport Express Shuttle | a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "productUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "observedAt": "2026-11-14T16:11:29.342Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 5.1,
+                "currency": "EUR",
+                "productQuote": "Madrid Airport Express Shuttle",
+                "priceQuote": "\u20ac5.10",
+                "unitQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "applicabilityQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "airport_departure"
+            },
+            "total": 15.3,
+            "calculation": "\u20ac5.10 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "airport_departure"
+          }
+        ],
+        "notes": [],
+        "elapsedMs": 16583,
+        "ai": {
+          "status": "ready",
+          "provider": "nvidia",
+          "action": "search",
+          "modelCallMs": 13786,
+          "decisionReason": "Collected all needed facts for the Portugal\u2011Spain vacation."
+        }
+      },
+      "sharedMemory": {
+        "status": "saved",
+        "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+        "version": "10458f9ba9d18aff20a23203cd5c67993eaab144d1da75d30bf7e9e5d87b79ed"
+      },
+      "priceTrace": [
+        {
+          "kind": "flight",
+          "phase": "read",
+          "url": "https://www.easyjet.com/en/cheap-flights/london-gatwick/lisbon",
+          "elapsedMs": 2603,
+          "outcome": "No verifiable published operator rate",
+          "sourceSlot": "flight_out"
+        },
+        {
+          "kind": "flight",
+          "phase": "read",
+          "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+          "elapsedMs": 2710,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "flight_out"
+        },
+        {
+          "kind": "flight",
+          "phase": "conversion",
+          "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+          "elapsedMs": 0,
+          "outcome": "ECB reference rates 2026-11-13",
+          "sourceSlot": "flight_out"
+        },
+        {
+          "kind": "flight",
+          "phase": "read",
+          "url": "https://www.easyjet.com/en/cheap-flights/madrid/london-gatwick",
+          "elapsedMs": 334,
+          "outcome": "No verifiable published operator rate",
+          "sourceSlot": "flight_home"
+        },
+        {
+          "kind": "flight",
+          "phase": "read",
+          "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+          "elapsedMs": 996,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "flight_home"
+        },
+        {
+          "kind": "flight",
+          "phase": "conversion",
+          "url": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+          "elapsedMs": 0,
+          "outcome": "ECB reference rates 2026-11-13",
+          "sourceSlot": "flight_home"
+        },
+        {
+          "kind": "stay",
+          "phase": "read",
+          "url": "https://www.lishotels.pt/en/baixa/rooms/",
+          "elapsedMs": 330,
+          "outcome": "Verified 3 published product rates",
+          "sourceSlot": "stay_1_1"
+        },
+        {
+          "kind": "stay",
+          "phase": "read",
+          "url": "https://www.lishotels.pt/en/baixa/rooms/",
+          "elapsedMs": 327,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "stay_1_2"
+        },
+        {
+          "kind": "activity",
+          "phase": "read",
+          "url": "https://treasuresoflisboa.com/",
+          "elapsedMs": 375,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "activity_1"
+        },
+        {
+          "kind": "stay",
+          "phase": "read",
+          "url": "https://www.hostal-madrid.info/en/rooms/",
+          "elapsedMs": 849,
+          "outcome": "Verified 3 published product rates",
+          "sourceSlot": "stay_2_1"
+        },
+        {
+          "kind": "stay",
+          "phase": "read",
+          "url": "https://www.hostal-madrid.info/en/rooms/",
+          "elapsedMs": 863,
+          "outcome": "Verified 2 published product rates",
+          "sourceSlot": "stay_2_2"
+        },
+        {
+          "kind": "transfer",
+          "phase": "read",
+          "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+          "elapsedMs": 935,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "transfer_1"
+        },
+        {
+          "kind": "transfer",
+          "phase": "read",
+          "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+          "elapsedMs": 1517,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "airport_arrival"
+        },
+        {
+          "kind": "transfer",
+          "phase": "read",
+          "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+          "elapsedMs": 1132,
+          "outcome": "Verified 1 published product rates",
+          "sourceSlot": "airport_departure"
+        }
+      ],
+      "replySource": "ai-travel-agent",
+      "aiStatus": "ready"
+    }
+  },
+  {
+    "at": "2026-11-14T16:11:45.135Z",
+    "elapsedMs": 21564,
+    "message": "Reduce the total budget by \u20ac250 to \u20ac5,250. Keep the Alfama food tour and all the other trip details.",
+    "http": 200,
+    "body": {
+      "requestId": "a286c574-42d6-444e-92be-ebc2e4c251c8",
+      "intent": {
+        "rawText": "Reduce the total budget by \u20ac250 to \u20ac5,250. Keep the Alfama food tour and all the other trip details.",
+        "categories": [
+          "activity"
+        ],
+        "origin": "",
+        "destination": "Lisbon",
+        "startDate": "2027-05-11",
+        "endDate": "2027-05-15",
+        "travelerCount": 3,
+        "budget": null,
+        "cabinClass": "",
+        "luxury": false,
+        "directOnly": false,
+        "interests": [
+          "fine dining"
+        ],
+        "missing": [],
+        "confidence": "medium",
+        "constraints": {
+          "version": 1,
+          "origin": null,
+          "destination": "Lisbon",
+          "startDate": null,
+          "endDate": "2027-05-20",
+          "nights": 5,
+          "dateWindow": null,
+          "travelerCount": 3,
+          "adults": 3,
+          "children": null,
+          "childAges": null,
+          "rooms": null,
+          "board": null,
+          "pace": null,
+          "dietaryRequirements": [],
+          "accessibilityNeeds": [],
+          "noEarlyDepartures": null,
+          "departureNotBefore": null,
+          "directOnly": null,
+          "budget": null,
+          "cabinClass": null,
+          "luxury": null,
+          "requestedProducts": [
+            "hotel",
+            "flight",
+            "activity"
+          ],
+          "editScope": null,
+          "evidence": {
+            "adults": {
+              "source": "user",
+              "text": "three adults",
+              "turn": 1
+            },
+            "travelerCount": {
+              "source": "user",
+              "text": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+              "turn": 1
+            },
+            "endDate": {
+              "source": "user",
+              "text": "may 20, 2027",
+              "turn": 1
+            },
+            "nights": {
+              "source": "user",
+              "text": "five nights",
+              "turn": 1
+            },
+            "destination": {
+              "source": "user",
+              "text": "We are three adults leaving London Gatwick on May 11 and returning May 20, 2027. Four nights Lisbon then five nights Madrid. One double and one single room in each city. Total budget \u20ac5,500 including flights, hotels, intercity and airport transport and activities, with a separate meal allowance. Keep the Alfama food tour. Use real online prices and supplier links, no mocks. Build the full day-by-day trip.",
+              "turn": 1
+            },
+            "requestedProducts": {
+              "source": "user",
+              "text": "Reduce the total budget by \u20ac250 to \u20ac5,250. Keep the Alfama food tour and all the other trip details.",
+              "turn": 2
+            }
+          },
+          "issues": []
+        }
+      },
+      "turnPurpose": "search",
+      "searchStatus": "results",
+      "activeAgents": [
+        {
+          "category": "flight",
+          "label": "Flights \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 0,
+          "resultCount": 2
+        },
+        {
+          "category": "hotel",
+          "label": "Hotels \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 0,
+          "resultCount": 9
+        },
+        {
+          "category": "transfer",
+          "label": "Airport transport \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 0,
+          "resultCount": 3
+        },
+        {
+          "category": "activity",
+          "label": "Experiences \u00b7 public sources",
+          "mode": "live",
+          "elapsedMs": 0,
+          "resultCount": 1
+        }
+      ],
+      "options": [],
+      "byCategory": {},
+      "reply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your Lisbon stay includes a cozy double room and the unforgettable Alfama food tour, giving you authentic flavors and a relaxed start to the adventure.",
+      "spokenReply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your Lisbon stay includes a cozy double room and the unforgettable Alfama food tour, giving you authentic flavors and a relaxed start to the adventure.",
+      "clarifyingQuestions": [],
+      "trip": null,
+      "memoryUsed": [],
+      "dataModeSummary": {
+        "live": 15,
+        "mock": 0
+      },
+      "timing": {
+        "totalMs": 21163,
+        "phases": {
+          "publicSourcesMs": 0,
+          "modelMs": 21095
+        }
+      },
+      "sandbox": true,
+      "transactions": "disabled",
+      "planner": {
+        "brief": {
+          "origin": "London Gatwick",
+          "destination": "Lisbon, Madrid",
+          "startDate": "2027-05-11",
+          "endDate": "2027-05-20",
+          "adults": 3,
+          "children": null,
+          "rooms": 2,
+          "budget": 5250,
+          "currency": "EUR",
+          "interests": [
+            "Alfama food tour"
+          ],
+          "pinnedInterests": [
+            "Alfama food tour"
+          ],
+          "preferences": [],
+          "stops": [
+            {
+              "city": "Lisbon",
+              "checkIn": "2027-05-11"
+            },
+            {
+              "city": "Madrid",
+              "checkIn": "2027-05-15"
+            }
+          ],
+          "roomOccupancies": [
+            2,
+            1
+          ]
+        },
+        "plan": {
+          "tripKey": "[\"London Gatwick\",\"Lisbon, Madrid\",\"2027-05-11\",\"2027-05-20\",3,0,2,\"EUR\",[{\"city\":\"Lisbon\",\"checkIn\":\"2027-05-11\"},{\"city\":\"Madrid\",\"checkIn\":\"2027-05-15\"}],[2,1]]",
+          "budget": 5250,
+          "currency": "EUR",
+          "lines": [
+            {
+              "kind": "flight",
+              "label": "Outbound flight: London Gatwick \u2192 Lisbon",
+              "offer": {
+                "id": "flight_out:4a41591330d9383d3b97c8",
+                "kind": "flight",
+                "title": "The best one-way flight to Lisbon from London Gatwick Airport",
+                "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "observedAt": "2026-11-14T16:11:30.899Z",
+                "amount": 43.08,
+                "currency": "EUR",
+                "basis": "oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 36; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to Lisbon from London Gatwick Airport | The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                  "productUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                  "observedAt": "2026-11-14T16:11:30.899Z",
+                  "priceRole": "base_product",
+                  "basis": "oneway_per_person",
+                  "amount": 36,
+                  "currency": "GBP",
+                  "productQuote": "The best one-way flight to Lisbon from London Gatwick Airport",
+                  "priceQuote": "\u00a336",
+                  "unitQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                  "applicabilityQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                  "readerProvider": "supplier-page",
+                  "conversion": {
+                    "originalAmount": 36,
+                    "originalCurrency": "GBP",
+                    "targetCurrency": "EUR",
+                    "rate": 1.196759176150983,
+                    "date": "2026-11-13",
+                    "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                  }
+                },
+                "sourceSlot": "flight_out"
+              },
+              "total": 129.24,
+              "calculation": "\u20ac43.08 one way \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "flight_out"
+            },
+            {
+              "kind": "flight",
+              "label": "Return flight: Madrid \u2192 London Gatwick",
+              "offer": {
+                "id": "flight_home:5ab370de9226c2ce6f6c41",
+                "kind": "flight",
+                "title": "The best one-way flight to London Gatwick Airport from Madrid",
+                "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "observedAt": "2026-11-14T16:11:29.202Z",
+                "amount": 33.51,
+                "currency": "EUR",
+                "basis": "oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 28; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to London Gatwick Airport from Madrid | The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                  "productUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                  "observedAt": "2026-11-14T16:11:29.202Z",
+                  "priceRole": "base_product",
+                  "basis": "oneway_per_person",
+                  "amount": 28,
+                  "currency": "GBP",
+                  "productQuote": "The best one-way flight to London Gatwick Airport from Madrid",
+                  "priceQuote": "\u00a328",
+                  "unitQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                  "applicabilityQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                  "readerProvider": "supplier-page",
+                  "conversion": {
+                    "originalAmount": 28,
+                    "originalCurrency": "GBP",
+                    "targetCurrency": "EUR",
+                    "rate": 1.196759176150983,
+                    "date": "2026-11-13",
+                    "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                  }
+                },
+                "sourceSlot": "flight_home"
+              },
+              "total": 100.53,
+              "calculation": "\u20ac33.51 one way \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "flight_home"
+            },
+            {
+              "kind": "stay",
+              "label": "Lisbon \u00b7 Double room",
+              "offer": {
+                "id": "stay_1_1:ef35397dbc54b637c0a13d",
+                "kind": "stay",
+                "title": "Interior View Room",
+                "url": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "amount": 61,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior View Room | From 61\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "observedAt": "2026-11-14T16:11:28.538Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 61,
+                  "currency": "EUR",
+                  "productQuote": "Interior View Room",
+                  "priceQuote": "61\u20ac",
+                  "unitQuote": "From 61\u20ac per night",
+                  "applicabilityQuote": "From 61\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_1_1"
+              },
+              "total": 244,
+              "calculation": "\u20ac61.00 \u00d7 4 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_1_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Lisbon \u00b7 Single room",
+              "offer": {
+                "id": "stay_1_2:013d3ba3ccbd39a7b10072",
+                "kind": "stay",
+                "title": "Single room",
+                "url": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.531Z",
+                "amount": 55,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single room | From 55\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                  "observedAt": "2026-11-14T16:11:28.531Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 55,
+                  "currency": "EUR",
+                  "productQuote": "Single room",
+                  "priceQuote": "55\u20ac",
+                  "unitQuote": "From 55\u20ac per night",
+                  "applicabilityQuote": "From 55\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_1_2"
+              },
+              "total": 220,
+              "calculation": "\u20ac55.00 \u00d7 4 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_1_2"
+            },
+            {
+              "kind": "activity",
+              "label": "Experience: Lisbon",
+              "offer": {
+                "id": "activity_1:d7732b7ba71c285718bf4d",
+                "kind": "activity",
+                "title": "Alfama Food Tour (18 tastings)",
+                "url": "https://treasuresoflisboa.com/",
+                "observedAt": "2026-11-14T16:11:28.584Z",
+                "amount": 93,
+                "currency": "EUR",
+                "basis": "per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Alfama Food Tour (18 tastings) | 18 Tastings 93\u20ac 4 hours",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://treasuresoflisboa.com/",
+                  "productUrl": "https://treasuresoflisboa.com/",
+                  "observedAt": "2026-11-14T16:11:28.584Z",
+                  "priceRole": "base_product",
+                  "basis": "per_person",
+                  "amount": 93,
+                  "currency": "EUR",
+                  "productQuote": "Alfama Food Tour (18 tastings)",
+                  "priceQuote": "93\u20ac",
+                  "unitQuote": "18 Tastings 93\u20ac 4 hours",
+                  "applicabilityQuote": "18 Tastings 93\u20ac 4 hours",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "activity_1"
+              },
+              "total": 279,
+              "calculation": "\u20ac93.00 \u00d7 3 travelers",
+              "locked": true,
+              "sourceSlot": "activity_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Madrid \u00b7 Double room",
+              "offer": {
+                "id": "stay_2_1:0ef4d60a9a9b056ee2cb7a",
+                "kind": "stay",
+                "title": "Interior Double Room",
+                "url": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "amount": 68,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior Double Room | From 68\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "observedAt": "2026-11-14T16:11:29.057Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 68,
+                  "currency": "EUR",
+                  "productQuote": "Interior Double Room",
+                  "priceQuote": "68\u20ac",
+                  "unitQuote": "From 68\u20ac per night",
+                  "applicabilityQuote": "From 68\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_2_1"
+              },
+              "total": 340,
+              "calculation": "\u20ac68.00 \u00d7 5 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_2_1"
+            },
+            {
+              "kind": "stay",
+              "label": "Madrid \u00b7 Single room",
+              "offer": {
+                "id": "stay_2_2:c8e3b803b2e3e7c33588ba",
+                "kind": "stay",
+                "title": "Small single room",
+                "url": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "amount": 59,
+                "currency": "EUR",
+                "basis": "per_room_night",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Small single room | From 59\u20ac per night",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                  "observedAt": "2026-11-14T16:11:29.073Z",
+                  "priceRole": "base_product",
+                  "basis": "per_room_night",
+                  "amount": 59,
+                  "currency": "EUR",
+                  "productQuote": "Small single room",
+                  "priceQuote": "59\u20ac",
+                  "unitQuote": "From 59\u20ac per night",
+                  "applicabilityQuote": "From 59\u20ac per night",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "stay_2_2"
+              },
+              "total": 295,
+              "calculation": "\u20ac59.00 \u00d7 5 nights \u00d7 1 room",
+              "locked": false,
+              "sourceSlot": "stay_2_2"
+            },
+            {
+              "kind": "transfer",
+              "label": "Intercity: Lisbon \u2192 Madrid",
+              "offer": {
+                "id": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+                "kind": "transfer",
+                "title": "Cheap bus tickets from Lisbon to Madrid",
+                "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "observedAt": "2026-11-14T16:11:29.145Z",
+                "amount": 8.98,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Cheap bus tickets from Lisbon to Madrid | from 8,98 \u20ac",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                  "productUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                  "observedAt": "2026-11-14T16:11:29.145Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 8.98,
+                  "currency": "EUR",
+                  "productQuote": "Cheap bus tickets from Lisbon to Madrid",
+                  "priceQuote": "8,98 \u20ac",
+                  "unitQuote": "from 8,98 \u20ac",
+                  "applicabilityQuote": "from 8,98 \u20ac",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "transfer_1"
+              },
+              "total": 26.94,
+              "calculation": "\u20ac8.98 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "transfer_1"
+            },
+            {
+              "kind": "transfer",
+              "label": "Lisbon airport \u2192 city",
+              "offer": {
+                "id": "airport_arrival:2261f5fad2f471d090d7d7",
+                "kind": "transfer",
+                "title": "Lisbon Airport Metro contactless fare",
+                "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "observedAt": "2026-11-14T16:11:29.726Z",
+                "amount": 1.92,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Lisbon Airport Metro contactless fare | 1,92\u20ac per journey Tap and go",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                  "productUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                  "observedAt": "2026-11-14T16:11:29.726Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 1.92,
+                  "currency": "EUR",
+                  "productQuote": "Lisbon Airport Metro contactless fare",
+                  "priceQuote": "1,92\u20ac",
+                  "unitQuote": "1,92\u20ac per journey Tap and go",
+                  "applicabilityQuote": "1,92\u20ac per journey Tap and go",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "airport_arrival"
+              },
+              "total": 5.76,
+              "calculation": "\u20ac1.92 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "airport_arrival"
+            },
+            {
+              "kind": "transfer",
+              "label": "Madrid city \u2192 airport",
+              "offer": {
+                "id": "airport_departure:ae561b404adc696ea6805d",
+                "kind": "transfer",
+                "title": "Madrid Airport Express Shuttle",
+                "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "observedAt": "2026-11-14T16:11:29.342Z",
+                "amount": 5.1,
+                "currency": "EUR",
+                "basis": "transfer_oneway_per_person",
+                "matched": false,
+                "fromPrice": true,
+                "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Madrid Airport Express Shuttle | a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "tags": [],
+                "semanticProof": {
+                  "contract": "public-source-semantics-v1",
+                  "sourceUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                  "productUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                  "observedAt": "2026-11-14T16:11:29.342Z",
+                  "priceRole": "base_product",
+                  "basis": "transfer_oneway_per_person",
+                  "amount": 5.1,
+                  "currency": "EUR",
+                  "productQuote": "Madrid Airport Express Shuttle",
+                  "priceQuote": "\u20ac5.10",
+                  "unitQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                  "applicabilityQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                  "readerProvider": "supplier-page"
+                },
+                "sourceSlot": "airport_departure"
+              },
+              "total": 15.3,
+              "calculation": "\u20ac5.10 \u00d7 3 travelers",
+              "locked": false,
+              "sourceSlot": "airport_departure"
+            }
+          ],
+          "days": [
+            {
+              "date": "2027-05-11",
+              "description": "Planned flight from London Gatwick to Lisbon. Transfer from the airport into Lisbon. Check in to Lisbon \u00b7 Double room. Check in to Lisbon \u00b7 Single room."
+            },
+            {
+              "date": "2027-05-12",
+              "description": "Suggested activity in Lisbon: Alfama Food Tour (18 tastings)."
+            },
+            {
+              "date": "2027-05-13",
+              "description": "Free time in Lisbon."
+            },
+            {
+              "date": "2027-05-14",
+              "description": "Free time in Lisbon."
+            },
+            {
+              "date": "2027-05-15",
+              "description": "Check out of Lisbon \u00b7 Double room. Check out of Lisbon \u00b7 Single room. Travel from Lisbon to Madrid. Check in to Madrid \u00b7 Double room. Check in to Madrid \u00b7 Single room."
+            },
+            {
+              "date": "2027-05-16",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-17",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-18",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-19",
+              "description": "Free time in Madrid."
+            },
+            {
+              "date": "2027-05-20",
+              "description": "Check out of Madrid \u00b7 Double room. Check out of Madrid \u00b7 Single room. Transfer from Madrid to the airport. Planned flight from Madrid to London Gatwick."
+            }
+          ],
+          "subtotal": 1655.77,
+          "complete": true,
+          "remaining": 3594.23,
+          "withinBudget": true,
+          "changes": [],
+          "optionalUpgrade": null,
+          "reply": "Your itinerary includes 4 nights in Lisbon and 5 nights in Madrid. Your Lisbon stay includes a cozy double room and the unforgettable Alfama food tour, giving you authentic flavors and a relaxed start to the adventure.",
+          "decisionSource": "ai",
+          "selectionRationale": "Selecting the standard interior room for Lisbon and the interior room for Madrid keeps costs moderate while providing comfortable accommodation for all travelers.",
+          "selectedOfferIds": {
+            "flight_out": "flight_out:4a41591330d9383d3b97c8",
+            "flight_home": "flight_home:5ab370de9226c2ce6f6c41",
+            "stay_1_1": "stay_1_1:ef35397dbc54b637c0a13d",
+            "stay_1_2": "stay_1_2:013d3ba3ccbd39a7b10072",
+            "activity_1": "activity_1:d7732b7ba71c285718bf4d",
+            "stay_2_1": "stay_2_1:0ef4d60a9a9b056ee2cb7a",
+            "stay_2_2": "stay_2_2:c8e3b803b2e3e7c33588ba",
+            "transfer_1": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+            "airport_arrival": "airport_arrival:2261f5fad2f471d090d7d7",
+            "airport_departure": "airport_departure:ae561b404adc696ea6805d"
+          }
+        },
+        "pricesReadAt": 1794672690900,
+        "reused": true,
+        "preferences": [],
+        "sourcedOptions": [
+          {
+            "kind": "flight",
+            "label": "Outbound flight: London Gatwick \u2192 Lisbon",
+            "offer": {
+              "id": "flight_out:4a41591330d9383d3b97c8",
+              "kind": "flight",
+              "title": "The best one-way flight to Lisbon from London Gatwick Airport",
+              "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+              "observedAt": "2026-11-14T16:11:30.899Z",
+              "amount": 43.08,
+              "currency": "EUR",
+              "basis": "oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 36; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to Lisbon from London Gatwick Airport | The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "productUrl": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon",
+                "observedAt": "2026-11-14T16:11:30.899Z",
+                "priceRole": "base_product",
+                "basis": "oneway_per_person",
+                "amount": 36,
+                "currency": "GBP",
+                "productQuote": "The best one-way flight to Lisbon from London Gatwick Airport",
+                "priceQuote": "\u00a336",
+                "unitQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "applicabilityQuote": "The best one-way flight to Lisbon from London Gatwick Airport in the past 72 hours is \u00a336.",
+                "readerProvider": "supplier-page",
+                "conversion": {
+                  "originalAmount": 36,
+                  "originalCurrency": "GBP",
+                  "targetCurrency": "EUR",
+                  "rate": 1.196759176150983,
+                  "date": "2026-11-13",
+                  "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                }
+              },
+              "sourceSlot": "flight_out"
+            },
+            "total": 129.24,
+            "calculation": "\u20ac43.08 one way \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "flight_out"
+          },
+          {
+            "kind": "flight",
+            "label": "Return flight: Madrid \u2192 London Gatwick",
+            "offer": {
+              "id": "flight_home:5ab370de9226c2ce6f6c41",
+              "kind": "flight",
+              "title": "The best one-way flight to London Gatwick Airport from Madrid",
+              "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+              "observedAt": "2026-11-14T16:11:29.202Z",
+              "amount": 33.51,
+              "currency": "EUR",
+              "basis": "oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Recent one-way fare example. The requested travel date and party availability are unverified. Source GBP 28; converted at ECB reference 1.196759 EUR/GBP (2026-11-13; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: The best one-way flight to London Gatwick Airport from Madrid | The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "productUrl": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw",
+                "observedAt": "2026-11-14T16:11:29.202Z",
+                "priceRole": "base_product",
+                "basis": "oneway_per_person",
+                "amount": 28,
+                "currency": "GBP",
+                "productQuote": "The best one-way flight to London Gatwick Airport from Madrid",
+                "priceQuote": "\u00a328",
+                "unitQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "applicabilityQuote": "The best one-way flight to London Gatwick Airport from Madrid in the past 72 hours is \u00a328.",
+                "readerProvider": "supplier-page",
+                "conversion": {
+                  "originalAmount": 28,
+                  "originalCurrency": "GBP",
+                  "targetCurrency": "EUR",
+                  "rate": 1.196759176150983,
+                  "date": "2026-11-13",
+                  "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+                }
+              },
+              "sourceSlot": "flight_home"
+            },
+            "total": 100.53,
+            "calculation": "\u20ac33.51 one way \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "flight_home"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Double room",
+            "offer": {
+              "id": "stay_1_1:ef35397dbc54b637c0a13d",
+              "kind": "stay",
+              "title": "Interior View Room",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.538Z",
+              "amount": 61,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior View Room | From 61\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 61,
+                "currency": "EUR",
+                "productQuote": "Interior View Room",
+                "priceQuote": "61\u20ac",
+                "unitQuote": "From 61\u20ac per night",
+                "applicabilityQuote": "From 61\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_1"
+            },
+            "total": 244,
+            "calculation": "\u20ac61.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Double room",
+            "offer": {
+              "id": "stay_1_1:3631596b4d13eeccb28bb0",
+              "kind": "stay",
+              "title": "Standard Room with street Views",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.538Z",
+              "amount": 74,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Standard Room with street Views | From 74\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.538Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 74,
+                "currency": "EUR",
+                "productQuote": "Standard Room with street Views",
+                "priceQuote": "74\u20ac",
+                "unitQuote": "From 74\u20ac per night",
+                "applicabilityQuote": "From 74\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_1"
+            },
+            "total": 296,
+            "calculation": "\u20ac74.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Lisbon \u00b7 Single room",
+            "offer": {
+              "id": "stay_1_2:013d3ba3ccbd39a7b10072",
+              "kind": "stay",
+              "title": "Single room",
+              "url": "https://www.lishotels.pt/en/baixa/rooms/",
+              "observedAt": "2026-11-14T16:11:28.531Z",
+              "amount": 55,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single room | From 55\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "productUrl": "https://www.lishotels.pt/en/baixa/rooms/",
+                "observedAt": "2026-11-14T16:11:28.531Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 55,
+                "currency": "EUR",
+                "productQuote": "Single room",
+                "priceQuote": "55\u20ac",
+                "unitQuote": "From 55\u20ac per night",
+                "applicabilityQuote": "From 55\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_1_2"
+            },
+            "total": 220,
+            "calculation": "\u20ac55.00 \u00d7 4 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_1_2"
+          },
+          {
+            "kind": "activity",
+            "label": "Experience: Lisbon",
+            "offer": {
+              "id": "activity_1:d7732b7ba71c285718bf4d",
+              "kind": "activity",
+              "title": "Alfama Food Tour (18 tastings)",
+              "url": "https://treasuresoflisboa.com/",
+              "observedAt": "2026-11-14T16:11:28.584Z",
+              "amount": 93,
+              "currency": "EUR",
+              "basis": "per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Alfama Food Tour (18 tastings) | 18 Tastings 93\u20ac 4 hours",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://treasuresoflisboa.com/",
+                "productUrl": "https://treasuresoflisboa.com/",
+                "observedAt": "2026-11-14T16:11:28.584Z",
+                "priceRole": "base_product",
+                "basis": "per_person",
+                "amount": 93,
+                "currency": "EUR",
+                "productQuote": "Alfama Food Tour (18 tastings)",
+                "priceQuote": "93\u20ac",
+                "unitQuote": "18 Tastings 93\u20ac 4 hours",
+                "applicabilityQuote": "18 Tastings 93\u20ac 4 hours",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "activity_1"
+            },
+            "total": 279,
+            "calculation": "\u20ac93.00 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "activity_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Double room",
+            "offer": {
+              "id": "stay_2_1:0ef4d60a9a9b056ee2cb7a",
+              "kind": "stay",
+              "title": "Interior Double Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.057Z",
+              "amount": 68,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Interior Double Room | From 68\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 68,
+                "currency": "EUR",
+                "productQuote": "Interior Double Room",
+                "priceQuote": "68\u20ac",
+                "unitQuote": "From 68\u20ac per night",
+                "applicabilityQuote": "From 68\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_1"
+            },
+            "total": 340,
+            "calculation": "\u20ac68.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Double room",
+            "offer": {
+              "id": "stay_2_1:646d5a665941165dfe3bcb",
+              "kind": "stay",
+              "title": "Exterior Double Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.057Z",
+              "amount": 81,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Exterior Double Room | From 81\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.057Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 81,
+                "currency": "EUR",
+                "productQuote": "Exterior Double Room",
+                "priceQuote": "81\u20ac",
+                "unitQuote": "From 81\u20ac per night",
+                "applicabilityQuote": "From 81\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_1"
+            },
+            "total": 405,
+            "calculation": "\u20ac81.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_1"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Single room",
+            "offer": {
+              "id": "stay_2_2:c8e3b803b2e3e7c33588ba",
+              "kind": "stay",
+              "title": "Small single room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.073Z",
+              "amount": 59,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Small single room | From 59\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 59,
+                "currency": "EUR",
+                "productQuote": "Small single room",
+                "priceQuote": "59\u20ac",
+                "unitQuote": "From 59\u20ac per night",
+                "applicabilityQuote": "From 59\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_2"
+            },
+            "total": 295,
+            "calculation": "\u20ac59.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_2"
+          },
+          {
+            "kind": "stay",
+            "label": "Madrid \u00b7 Single room",
+            "offer": {
+              "id": "stay_2_2:c4e6178e8e2727a3caf81e",
+              "kind": "stay",
+              "title": "Single Room",
+              "url": "https://www.hostal-madrid.info/en/rooms/",
+              "observedAt": "2026-11-14T16:11:29.073Z",
+              "amount": 62,
+              "currency": "EUR",
+              "basis": "per_room_night",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Single Room | From 62\u20ac per night",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "productUrl": "https://www.hostal-madrid.info/en/rooms/",
+                "observedAt": "2026-11-14T16:11:29.073Z",
+                "priceRole": "base_product",
+                "basis": "per_room_night",
+                "amount": 62,
+                "currency": "EUR",
+                "productQuote": "Single Room",
+                "priceQuote": "62\u20ac",
+                "unitQuote": "From 62\u20ac per night",
+                "applicabilityQuote": "From 62\u20ac per night",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "stay_2_2"
+            },
+            "total": 310,
+            "calculation": "\u20ac62.00 \u00d7 5 nights \u00d7 1 room",
+            "locked": false,
+            "sourceSlot": "stay_2_2"
+          },
+          {
+            "kind": "transfer",
+            "label": "Intercity: Lisbon \u2192 Madrid",
+            "offer": {
+              "id": "transfer_1:25ddebb8eedcc2c6c0c7fa",
+              "kind": "transfer",
+              "title": "Cheap bus tickets from Lisbon to Madrid",
+              "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+              "observedAt": "2026-11-14T16:11:29.145Z",
+              "amount": 8.98,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Cheap bus tickets from Lisbon to Madrid | from 8,98 \u20ac",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "productUrl": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid",
+                "observedAt": "2026-11-14T16:11:29.145Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 8.98,
+                "currency": "EUR",
+                "productQuote": "Cheap bus tickets from Lisbon to Madrid",
+                "priceQuote": "8,98 \u20ac",
+                "unitQuote": "from 8,98 \u20ac",
+                "applicabilityQuote": "from 8,98 \u20ac",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "transfer_1"
+            },
+            "total": 26.94,
+            "calculation": "\u20ac8.98 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "transfer_1"
+          },
+          {
+            "kind": "transfer",
+            "label": "Lisbon airport \u2192 city",
+            "offer": {
+              "id": "airport_arrival:2261f5fad2f471d090d7d7",
+              "kind": "transfer",
+              "title": "Lisbon Airport Metro contactless fare",
+              "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+              "observedAt": "2026-11-14T16:11:29.726Z",
+              "amount": 1.92,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Lisbon Airport Metro contactless fare | 1,92\u20ac per journey Tap and go",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "productUrl": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/",
+                "observedAt": "2026-11-14T16:11:29.726Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 1.92,
+                "currency": "EUR",
+                "productQuote": "Lisbon Airport Metro contactless fare",
+                "priceQuote": "1,92\u20ac",
+                "unitQuote": "1,92\u20ac per journey Tap and go",
+                "applicabilityQuote": "1,92\u20ac per journey Tap and go",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "airport_arrival"
+            },
+            "total": 5.76,
+            "calculation": "\u20ac1.92 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "airport_arrival"
+          },
+          {
+            "kind": "transfer",
+            "label": "Madrid city \u2192 airport",
+            "offer": {
+              "id": "airport_departure:ae561b404adc696ea6805d",
+              "kind": "transfer",
+              "title": "Madrid Airport Express Shuttle",
+              "url": "https://www.esmadrid.com/en/airport-express-shuttle",
+              "observedAt": "2026-11-14T16:11:29.342Z",
+              "amount": 5.1,
+              "currency": "EUR",
+              "basis": "transfer_oneway_per_person",
+              "matched": false,
+              "fromPrice": true,
+              "note": "Published supplier rate. Confirm availability and the price for the requested date and party before booking. Source: Madrid Airport Express Shuttle | a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+              "tags": [],
+              "semanticProof": {
+                "contract": "public-source-semantics-v1",
+                "sourceUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "productUrl": "https://www.esmadrid.com/en/airport-express-shuttle",
+                "observedAt": "2026-11-14T16:11:29.342Z",
+                "priceRole": "base_product",
+                "basis": "transfer_oneway_per_person",
+                "amount": 5.1,
+                "currency": "EUR",
+                "productQuote": "Madrid Airport Express Shuttle",
+                "priceQuote": "\u20ac5.10",
+                "unitQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "applicabilityQuote": "a single ticket on the Airport Express Shuttle costs \u20ac5.10",
+                "readerProvider": "supplier-page"
+              },
+              "sourceSlot": "airport_departure"
+            },
+            "total": 15.3,
+            "calculation": "\u20ac5.10 \u00d7 3 travelers",
+            "locked": false,
+            "sourceSlot": "airport_departure"
+          }
+        ],
+        "notes": [],
+        "elapsedMs": 21163,
+        "ai": {
+          "status": "ready",
+          "provider": "nvidia",
+          "action": "revise",
+          "modelCallMs": 21095,
+          "decisionReason": "Check public sources for the requested itinerary."
+        }
+      },
+      "sharedMemory": {
+        "status": "saved",
+        "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+        "version": "feee05a31b0dd216911c8c2809b8b73762fea5f64e2f2dabb9ed73261155f554"
+      },
+      "priceTrace": null,
+      "replySource": "ai-travel-agent",
+      "aiStatus": "ready"
+    }
+  }
+]

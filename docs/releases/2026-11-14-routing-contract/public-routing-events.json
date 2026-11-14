@@ -1,0 +1,106 @@
+[
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "9cfe607b-3381-41da-bf95-8b953006e9ce",
+    "appRequestId": "52479a49-e963-4e5b-b99b-ccdbdb803fdc"
+  },
+  {
+    "event": "busola_ai_chat_reply",
+    "requestId": "52479a49-e963-4e5b-b99b-ccdbdb803fdc",
+    "action": "ask",
+    "provider": "nvidia",
+    "modelMs": 11,
+    "searchStatus": "needs_details"
+  },
+  {
+    "event": "busola_shared_memory",
+    "requestId": "52479a49-e963-4e5b-b99b-ccdbdb803fdc",
+    "status": "saved",
+    "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+    "version": "61e3bc411b96563c3b49d1f8785ab976be3a72fe0c68a5f36c4927479137531e"
+  },
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "dc8ee39a-22e7-4878-acd2-f27da5c9129e",
+    "appRequestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e"
+  },
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "470608ef-6878-4313-926d-76f803304950",
+    "appRequestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e"
+  },
+  {
+    "event": "busola_ai_selection_rejected",
+    "requestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e",
+    "attempt": 1,
+    "issues": [
+      {
+        "code": "transport_mode_mismatch",
+        "message": "The selected Lisbon to Madrid product is bus transport, not rail. Describe the selected source mode without changing the chosen offer."
+      }
+    ]
+  },
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "e5eebb6b-fd37-4b15-8d0e-32520468f27c",
+    "appRequestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e"
+  },
+  {
+    "event": "busola_ai_chat_reply",
+    "requestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e",
+    "action": "search",
+    "provider": "nvidia",
+    "modelMs": 13786,
+    "searchStatus": "results"
+  },
+  {
+    "event": "busola_shared_memory",
+    "requestId": "de8cc9cc-d0f2-479e-acd8-0d5aad08d17e",
+    "status": "saved",
+    "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+    "version": "10458f9ba9d18aff20a23203cd5c67993eaab144d1da75d30bf7e9e5d87b79ed"
+  },
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "62069c65-cfc9-43f4-a1dd-ace3ee4f967a",
+    "appRequestId": "a286c574-42d6-444e-92be-ebc2e4c251c8"
+  },
+  {
+    "event": "busola_gateway_reply",
+    "route": "busola-ai-local-zero-cost",
+    "provider": "nvidia",
+    "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+    "requestId": "091ba51a-4b07-4f48-a7c3-8e6ebb029cec",
+    "appRequestId": "a286c574-42d6-444e-92be-ebc2e4c251c8"
+  },
+  {
+    "event": "busola_ai_chat_reply",
+    "requestId": "a286c574-42d6-444e-92be-ebc2e4c251c8",
+    "action": "revise",
+    "provider": "nvidia",
+    "modelMs": 21095,
+    "searchStatus": "results"
+  },
+  {
+    "event": "busola_shared_memory",
+    "requestId": "a286c574-42d6-444e-92be-ebc2e4c251c8",
+    "status": "saved",
+    "recordId": "busola:traveler-brief:v1:396bc2a17da040f99999ea3488c4965e6cd9ce9caf45e7940151512a78dd13e9",
+    "version": "feee05a31b0dd216911c8c2809b8b73762fea5f64e2f2dabb9ed73261155f554"
+  }
+]

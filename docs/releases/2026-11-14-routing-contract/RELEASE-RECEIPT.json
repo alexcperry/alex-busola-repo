@@ -1,0 +1,30 @@
+{
+  "at": "2026-11-14T16:12:46.531179+00:00",
+  "release": "/Users/atescivitci/cammy/busola-sandboxes/releases/busola-routing-contract-20261114",
+  "commit": "69513203cf22055eb89859201d182212515d161d",
+  "build": {
+    "version": 1,
+    "buildId": "msGiDvpKH7iZmhHDIwDMa",
+    "publicFlags": {
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW": "1",
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE": "1"
+    },
+    "sourceFingerprint": "e7920fc1259bc0638f433e114fac0fca1faad152dd8b0643e749e0a45ba2fc5a"
+  },
+  "tests": 667,
+  "initialMs": 17008,
+  "revisionMs": 21564,
+  "revisionSearchMs": 0,
+  "all10Sourced": true,
+  "budgetCut": [
+    5500,
+    5250
+  ],
+  "AlfamaProductPreserved": true,
+  "notes": [
+    "Published online estimates; not exact-date confirmed supplier quotes.",
+    "Warm gateway cache observed; not a cold benchmark.",
+    "No shared service restart or model setting change."
+  ],
+  "next": "Complete documentation and source publication; independent final shared-memory readback underway"
+}
