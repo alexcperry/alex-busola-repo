@@ -1,0 +1,37 @@
+{
+  "at": "2026-11-15T03:35:57.997Z",
+  "synthetic": true,
+  "pass": true,
+  "save": {
+    "status": "saved",
+    "recordId": "busola:traveler-profile:v1:3510e6d68d55a2203b7fe59cb2d2b5798ac0cee4d3af335170857739c546cae1",
+    "version": "9dcb23f9dc8df774c67e4c3f651434494c5c6fa4b3ec8517bec1c0a685bea197",
+    "updatedAt": 1794713757652,
+    "exactReadback": true
+  },
+  "read": {
+    "status": "found",
+    "recordId": "busola:traveler-profile:v1:3510e6d68d55a2203b7fe59cb2d2b5798ac0cee4d3af335170857739c546cae1",
+    "version": "9dcb23f9dc8df774c67e4c3f651434494c5c6fa4b3ec8517bec1c0a685bea197",
+    "dietaryPreferenceVerified": true
+  },
+  "stale": {
+    "status": "superseded",
+    "recordId": "busola:traveler-profile:v1:3510e6d68d55a2203b7fe59cb2d2b5798ac0cee4d3af335170857739c546cae1",
+    "version": "9dcb23f9dc8df774c67e4c3f651434494c5c6fa4b3ec8517bec1c0a685bea197",
+    "updatedAt": 1794713757652
+  },
+  "cleared": {
+    "status": "saved",
+    "recordId": "busola:traveler-profile:v1:3510e6d68d55a2203b7fe59cb2d2b5798ac0cee4d3af335170857739c546cae1",
+    "version": "1da38465fdc4bcd0f601d8c88538e9f8ea5746343a0a907a387606fd00b3047c",
+    "updatedAt": 1794713757653,
+    "exactReadback": true
+  },
+  "final": {
+    "status": "not_found",
+    "recordId": "busola:traveler-profile:v1:3510e6d68d55a2203b7fe59cb2d2b5798ac0cee4d3af335170857739c546cae1",
+    "version": "1da38465fdc4bcd0f601d8c88538e9f8ea5746343a0a907a387606fd00b3047c",
+    "updatedAt": 1794713757653
+  }
+}

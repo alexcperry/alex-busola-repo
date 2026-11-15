@@ -1,0 +1,32 @@
+{
+  "at": "2026-11-15T03:44:11.029Z",
+  "profileRecordId": "busola:traveler-profile:v1:c25a3ef5970f8b9b929ae92ad53fffeda8ba85bcf2fb7a4959be8292d377810e",
+  "exactReadbackVersion": "25f9003424a8376521acb05aa9cacd1b21f1b7655b05f60a44ba7878b5a8dbd7",
+  "canonicalProfileUpdateReflected": true,
+  "cuisinePreferences": [
+    "Turkish"
+  ],
+  "audioBytes": 262188,
+  "transcription": {
+    "ok": true,
+    "text": "We are traveling to Lisbon and Madrid with a budget of 5,\n250 euros."
+  },
+  "channels": {
+    "sms": {
+      "configured": true,
+      "serviceHealthy": true,
+      "deliveryVerified": false
+    },
+    "transcription": {
+      "serviceHealthy": true
+    },
+    "speech": {
+      "serviceHealthy": true
+    },
+    "telephony": {
+      "connected": false,
+      "reason": "Busola telephone session adapter is not connected"
+    }
+  },
+  "noCallOrSmsSent": true
+}

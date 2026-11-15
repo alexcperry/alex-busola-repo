@@ -1,0 +1,35 @@
+{
+  "at": "2026-11-15T03:44:51.928635+00:00",
+  "release": "/Users/atescivitci/cammy/busola-sandboxes/releases/busola-one-brain-channels-20261114",
+  "sourceCommit": "9de07b8",
+  "build": {
+    "version": 1,
+    "buildId": "m5K3QWMlMC1U969nJXG3t",
+    "publicFlags": {
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW": "1",
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE": "1"
+    },
+    "sourceFingerprint": "d27571879f4553e453e87360742fcbb09a5f114a5ff1ad270c86a908364bd3fd"
+  },
+  "tests": 695,
+  "phoneProtocolTests": 15,
+  "publicInitialMs": 2651,
+  "publicRevisionMs": 9040,
+  "modelCache": "warm; not cold benchmark",
+  "all10Sourced": true,
+  "budgetCut": [
+    5500,
+    5250
+  ],
+  "tourRetained": true,
+  "oneBrainTripAndProfile": "live exactreadbackverified",
+  "cammyBrowserSpeech": "live public endpointroundtripverified",
+  "cammySms": "configured server sender; no live send/deliveryverified",
+  "telephone": "adapter tested; not activated onCammyline; caller-selectionquestionpending",
+  "sharedServicesChanged": false,
+  "busolaOnlyRestarted": [
+    "review-app",
+    "sandbox-access"
+  ],
+  "rollback": "Restore before-launchagent.plist and before-access-template.caddy via Busola-only svc_restart; keep stable SQLite state"
+}

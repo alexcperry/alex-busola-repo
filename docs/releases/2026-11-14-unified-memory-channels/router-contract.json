@@ -1,0 +1,22 @@
+{
+  "name": "busola-ai-local-zero-cost",
+  "strategy": "auto",
+  "models": [],
+  "config": {
+    "comboTimeoutMs": 65000,
+    "deadlineAwareRouting": true,
+    "explorationRate": 0,
+    "selectionPolicy": "fit-first-free",
+    "localFallbackPolicy": "last",
+    "hostedTrialUsage": "prototype-development",
+    "zeroAdditionalCostProviders": [
+      "claude",
+      "codex",
+      "github",
+      "nvidia",
+      "ollama-local"
+    ],
+    "budgetFallback": "strict",
+    "compatFilterFailOpen": false
+  }
+}

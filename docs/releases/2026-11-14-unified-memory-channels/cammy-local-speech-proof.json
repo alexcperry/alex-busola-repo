@@ -1,0 +1,27 @@
+{
+  "at": "2026-11-15T03:31:36.598Z",
+  "elapsedMs": 1572,
+  "audioBytes": 304172,
+  "transcription": {
+    "ok": true,
+    "text": "We are planning a trip to Lisbon and Madrid. The total\n budget is 5,250 euros."
+  },
+  "services": {
+    "sms": {
+      "configured": true,
+      "serviceHealthy": true,
+      "deliveryVerified": false
+    },
+    "transcription": {
+      "serviceHealthy": true
+    },
+    "speech": {
+      "serviceHealthy": true
+    },
+    "telephony": {
+      "connected": false,
+      "reason": "Busola telephone session adapter is not connected"
+    }
+  },
+  "limits": "Synthetic local speech roundtrip, not physical phone or microphone test; no SMS/call sent"
+}
