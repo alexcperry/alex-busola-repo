@@ -1019,7 +1019,7 @@ export default function Page() {
                 />
               )}
 
-              <CammyDemoChannels onVoiceTurn={handleVoiceTurn} onStop={handleVoiceStop} latestReply={messages.filter(m=>m.role==='assistant').at(-1)?.content??''} />
+              <CammyDemoChannels tripId={conversationScope.current} onVoiceTurn={handleVoiceTurn} onStop={handleVoiceStop} latestReply={messages.filter(m=>m.role==='assistant').at(-1)?.content??''} />
               <section className="bu-card bu-card-meta" aria-label="Sandbox limits">
                 <h2 className="bu-h">Sandbox limits</h2>
                 <ul className="bu-bullets bu-mt-md">
