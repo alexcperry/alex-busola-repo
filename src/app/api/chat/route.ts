@@ -202,7 +202,8 @@ async function respond(request: Request) {
   const requestId = crypto.randomUUID();
   const started = performance.now();
   const sharedMemoryTurnAt = Date.now();
-  const profile = store.getProfile();
+  const profileMemory=process.env.NODE_ENV==='test'?{profile:store.getProfile(),sharedMemory:{status:'local_only'}}:await (await import('@/lib/shared-traveler-profile')).reconcileTravelerProfile(request.signal);
+  const profile=profileMemory.profile;
   const preferences = profile.memoryEnabled ? readPreferences(profile) : null;
   const effectiveProfile = profile.memoryEnabled ? profile : { ...profile, memoryEnabled: false };
 
@@ -222,10 +223,9 @@ async function respond(request: Request) {
         const memoryScope=process.env.NODE_ENV==='test'||!profile.memoryEnabled?undefined:travelerContext?.()?.scope;
         const brain=memoryScope?await import('@/lib/busola-brain-memory.mjs'):null;
         const memoryOptions={tripId:parsed.tripId,signal:workSignal};
-        // SQLite owns working state and prices. One Brain supplies shared facts
-        // only when local planner memory is absent; it never supplies old quotes.
-        const localMemory=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
-        const shared=brain&&memoryScope&&!localMemory?await brain.readSharedBrief(memoryScope,memoryOptions):null;
+        // SQLite owns working checkpoints and prices; One Brain is read each turn
+        // for newer shared facts. It never supplies quotes or itinerary selections.
+        const shared=brain&&memoryScope?await brain.readSharedBrief(memoryScope,memoryOptions):null;
         const memoryClearKey=`shared-memory-clear:${parsed.tripId??'general'}:v1`;
         const clearFloor=memoryScope?Math.max(store.getConversation<{at:number}>(memoryClearKey)?.at??0,store.getConversation<{at:number}>('shared-memory-erased-at:v1')?.at??0):0;
         let sharedMemory:import('@/lib/travel-ai-agent').AITravelMemory|null=shared?.status==='found'&&shared.memory.updatedAt>clearFloor?{brief:shared.memory.brief,notes:shared.memory.notes,plan:null,pricesReadAt:null}:null;
@@ -243,7 +243,7 @@ async function respond(request: Request) {
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,sharedMemory,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
@@ -265,7 +265,7 @@ async function respond(request: Request) {
           if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)await persistShared(retained.view);
           console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
-          return json({requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
+          return json({profileSharedMemory:profileMemory.sharedMemory,requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
         }
         workSignal.throwIfAborted();
         if(planned){
@@ -275,7 +275,7 @@ async function respond(request: Request) {
           if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
           console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
           const sharedMemoryReceipt=await persistShared(planned.state.view);
-          return json({...r,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
+          return json({...r,profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{}),...('diagnostic' in shared?{diagnostic:shared.diagnostic}:{})}:null,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
         }
         return json({error:'The travel request did not produce a response.'},503);
       };

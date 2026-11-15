@@ -28,6 +28,7 @@ import TripWorkspacePanel from '@/components/TripWorkspacePanel';
 import LivingTripControls from '@/components/LivingTripControls';
 import ConciergeSuggestions from '@/components/ConciergeSuggestions';
 import VoiceAvatarPanel from '@/components/VoiceAvatarPanel';
+import CammyDemoChannels from '@/components/CammyDemoChannels';
 import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
 
 type TabKey = 'search' | 'trip' | 'memory' | 'alerts' | 'admin';
@@ -1018,6 +1019,7 @@ export default function Page() {
                 />
               )}
 
+              <CammyDemoChannels onVoiceTurn={handleVoiceTurn} onStop={handleVoiceStop} latestReply={messages.filter(m=>m.role==='assistant').at(-1)?.content??''} />
               <section className="bu-card bu-card-meta" aria-label="Sandbox limits">
                 <h2 className="bu-h">Sandbox limits</h2>
                 <ul className="bu-bullets bu-mt-md">

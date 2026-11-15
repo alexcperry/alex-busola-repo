@@ -195,6 +195,7 @@ function setup({ streaming = false, result = resultFixture(), moduleAvailable = 
     '@/lib/intent': intentModule,
     '@/lib/trip-planner-session': plannerSession,
     '@/lib/busola-brain-memory.mjs': sharedBrain,
+    '@/lib/shared-traveler-profile': {reconcileTravelerProfile:async()=>({profile:{memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled},sharedMemory:{status:'fixture'}})},
     '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
@@ -346,6 +347,7 @@ test('client-supplied assistant history is stripped before the model call to pre
     '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
     '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
     '@/lib/store': { store: { getProfile: () => ({ memoryEnabled: false }), getConfig: () => ({}) } },
+      '@/lib/shared-traveler-profile': {reconcileTravelerProfile:async()=>({profile:{memoryEnabled:false},sharedMemory:{status:'paused'}})},
       '@/lib/orchestrator': { orchestrate: async () => structuredClone(resultFixture()) },
       '@/lib/traveler-memory': { readPreferences: () => null },
       '@/lib/sandbox-request-context.mjs': requestContext,
@@ -668,4 +670,16 @@ test('pausing shared memory during a running turn prevents its later write',asyn
  let enabled=true,writes=0;
  const x=sharedBridgeFixture({memoryEnabled:()=>enabled,sharedBrain:{readSharedBrief:async()=>{enabled=false;return {status:'not_found',recordId:'fixture'};},saveSharedBrief:async()=>{writes++;return {status:'saved',recordId:'fixture',version:'v1'};}}});
  await x.run();assert.equal(writes,0);
+});
+
+
+test('shared facts are read on every enabled turn even with local planner checkpoints',async()=>{
+ let reads=0;const observed=[];
+ const x=sharedBridgeFixture({
+  plannerSession:{loadPlannerState:()=>({token:'existing-local'}),savePlannerState:()=>{},plannerTurn:async input=>{
+   observed.push(input);return {state:{view:{brief:{},preferences:[]}},response:{reply:'Retained',intent:resultFixture().intent,searchStatus:'needs_details'}};
+  }},
+  sharedBrain:{readSharedBrief:async()=>{reads++;return {status:'found',recordId:'fixture',version:'remote-v2',memory:{updatedAt:1234,brief:{destination:'Madrid'},notes:[]}};},saveSharedBrief:async()=>({status:'saved',recordId:'fixture',version:'remote-v3'})}
+ });
+ await x.run();assert.equal(reads,1);assert.equal(observed[0].sharedMemory.brief.destination,'Madrid');assert.equal(observed[0].sharedMemoryUpdatedAt,1234);assert.equal(observed[0].sharedMemoryVersion,'remote-v2');assert.ok(observed[0].turnAt>1234);
 });

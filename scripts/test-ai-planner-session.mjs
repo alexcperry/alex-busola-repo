@@ -290,3 +290,60 @@ test('one explicit itinerary HTTP 404 retries the model with existing sources',a
  assert.equal(calls.length,3);
  assert.equal(result.response.planner.plan.complete,true);
 });
+
+
+test('newer One Brain budget reconciles local facts and reuses sourced offers',async()=>{
+ const report=sourceReport();
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{turnAt:100,runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const result=await plannerTurn(baseInput([user('Please revise using the budget I updated in the other channel.')],{
+  savedState:{...baseline.state,token:'local'},turnAt:300,sharedMemoryUpdatedAt:200,sharedMemoryVersion:'remote-2',
+  sharedMemory:{brief:{...brief,budget:1050},notes:['Keep the vegetarian food tour'],plan:null,pricesReadAt:null},
+  runModel:queueModel([decision('revise'),selection(report,'Seville simpler quiet room')]),
+  readSources:async()=>{throw Error('A shared budget-only edit must reuse the local evidence.');}
+ }));
+ assert.equal(result.state.view.brief.budget,1050);
+ assert.equal(result.state.view.plan.budget,1050);
+ assert.equal(result.state.briefUpdatedAt,300);
+ assert.equal(result.state.sharedMemoryVersion,'remote-2');
+});
+
+test('older One Brain facts never overwrite a newer local accepted turn',async()=>{
+ const report=sourceReport();
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{turnAt:300,runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const result=await plannerTurn(baseInput([user('Why did you choose this hotel?')],{
+  savedState:{...baseline.state,token:'local'},turnAt:400,sharedMemoryUpdatedAt:200,
+  sharedMemory:{brief:{...brief,budget:1050},notes:[],plan:null,pricesReadAt:null},
+  runModel:queueModel([decision('answer',{reply:'The quiet room fits your preference.'})]),
+  readSources:async()=>{throw Error('An answer must not search.');}
+ }));
+ assert.equal(result.state.view.brief.budget,1300);
+});
+
+test('newer One Brain destination invalidates local prices and prior itinerary',async()=>{
+ const report=sourceReport();
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{turnAt:100,runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const result=await plannerTurn(baseInput([user('What else do you need for the new city?')],{
+  savedState:{...baseline.state,token:'local'},turnAt:300,sharedMemoryUpdatedAt:200,
+  sharedMemory:{brief:{...brief,destination:'Vienna'},notes:[],plan:null,pricesReadAt:null},
+  runModel:queueModel([decision('ask',{reply:'Which neighbourhood would you prefer?'})]),
+  readSources:async()=>{throw Error('Gathering preferences must not search.');}
+ }));
+ assert.equal(result.state.view.brief.destination,'Vienna');
+ assert.equal(result.state.view.plan,null);
+ assert.equal(result.state.previousPlan,null);
+ assert.equal(result.state.offers.length,0);
+ assert.equal(result.state.view.pricesReadAt,null);
+});
+
+test('accepted profile preferences reach AI intake, source tools and recommendation without rewriting traveler facts',async()=>{
+ const report=sourceReport(),calls=[],sourceInputs=[];
+ const acceptedPreferences={dietaryRestrictions:['vegetarian'],tripPace:'relaxed'};
+ const result=await plannerTurn(baseInput([user(first),user(details)],{acceptedPreferences,runModel:queueModel([setBriefDecision(),selection(report)],calls),readSources:async input=>{sourceInputs.push(input);return report;}}));
+ const payloads=calls.map(call=>call.map(m=>m.content).join('\n'));
+ assert.ok(payloads[0].includes('acceptedProfilePreferences'));
+ assert.ok(payloads[1].includes('acceptedProfilePreferences'));
+ assert.ok(payloads.every(p=>p.includes('vegetarian')));
+ assert.ok(sourceInputs[0].preferences.includes('dietaryRestrictions: vegetarian'));
+ assert.equal(result.state.view.brief.budget,1300);
+ assert.equal(result.state.view.brief.adults,2);
+});
