@@ -11,6 +11,7 @@ import {
   parseSandboxReply,
   sandboxFailureCode,
   requestSandboxLLM,
+  protectStructuredUserContent,
   COMBO_ID,
   SANDBOX_RUNTIME_PROFILE,
 } from '../src/lib/busola-omniroute.mjs';
@@ -383,4 +384,23 @@ test('runtime authorization reads credentials only, not router build or selectio
  assert.equal(reads,1);
  assert.throws(()=>authorizeGateway({readVault:()=>''}),/gateway_policy/);
  assert.throws(()=>authorizeGateway({readVault:()=>{throw Error('missing');}}),/gateway_policy/);
+});
+
+
+test('structured factual user payloads receive supported byte-preserving Headroom tags without bypassing routing',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const facts='DATA\n'+JSON.stringify({route:'Dublin to Oslo',dates:'March 2 to 9, 2028',rooms:'double and single',literal:'</busola-facts-old><other>unchanged</other>'});
+ const messages=[{role:'system',content:'Travel agent'},{role:'user',content:facts},{role:'assistant',content:'Earlier reply'},{role:'user',content:'Keep the food tour.'}];
+ for(const structured of [false,true]){
+  let wire,headers;
+  await requestSandboxLLM(messages,undefined,{env,...(structured?{jsonSchema:{type:'object'}}:{}),authorize:()=> 'fixture',fetcher:async(_url,options)=>{wire=JSON.parse(options.body);headers=options.headers;return new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]}),{headers:{'x-omniroute-provider':'ollama'}});}});
+  assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(Object.keys(headers).every(k=>!/headroom-(?:mode|bypass)/i.test(k)));
+  assert.equal(wire.messages[2].content,'Earlier reply');
+  for(const index of [1,3]){
+   const actual=wire.messages[index].content,original=messages[index].content;
+   if(structured){const tag=actual.match(/^<([a-z0-9-]+)>\n/)[1];assert.equal(actual,`<${tag}>\n${original}\n</${tag}>`);assert.equal(actual,protectStructuredUserContent(original));}
+   else assert.equal(actual,original);
+  }
+ }
+ assert.equal(protectStructuredUserContent('Alfama €5,250'),protectStructuredUserContent('Alfama €5,250'));
 });

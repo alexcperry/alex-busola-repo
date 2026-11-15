@@ -176,7 +176,7 @@ test('observed online prices reach dialogue with decimals, provenance and limits
   assert.match(system, /Taxes not stated\. Other fees are unverified/);
 });
 
-function setup({ streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, sharedScope, sharedBrain = {}, memoryEnabled = false, memoryRows = new Map(), requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
+function setup({ requestHeaders={},requestFields={},personaVerifier=()=> 'Busola', streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, sharedScope, sharedBrain = {}, memoryEnabled = false, memoryRows = new Map(), requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
   const calls = [];
   const events = [];
   const module = { exports: {} };
@@ -195,6 +195,7 @@ function setup({ streaming = false, result = resultFixture(), moduleAvailable = 
     '@/lib/intent': intentModule,
     '@/lib/trip-planner-session': plannerSession,
     '@/lib/busola-brain-memory.mjs': sharedBrain,
+    '@/lib/trusted-assistant-persona.mjs': {verifiedAssistantPersona:personaVerifier},
     '@/lib/shared-traveler-profile': {reconcileTravelerProfile:async()=>({profile:{memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled},sharedMemory:{status:'fixture'}})},
     '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
@@ -206,7 +207,7 @@ function setup({ streaming = false, result = resultFixture(), moduleAvailable = 
     console: { info(value) { events.push(JSON.parse(value)); }, error(value) { events.push(JSON.parse(value)); } },
   }, { filename: 'actual-busola-chat-route.js' });
   const run = (signal, messages = [{ role: 'user', content: 'Find hotels in Lisbon for four nights' }], conversationToken) => module.exports.POST(new Request('http://127.0.0.1:3221/api/chat', {
-    method: 'POST', headers:streaming?{Accept:'text/event-stream'}:{}, body: JSON.stringify({ messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
+    method: 'POST', headers:{...requestHeaders,...(streaming?{Accept:'text/event-stream'}:{})}, body: JSON.stringify({ ...requestFields,messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
   }));
   return { run, calls, events, clear:()=>module.exports.DELETE(new Request('http://127.0.0.1:3221/api/chat',{method:'DELETE'})) };
 }
@@ -682,4 +683,15 @@ test('shared facts are read on every enabled turn even with local planner checkp
   sharedBrain:{readSharedBrief:async()=>{reads++;return {status:'found',recordId:'fixture',version:'remote-v2',memory:{updatedAt:1234,brief:{destination:'Madrid'},notes:[]}};},saveSharedBrief:async()=>({status:'saved',recordId:'fixture',version:'remote-v3'})}
  });
  await x.run();assert.equal(reads,1);assert.equal(observed[0].sharedMemory.brief.destination,'Madrid');assert.equal(observed[0].sharedMemoryUpdatedAt,1234);assert.equal(observed[0].sharedMemoryVersion,'remote-v2');assert.ok(observed[0].turnAt>1234);
+});
+
+
+test('only server-verified channel persona reaches planner; public body persona is ignored',async()=>{
+ for(const trusted of [false,true]){
+  let seen,purpose;const x=setup({env:{NODE_ENV:'test',NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW:'1'},requestFields:{assistantPersona:'Cammy Busola Travel Agent',channelPurpose:'Help plan Portugal and Spain'},requestHeaders:trusted?{'x-busola-persona':'Cammy Busola Travel Agent'}:{},
+   personaVerifier:(headers,raw)=>{assert.equal(headers.get('x-busola-persona'),'Cammy Busola Travel Agent');assert.ok(raw.includes('messages'));return 'Cammy Busola Travel Agent';},
+   plannerSession:{loadPlannerState:()=>null,savePlannerState:()=>{},plannerTurn:async input=>{seen=input.assistantPersona;purpose=input.channelPurpose;return {state:{view:{}},response:{...resultFixture(),planner:null}};}}
+  });
+  await x.run();assert.equal(seen,trusted?'Cammy Busola Travel Agent':'Busola');assert.equal(purpose,trusted?'Help plan Portugal and Spain':undefined);
+ }
 });

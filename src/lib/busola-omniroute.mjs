@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -156,6 +157,18 @@ export function authorizeGateway({readVault = () => readFileSync(vault, 'utf8')}
   catch { throw new SandboxReplyError('gateway_policy'); }
 }
 
+/** Supported Headroom workflow tags protect factual structured-call user data.
+ * This is not passthrough: normal context processing, caching and central model
+ * selection remain active. A content-derived collision-free tag is cache stable.
+ */
+export function protectStructuredUserContent(content){
+ if(typeof content!=='string')return content;
+ const base='busola-facts-'+createHash('sha256').update(content,'utf8').digest('hex').slice(0,20);
+ let tag=base,index=0;const lower=content.toLowerCase();
+ while(lower.includes('<'+tag)||lower.includes('</'+tag))tag=base+'-'+(++index);
+ return `<${tag}>\n${content}\n</${tag}>`;
+}
+
 export async function requestSandboxLLM(
   messages,
   signal,
@@ -203,7 +216,7 @@ export async function requestSandboxLLM(
       // System content also records the exact central model/connection profile.
       messages: [
         { role: 'system', content: [...messages.filter(m => m.role === 'system').map(m => m.content), SANDBOX_RUNTIME_PROFILE].join('\n\n') },
-        ...messages.filter(m => m.role !== 'system'),
+        ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
       ],
     }),
   })

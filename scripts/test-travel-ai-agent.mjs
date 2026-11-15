@@ -193,7 +193,7 @@ test('compact evidence citations resolve filtered traveler messages and never as
  const value={briefPatch,budgetChange:null,notes:[],keepOfferIds:[],reply:'I will compare the whole trip within {{budget}}.',reason:'The required facts are known.',action:'search'};
  let data,schema;const runModel=async(sent,_signal,options)=>{data=JSON.parse(sent[1].content.slice('DATA\n'.length));schema=options.jsonSchema;return {content:JSON.stringify(value),provider:'offline-indexed-evidence'};};
  const accepted=await decideTravelTurn({messages,signal:signal(),runModel});assert.equal(accepted.brief.budget,1800);assert.equal(accepted.brief.endDate,'2027-03-06');
- assert.deepEqual(Array.from(schema.properties.briefPatch.properties.endDate.properties.evidence.enum),[0,1]);assert.equal(data.travelerHistory.length,2);assert.equal(data.travelerHistory[1].content,details);assert.ok(data.travelerHistory.every(m=>m.role==='user'));assert.equal(data.serverRecordedConversation[1].content,assistantText);
+ assert.deepEqual(Array.from(schema.properties.briefPatch.properties.endDate.properties.evidence.enum),[0,1]);assert.equal(data.travelerHistory.length,2);assert.equal(data.travelerHistory[1].content,details);assert.ok(data.travelerHistory.every(m=>m.role==='user'));assert.equal(data.serverRecordedAssistantReplies[0].content,assistantText);assert.equal(data.serverRecordedAssistantReplies.length,1);assert.equal(data.latestTravelerHistoryIndex,1);
  for(const evidence of [-1,1.5,2,'1',assistantText]){
   await assert.rejects(decideTravelTurn({messages,signal:signal(),runModel:model({...value,briefPatch:{...briefPatch,endDate:{value:facts.endDate,evidence}}})}),e=>e.code==='model_evidence_invalid'&&e.message.includes('evidence index'));
  }
@@ -306,4 +306,50 @@ test('omitted budget action recovers a literal traveler cut without applying it 
  const r=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:saved,signal:signal(),runModel:model(proposal)});
  assert.equal(r.brief.budget,5250);assert.equal(r.action,'revise');assert.ok(r.brief.pinnedInterests.includes('Alfama food tour'));
  const retry=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:{brief:r.brief},signal:signal(),runModel:model(proposal)});assert.equal(retry.brief.budget,5250);
+});
+
+test('explicit absolute budgets accept direct currency syntax without requiring is or of',async()=>{
+ for(const statement of ['Budget €5,250.','Our budget: GBP 4,200.','Budget about USD 6,100.']){
+  const r=await decideTravelTurn({messages:[msg(statement)],signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],reply:'I have kept your budget.',reason:'Remember the supplied budget.',keepOfferIds:[]})});
+  assert.ok(r.brief.budget>0);assert.ok(r.brief.currency);
+ }
+});
+test('obvious multi-fact omission requests AI correction without injecting a scripted trip',async()=>{
+ const cases=[['Dublin','Oslo','2028-03-02','2028-03-09','three',3450],['Toronto','Halifax','2028-07-11','2028-07-18','two',2800],['Melbourne','Perth','2029-01-06','2029-01-12','four',7600]];
+ for(const [origin,destination,start,end,adults,budget] of cases){
+  const text=`Remember this without searching: ${adults} adults from ${origin} to ${destination}, ${start} to ${end}, budget €${budget}. Just confirm.`;
+  await assert.rejects(decideTravelTurn({messages:[msg(text)],signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],reply:'I have remembered it.',reason:'Confirm the details.',keepOfferIds:[]})}),e=>e.code==='model_evidence_invalid'&&/omitted/.test(e.message));
+ }
+});
+test('omission check leaves greetings, hypothetical details and already remembered facts alone',async()=>{
+ const answer={action:'answer',briefPatch:{},notes:[],reply:'Of course.',reason:'Continue the conversation.',keepOfferIds:[]};
+ for(const text of ['Hello','Two adults, please.','As a hypothetical example, three adults from Dublin to Oslo, 2028-03-02 to 2028-03-09.'])assert.equal((await decideTravelTurn({messages:[msg(text)],signal:signal(),runModel:model(answer)})).action,'answer');
+ const r=await decideTravelTurn({messages:[msg('Two adults from Zurich to Porto, 2027-05-14 to 2027-05-17. Just confirm.')],savedState:{brief},signal:signal(),runModel:model(answer)});assert.equal(r.brief.origin,'Zurich');
+});
+
+
+test('leaving and dated-return phrasing cannot silently lose the itinerary scope',async()=>{
+ for(const [origin,first,second,year] of [['Dublin','March 2','March 9',2028],['Toronto','July 11','July 18',2028],['Melbourne','January 6','January 12',2029]]){
+  const text=`We are three adults leaving ${origin} on ${first} and returning ${second}, ${year}. One double and one single room. Budget €5,250. Please remember; no search.`;
+  await assert.rejects(decideTravelTurn({messages:[msg(text)],signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],reply:'Remembered.',reason:'Confirm the saved details.',keepOfferIds:[]})}),e=>e.code==='model_evidence_invalid'&&/origin\/destination, dates/.test(e.message));
+ }
+});
+
+
+test('intake distinguishes already-stored typed facts from repeated evidence text',async()=>{
+ const statement='Two adults from Dublin to Oslo, 2028-03-02 to 2028-03-09. Budget €3,450.';let sent;
+ await assert.rejects(decideTravelTurn({messages:[msg(statement)],signal:signal(),runModel:async messages=>{sent=messages;return {content:JSON.stringify({action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'Remembered.',reason:'Confirm.',keepOfferIds:[]}),provider:'offline'};}}),e=>e.code==='model_evidence_invalid');
+ const data=JSON.parse(sent[1].content.slice('DATA\n'.length));assert.equal(data.savedBrief.origin,null);assert.equal(data.travelerHistory.length,1);assert.equal(data.serverRecordedAssistantReplies.length,0);assert.equal(data.latestTravelerHistoryIndex,0);assert.match(sent[0].content,/savedBrief is the ONLY record/);assert.match(sent[0].content,/never proof it was already saved/);
+});
+
+
+test('complete authorized planning requests cannot be deferred behind confirmation',async()=>{
+ for(const [origin,destination] of [['Dublin','Oslo'],['Toronto','Halifax'],['Melbourne','Perth']])for(const request of ['Build the full day-by-day itinerary.','Please plan our complete trip.','Create a detailed vacation itinerary.','Can you prepare the full trip?','Search now.']){
+  await assert.rejects(decideTravelTurn({messages:[msg(request)],savedState:{brief:{...brief,origin,destination}},signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],reply:'Let me confirm your details before proceeding.',reason:'Confirm.',keepOfferIds:[]})}),e=>e.code==='model_evidence_invalid'&&/confirmation gate/.test(e.message));
+ }
+});
+test('planning action validation preserves negation, conditional requests and genuinely missing facts',async()=>{
+ const answer={action:'ask',briefPatch:{},notes:[],reply:'What would you prefer?',reason:'Clarify the request.',keepOfferIds:[]};
+ for(const request of ['Do not build the trip yet.','Please plan our trip without searching.','If I confirm tomorrow, build the full itinerary.','Before you build the trip, ask me about pace.','How would you plan our trip?','This is a hypothetical example: build the itinerary.'])assert.equal((await decideTravelTurn({messages:[msg(request)],savedState:{brief},signal:signal(),runModel:model(answer)})).action,'ask');
+ assert.equal((await decideTravelTurn({messages:[msg('Build the full itinerary.')],savedState:{brief:{...brief,startDate:null}},signal:signal(),runModel:model(answer)})).action,'ask');
 });

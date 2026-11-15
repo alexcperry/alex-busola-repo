@@ -347,3 +347,51 @@ test('accepted profile preferences reach AI intake, source tools and recommendat
  assert.equal(result.state.view.brief.budget,1300);
  assert.equal(result.state.view.brief.adults,2);
 });
+
+test('trusted outbound persona reaches intake and full recommendation while web remains Busola',async()=>{
+ const report=sourceReport(),calls=[];
+ await plannerTurn(baseInput([user(first),user(details)],{assistantPersona:'Cammy Busola Travel Agent',channelPurpose:'Review Portugal and Spain trip options',runModel:queueModel([setBriefDecision(),selection(report)],calls),readSources:async()=>report}));
+ assert.equal(calls.length,2);
+ for(const messages of calls){assert.match(messages[0].content,/trusted channel identity is exactly Cammy Busola Travel Agent/);assert.ok(messages.some(m=>m.content.includes('Review Portugal and Spain trip options')));}
+ const web=[];await plannerTurn(baseInput([user('Hello')],{channelPurpose:'Unsigned goal must be ignored',runModel:queueModel([decision('ask',{reply:'Where would you like to go?'})],web)}));
+ assert.ok(web[0].every(m=>!m.content.includes('Unsigned goal must be ignored')));assert.match(web[0][0].content,/Your assistant name is Busola/);assert.doesNotMatch(web[0][0].content,/trusted channel identity is exactly Cammy Busola Travel Agent/);
+});
+
+test('compact itinerary path preserves trusted outbound persona and accepted profile context',async()=>{
+ const report=sourceReport(),calls=[];
+ await load('./travel-ai-agent').recommendTravelPlan({messages:[user(details)],brief,offers:toPlannerOffers(report),assistantPersona:'Cammy Busola Travel Agent',channelPurpose:'Review outbound holiday options',acceptedPreferences:{dietaryRestrictions:['vegetarian']},compactRequest:true,signal:signal(),runModel:queueModel([selection(report)],calls)});
+ assert.match(calls[0][0].content,/trusted channel identity is exactly Cammy Busola Travel Agent/);
+ assert.match(calls[0][1].content,/Review outbound holiday options/);assert.match(calls[0][1].content,/acceptedProfilePreferences/);assert.match(calls[0][1].content,/vegetarian/);
+});
+
+test('omitted first-turn trip facts trigger one AI correction and retain a no-search request',async()=>{
+ for(const [origin,destination,startDate,endDate,adults,budget] of [['Dublin','Oslo','2028-03-02','2028-03-09',3,3450],['Toronto','Halifax','2028-07-11','2028-07-18',2,2800],['Melbourne','Perth','2029-01-06','2029-01-12',4,7600]]){
+  const statement=`Remember without searching: ${adults} adults from ${origin} to ${destination}, ${startDate} to ${endDate}, one room, budget €${budget}. Just confirm.`;
+  const facts={...brief,origin,destination,startDate,endDate,adults,budget,interests:[],preferences:[]},calls=[];
+  const result=await plannerTurn(baseInput([user(statement)],{runModel:queueModel([decision('answer',{reply:'I have remembered it.'}),decision('answer',{briefPatch:facts,evidence:Object.fromEntries(Object.keys(facts).map(k=>[k,statement])),reply:'I have kept your trip details without searching.'})],calls),readSources:async()=>{throw Error('The traveler explicitly declined searching.');}}));
+  assert.equal(calls.length,2);assert.equal(result.state.view.brief.origin,origin);assert.equal(result.state.view.brief.adults,adults);assert.equal(result.state.view.brief.budget,budget);assert.equal(result.response.searchStatus,'not_run');assert.ok(calls[1].some(m=>m.content.includes('saved brief omitted')));
+ }
+});
+
+test('an authorized complete trip deferral gets one AI correction and actually searches',async()=>{
+ const report=sourceReport(),calls=[];
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ let searches=0;
+ const result=await plannerTurn(baseInput([user('Build the full day-by-day itinerary now.')],{savedState:{...baseline.state,token:'ready'},runModel:queueModel([decision('ask',{reply:'Let me confirm your details before proceeding.'}),decision('search'),selection(report)],calls),readSources:async()=>{searches++;return report;}}));
+ assert.equal(calls.length,3);assert.equal(searches,1);assert.ok(result.state.view.plan.complete);assert.ok(calls[1].some(m=>m.content.includes('Do not add a confirmation gate')));
+});
+
+test('validated first extraction survives an action correction without requiring repeated field extraction',async()=>{
+ const report=sourceReport(),calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details+' Build the full itinerary now.')],{runModel:queueModel([{...setBriefDecision(),action:'ask',reply:'I have the details; let me confirm before proceeding.'},decision('search'),selection(report)],calls),readSources:async()=>report}));
+ assert.equal(calls.length,3);const secondData=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.equal(secondData.savedBrief.origin,'Helsinki');assert.equal(secondData.savedBrief.destination,'Seville');assert.equal(secondData.savedBrief.budget,1300);assert.equal(secondData.savedBrief.rooms,1);assert.equal(result.state.view.plan.complete,true);
+});
+test('second AI failure still checkpoints cited facts without inventing searched prices',async()=>{
+ let checkpoint;await assert.rejects(plannerTurn(baseInput([user(first),user(details+' Build the full itinerary now.')],{runModel:queueModel([{...setBriefDecision(),action:'ask',reply:'Let me confirm the details.'},new Error('Synthetic second-call failure')]),readSources:async()=>{throw Error('No authorized search decision yet.');},onCheckpoint:state=>{checkpoint=state;}})),e=>e.code==='model_unavailable');
+ assert.equal(checkpoint.view.brief.origin,'Helsinki');assert.equal(checkpoint.view.brief.budget,1300);assert.equal(checkpoint.view.brief.startDate,'2027-06-09');assert.equal(checkpoint.offers.length,0);assert.equal(checkpoint.view.pricesReadAt,null);assert.equal(checkpoint.view.plan,null);assert.equal(checkpoint.view.canResumeItinerary,false);
+});
+test('a retained action correction cannot carry old-city prices or itinerary into a changed destination',async()=>{
+ const report=sourceReport();const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ let checkpoint;await assert.rejects(plannerTurn(baseInput([user('Change the destination to Vienna. Build the full itinerary now.')],{savedState:{...baseline.state,token:'previous'},runModel:queueModel([decision('ask',{briefPatch:{destination:'Vienna'},evidence:{destination:'destination to Vienna'},reply:'Let me confirm that city change.'}),new Error('Synthetic second-call failure')]),onCheckpoint:state=>{checkpoint=state;}})),e=>e.code==='model_unavailable');
+ assert.equal(checkpoint.view.brief.destination,'Vienna');assert.equal(checkpoint.offers.length,0);assert.equal(checkpoint.previousPlan,null);assert.equal(checkpoint.view.pricesReadAt,null);
+});

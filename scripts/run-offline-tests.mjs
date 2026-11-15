@@ -9,6 +9,7 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-harness.mjs',
   'scripts/test-browserbase-page.mjs',
   'scripts/test-busola-brain-memory.mjs',
+  'scripts/test-trusted-assistant-persona.mjs',
   'scripts/test-busola-profile-memory.mjs',
   'scripts/test-shared-traveler-profile.mjs',
   'scripts/test-cammy-demo-channels.mjs',

@@ -1,7 +1,7 @@
 """Isolated, inactive Busola telephone adapter using Cammy's Twilio/speech transport.
 
-No call placement, number purchase, Cammy persona, owner brain, or model client.
-Mount explicitly only after an upstream per-call Busola selection. All reasoning
+Outbound calls originate only from an authenticated Busola server request.
+No number purchase, Cammy owner brain, or independent model client. All reasoning
 continues through Busola /api/chat -> Headroom -> OmniRoute.
 """
 from __future__ import annotations
@@ -37,7 +37,7 @@ def read_transport_secrets(path: Path = DEFAULT_VAULT) -> dict[str, str]:
     """Read only existing Twilio transport keys; never load Cammy identity data."""
     found: dict[str, str] = {}
     for line in path.read_text().splitlines():
-        match = re.fullmatch(r'\s*(?:export\s+)?(TWILIO_ACCOUNT_SID|TWILIO_AUTH_TOKEN)\s*=\s*(.*?)\s*', line)
+        match = re.fullmatch(r'\s*(?:export\s+)?(TWILIO_ACCOUNT_SID|TWILIO_AUTH_TOKEN|TWILIO_PHONE_NUMBER|TWILIO_NUMBER_LOCAL|ADMIN_TOKEN)\s*=\s*(.*?)\s*', line)
         if match:
             key, value = match.groups()
             if key in found:
@@ -55,6 +55,8 @@ class PhoneConfig:
     prefix: str = '/busola/phone'
     speech_root: Path = DEFAULT_SPEECH_ROOT
     max_call_seconds: int = 1800
+    outbound_token: str = ''
+    from_number: str = ''
 
     def __post_init__(self):
         public = urlsplit(self.public_origin)
@@ -140,7 +142,13 @@ def decode_chat(raw: bytes, content_type: str) -> dict:
 
 class BusolaConversation:
     """A single call's browser-equivalent cookie and accepted-conversation ledger."""
-    def __init__(self, url: str, *, client=None, session_cookie: str | None = None):
+    def __init__(self, url: str, *, client=None, session_cookie: str | None = None, persona_key: str = '', purpose: str = '', trip_id: str | None = None):
+        if not isinstance(purpose,str) or len(purpose)>600: raise ValueError('Invalid call purpose')
+        if trip_id is not None and (not isinstance(trip_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',trip_id)): raise ValueError('Invalid trip binding')
+        self.trip_id=trip_id
+        self.purpose=purpose
+        self.persona_key = persona_key
+        self.bootstrapped = session_cookie is None
         self.url = url.rstrip('/')
         self.client = client or httpx.AsyncClient(timeout=httpx.Timeout(270, connect=3), trust_env=False, follow_redirects=False)
         self.owns_client = client is None
@@ -152,10 +160,25 @@ class BusolaConversation:
         self.closed = False
         self.lock = asyncio.Lock()
 
+    async def bootstrap(self):
+        if self.bootstrapped: return
+        response=await self.client.get(self.url+'/api/chat'+('?tripId='+self.trip_id if self.trip_id else ''),headers={'Origin':self.url,'Cookie':'busola_session='+self.cookie,'Accept':'application/json'})
+        if response.status_code != 200: raise RuntimeError('Busola conversation restore failed')
+        data=response.json()
+        if data is not None:
+            messages=data.get('messages') or data.get('acceptedMessages') or []
+            token=data.get('conversationToken')
+            if not isinstance(messages,list) or len(messages)>78 or any(not isinstance(m,dict) or m.get('role') not in {'user','assistant'} or not isinstance(m.get('content'),str) for m in messages) or not isinstance(token,str) or not COOKIE_RE.fullmatch(token):
+                raise ValueError('Invalid restored Busola conversation')
+            self.messages=[{'role':m['role'],'content':m['content']} for m in messages]
+            self.token=token
+        self.bootstrapped=True
+
     async def ask(self, text: str) -> str:
         if self.closed or not isinstance(text, str) or not text.strip() or len(text) > 4000:
             raise ValueError('Invalid telephone turn')
         async with self.lock:
+            await self.bootstrap()
             proposed = [*self.messages, {'role': 'user', 'content': text.strip()}]
             if len(proposed) > 79:
                 raise ValueError('Conversation requires a new session')
@@ -163,9 +186,16 @@ class BusolaConversation:
             if self.cookie:
                 headers['Cookie'] = 'busola_session=' + self.cookie
             body = {'plannerMode': 'guided', 'messages': proposed}
+            if self.trip_id: body['tripId']=self.trip_id
+            if self.purpose and self.persona_key: body['channelPurpose']=self.purpose
             if self.token:
                 body['conversationToken'] = self.token
-            response = await self.client.post(self.url+'/api/chat', headers=headers, json=body)
+            raw=json.dumps(body,separators=(',',':'),ensure_ascii=False)
+            if self.persona_key:
+                stamp=str(int(time.time()*1000)); persona='Cammy Busola Travel Agent'
+                signed='busola-persona-v1\n'+stamp+'\n'+persona+'\n'+headers.get('Cookie','')+'\n'+raw
+                headers.update({'x-busola-persona':persona,'x-busola-persona-at':stamp,'x-busola-persona-signature':hmac.new(self.persona_key.encode(),signed.encode(),hashlib.sha256).hexdigest()})
+            response = await self.client.post(self.url+'/api/chat', headers=headers, content=raw.encode())
             if response.status_code != 200:
                 raise RuntimeError('Busola did not accept this turn')
             result = decode_chat(response.content, response.headers.get('content-type', ''))
@@ -213,7 +243,9 @@ def load_speech(root: Path):
     return speech.SpeechClient(), services.LocalWhisperSTT, services.LocalKokoroTTS
 
 
-async def run_pipecat_call(ws, call_sid, stream_sid, config: PhoneConfig, *, session_cookie: str | None = None):
+async def run_pipecat_call(ws, call_sid, stream_sid, config: PhoneConfig, *, session_cookie: str | None = None, purpose: str = '', trip_id: str | None = None):
+    from pipecat.processors.audio.vad_processor import VADProcessor
+    from pipecat.audio.vad.silero import SileroVADAnalyzer
     from pipecat.frames.frames import TranscriptionFrame, LLMFullResponseStartFrame, LLMFullResponseEndFrame, LLMTextFrame, TTSSpeakFrame
     from pipecat.processors.frame_processor import FrameProcessor
     from pipecat.pipeline.pipeline import Pipeline
@@ -221,8 +253,10 @@ async def run_pipecat_call(ws, call_sid, stream_sid, config: PhoneConfig, *, ses
     from pipecat.pipeline.runner import PipelineRunner
     from pipecat.serializers.twilio import TwilioFrameSerializer
     from pipecat.transports.websocket.fastapi import FastAPIWebsocketTransport, FastAPIWebsocketParams
+    if not session_cookie or not config.outbound_token:
+        raise ValueError('Trusted traveler and persona binding required')
     speech, STT, TTS = load_speech(config.speech_root)
-    conversation = BusolaConversation(config.busola_url, session_cookie=session_cookie)
+    conversation = BusolaConversation(config.busola_url, session_cookie=session_cookie, persona_key=config.outbound_token, purpose=purpose, trip_id=trip_id)
 
     class BusolaReply(FrameProcessor):
         async def process_frame(self, frame, direction):
@@ -242,11 +276,11 @@ async def run_pipecat_call(ws, call_sid, stream_sid, config: PhoneConfig, *, ses
 
     serializer = TwilioFrameSerializer(stream_sid=stream_sid, params=TwilioFrameSerializer.InputParams(auto_hang_up=False))
     transport = FastAPIWebsocketTransport(websocket=ws, params=FastAPIWebsocketParams(audio_in_enabled=True, audio_out_enabled=True, add_wav_header=False, serializer=serializer))
-    task = PipelineTask(Pipeline([transport.input(), STT(speech), BusolaReply(), TTS(speech), transport.output()]), params=PipelineParams(allow_interruptions=True, audio_in_sample_rate=16000, audio_out_sample_rate=24000), cancel_on_idle_timeout=False)
+    task = PipelineTask(Pipeline([transport.input(), VADProcessor(vad_analyzer=SileroVADAnalyzer()), STT(speech), BusolaReply(), TTS(speech), transport.output()]), params=PipelineParams(allow_interruptions=True, audio_in_sample_rate=16000, audio_out_sample_rate=24000), cancel_on_idle_timeout=False)
 
     @transport.event_handler('on_client_connected')
     async def connected(*args):
-        await task.queue_frames([TTSSpeakFrame('Hello, this is Busola, your travel assistant. What trip would you like to plan?')])
+        await task.queue_frames([TTSSpeakFrame('Hi, this is Cammy, your Busola travel agent. I’m calling about your travel plans. Is now a good time to talk?')])
 
     @transport.event_handler('on_client_disconnected')
     async def disconnected(*args):
@@ -259,11 +293,54 @@ async def run_pipecat_call(ws, call_sid, stream_sid, config: PhoneConfig, *, ses
         await conversation.close()
 
 
-def install_routes(app: FastAPI, config: PhoneConfig, *, run_call=run_pipecat_call, tickets=None):
+def install_routes(app: FastAPI, config: PhoneConfig, *, run_call=run_pipecat_call, tickets=None, outbound_client=None):
     tickets = tickets or StreamTickets()
+    contexts = {}
 
-    @app.post(config.prefix+'/entry')
-    async def entry(request: Request):
+    @app.get(config.prefix+'/health')
+    async def health():
+        ready=bool(config.outbound_token and re.fullmatch(r'\+[1-9][0-9]{7,14}',config.from_number))
+        return {'ready':ready,'numberConfigured':bool(re.fullmatch(r'\+[1-9][0-9]{7,14}',config.from_number)),'persona':'Cammy Busola Travel Agent'}
+
+    @app.post(config.prefix+'/outbound')
+    async def outbound(request: Request):
+        # Loopback server-to-server only; never forward this token to a browser.
+        if request.client.host not in {'127.0.0.1', '::1', 'testclient'} or not config.outbound_token or not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer '+config.outbound_token):
+            return Response(status_code=403)
+        try:
+            raw = await request.body()
+            if len(raw) > 8192: raise ValueError()
+            body = json.loads(raw)
+            to = body['to']; cookie = body['sessionCookie']; purpose = body.get('purpose', ''); trip_id=body.get('tripId')
+            if trip_id is not None and (not isinstance(trip_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,120}',trip_id)): raise ValueError()
+            if to == config.from_number or body.get('origin','busola-sandbox') != 'busola-sandbox' or body.get('persona','Cammy Busola Travel Agent') != 'Cammy Busola Travel Agent' or not isinstance(to,str) or not re.fullmatch(r'\+[1-9][0-9]{7,14}',to) or not COOKIE_RE.fullmatch(cookie) or not isinstance(purpose,str) or len(purpose)>600 or not re.fullmatch(r'\+[1-9][0-9]{7,14}',config.from_number): raise ValueError()
+        except (ValueError,TypeError,KeyError):
+            return Response(status_code=400)
+        now=time.time()
+        for key in list(contexts):
+            if contexts[key]['expires'] < now: del contexts[key]
+        if len(contexts)>=100: return Response(status_code=503)
+        context=secrets.token_urlsafe(32)
+        row={'cookie':cookie,'purpose':purpose,'tripId':trip_id,'to':to,'expires':now+300,'call':None}
+        contexts[context]=row
+        client=outbound_client or httpx.AsyncClient(timeout=15,trust_env=False,follow_redirects=False)
+        try:
+            response=await client.post('https://api.twilio.com/2010-04-01/Accounts/'+config.account_sid+'/Calls.json',auth=(config.account_sid,config.auth_token),data={'To':to,'From':config.from_number,'Url':config.entry_url+'/'+context,'Method':'POST','TimeLimit':str(config.max_call_seconds)})
+            if response.status_code!=201: raise RuntimeError()
+            sid=response.json().get('sid','')
+            if not CALL_RE.fullmatch(sid): raise RuntimeError()
+            if row['call'] is not None and row['call'] != sid: raise RuntimeError()
+            row['call']=sid
+            return {'callSid':sid,'persona':'Cammy Busola Travel Agent','origin':'busola-sandbox','status':'queued'}
+        except Exception:
+            # Unknown carrier acceptance is never retried automatically.
+            return Response(status_code=502)
+        finally:
+            if outbound_client is None: await client.aclose()
+
+
+    @app.post(config.prefix+'/entry/{context_id}')
+    async def entry(request: Request, context_id: str):
         raw = await request.body()
         if len(raw) > 16384 or request.url.query or 'application/x-www-form-urlencoded' not in request.headers.get('content-type', ''):
             return Response(status_code=403)
@@ -271,13 +348,20 @@ def install_routes(app: FastAPI, config: PhoneConfig, *, run_call=run_pipecat_ca
             form = parse_qs(raw.decode(), keep_blank_values=True, strict_parsing=True)
         except (ValueError, UnicodeError):
             return Response(status_code=403)
-        if not verified_signature(config.auth_token, config.entry_url, request.headers.get('x-twilio-signature', ''), form):
+        if not verified_signature(config.auth_token, config.entry_url+'/'+context_id, request.headers.get('x-twilio-signature', ''), form):
             return Response(status_code=403)
         account = form.get('AccountSid', [''])[0]; call = form.get('CallSid', [''])[0]
+        context = contexts.get(context_id)
+        if not context or context['expires'] < time.time() or context.get('consumed') or context['to'] != form.get('To',[''])[0] or (context['call'] and context['call'] != call):
+            return Response(status_code=403)
         if account != config.account_sid or not CALL_RE.fullmatch(call):
             return Response(status_code=403)
         try:
             ticket = tickets.issue(call, account)
+            context['call']=call
+            context['consumed']=True
+            tickets.rows[ticket]['context']=context
+            del contexts[context_id]
         except ValueError:
             return Response(status_code=503)
         root = Element('Response'); connect = SubElement(root, 'Connect'); stream = SubElement(connect, 'Stream', url=config.ws_url)
@@ -308,11 +392,11 @@ def install_routes(app: FastAPI, config: PhoneConfig, *, run_call=run_pipecat_ca
             start = data['start']; call = start['callSid']; stream = start['streamSid']; account = start['accountSid']
             if not CALL_RE.fullmatch(call) or not STREAM_RE.fullmatch(stream):
                 raise ValueError('Invalid stream identity')
-            tickets.consume(start.get('customParameters', {}).get('ticket', ''), call, account)
+            binding = tickets.consume(start.get('customParameters', {}).get('ticket', ''), call, account)['context']
         except Exception:
             await ws.close(code=1008); return
         try:
-            await run_call(ws, call, stream, config)
+            await run_call(ws, call, stream, config, session_cookie=binding['cookie'], purpose=binding['purpose'],**({'trip_id':binding['tripId']} if binding.get('tripId') else {}))
         finally:
             try:
                 await ws.close()
@@ -324,7 +408,7 @@ def install_routes(app: FastAPI, config: PhoneConfig, *, run_call=run_pipecat_ca
 def create_app(config: PhoneConfig | None = None, *, run_call=run_pipecat_call):
     if config is None:
         keys = read_transport_secrets()
-        config = PhoneConfig(public_origin=os.environ['BUSOLA_PHONE_PUBLIC_ORIGIN'], auth_token=keys.get('TWILIO_AUTH_TOKEN', ''), account_sid=keys.get('TWILIO_ACCOUNT_SID', ''), busola_url=os.environ.get('BUSOLA_PHONE_APP_URL', 'http://127.0.0.1:3221'), prefix=os.environ.get('BUSOLA_PHONE_PREFIX', '/busola/phone'), speech_root=Path(os.environ.get('BUSOLA_PHONE_SPEECH_ROOT', str(DEFAULT_SPEECH_ROOT))))
+        config = PhoneConfig(public_origin=os.environ['BUSOLA_PHONE_PUBLIC_ORIGIN'], auth_token=keys.get('TWILIO_AUTH_TOKEN', ''), account_sid=keys.get('TWILIO_ACCOUNT_SID', ''), busola_url=os.environ.get('BUSOLA_PHONE_APP_URL', 'http://127.0.0.1:3221'), prefix=os.environ.get('BUSOLA_PHONE_PREFIX', '/busola/phone'), speech_root=Path(os.environ.get('BUSOLA_PHONE_SPEECH_ROOT', str(DEFAULT_SPEECH_ROOT))), outbound_token=keys.get('ADMIN_TOKEN',''), from_number=keys.get('TWILIO_NUMBER_LOCAL',''))
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     install_routes(app, config, run_call=run_call)
     return app
@@ -333,4 +417,4 @@ def create_app(config: PhoneConfig | None = None, *, run_call=run_pipecat_call):
 if __name__ == '__main__':
     import uvicorn
     # This standalone launcher is not a Twilio number configuration or cutover.
-    uvicorn.run(create_app(), host='127.0.0.1', port=int(os.environ.get('BUSOLA_PHONE_PORT', '7465')))
+    uvicorn.run(create_app(), host='127.0.0.1', port=int(os.environ.get('BUSOLA_PHONE_PORT', '7465')), access_log=False)

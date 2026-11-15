@@ -184,8 +184,10 @@ async function respond(request: Request) {
   if (!allowedOrigin(request.headers.get('origin'), process.env)) return json({ error: 'Cross-origin requests are blocked.' }, 403);
 
   let body: unknown;
+  let rawBody='';
   try {
     const raw = await request.text();
+    rawBody=raw;
     if (raw.length > 300000) return json({ error: 'Request too large.' }, 413);
     body = JSON.parse(raw);
   } catch {
@@ -193,7 +195,9 @@ async function respond(request: Request) {
   }
   if (!validConversation(body)) return json({ error: 'Send a conversation ending with a user message.' }, 400);
 
-  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean };
+  const assistantPersona=request.headers.has('x-busola-persona')?(await import('@/lib/trusted-assistant-persona.mjs')).verifiedAssistantPersona(request.headers,rawBody):'Busola';
+  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean;channelPurpose?:unknown };
+  const channelPurpose=assistantPersona==='Cammy Busola Travel Agent'&&typeof parsed.channelPurpose==='string'&&parsed.channelPurpose.trim().length>0&&parsed.channelPurpose.length<=600&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(parsed.channelPurpose)?parsed.channelPurpose.trim():undefined;
   if (parsed.tripId && (typeof parsed.tripId !== 'string' || !store.getTrip(parsed.tripId))) return json({ error: 'This saved trip could not be found.' }, 404);
   const conversationContextStore = conversationForTrip(parsed.tripId);
   const userTexts = parsed.messages.filter(message => message.role === 'user').map(message => message.content);
@@ -243,7 +247,7 @@ async function respond(request: Request) {
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly

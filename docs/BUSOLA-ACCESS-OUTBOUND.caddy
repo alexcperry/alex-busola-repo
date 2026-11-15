@@ -1,0 +1,164 @@
+{
+  admin off
+  persist_config off
+  auto_https off
+  storage file_system /Users/atescivitci/cammy/busola-sandboxes/access/caddy-storage
+  servers {
+    timeouts {
+      read_header 10s
+      read_body 30s
+      idle 60s
+    }
+  }
+}
+
+(busola_upstream) {
+  reverse_proxy 127.0.0.1:3221 {
+    header_up Host 127.0.0.1:3221
+    header_up Origin http://127.0.0.1:3221
+    header_up -Authorization
+    header_up -Proxy-Authorization
+    header_up -Forwarded
+    header_up X-Forwarded-Host busola-sandbox.simplesmartai.io
+    header_up X-Forwarded-Proto https
+    header_down Set-Cookie "^(.+)$" "$1; Secure"
+    flush_interval -1
+    transport http {
+      dial_timeout 3s
+      response_header_timeout 30s
+    }
+  }
+}
+
+http://busola-sandbox.simplesmartai.io:3228 {
+  bind 127.0.0.1
+  route {
+    header {
+      Cache-Control "no-store"
+      X-Robots-Tag "noindex, nofollow, noarchive"
+      Referrer-Policy "no-referrer"
+      X-Content-Type-Options "nosniff"
+      X-Frame-Options "DENY"
+      Permissions-Policy "microphone=(self), camera=()"
+      # No Content-Security-Policy here: the Simli/LiveKit avatar signals a
+      # fresh, per-session room WebSocket host that cannot be pinned in
+      # advance. Pressed's identical, already-proven public avatar gateway
+      # runs without a CSP for the same reason; route exposure, auth and the
+      # host check below are what bound this surface, not CSP.
+    }
+
+    @wronghost not host busola-sandbox.simplesmartai.io
+    respond @wronghost "Unknown sandbox share" 404
+
+    # Carrier callbacks authenticate in the isolated Busola adapter. They
+    # cannot use browser BasicAuth. The placement endpoint stays loopback-only.
+    @busola_phone_callbacks path /busola/phone/entry/* /busola/phone/ws
+    handle @busola_phone_callbacks {
+      request_body {
+        max_size 16KB
+      }
+      reverse_proxy 127.0.0.1:7465
+    }
+
+    # The password is generated once, stored in the canonical vault, and
+    # converted to this bcrypt value by busola-access-launcher.sh at startup.
+    basic_auth bcrypt "Busola sandbox tester" {
+      tester __BUSOLA_PASSWORD_HASH__
+    }
+
+    # The public sandbox supports private Living Trips, preferences and
+    # conversation recovery. Admin and monitor routes remain local-only.
+    @read {
+      method GET HEAD
+      path / /sandbox-mic-worklet.js /busola-avatar-poster.png /busola-avatar-travel-concierge-v2.png /busola-avatar-travel-concierge-v3.png /favicon.ico /_next/static/* /api/voice/status /api/channels/status /api/chat /api/trip /api/memory /shared-trip/*
+    }
+    handle @read {
+      import busola_upstream
+    }
+
+    @voice_foreign {
+      method POST DELETE
+      path /api/voice/*
+      not header Origin https://busola-sandbox.simplesmartai.io
+    }
+    respond @voice_foreign "Open the Busola sandbox URL before using voice." 403
+
+    @voice {
+      method POST DELETE
+      path /api/voice/*
+    }
+    handle @voice {
+      request_body {
+        max_size 16KB
+      }
+      import busola_upstream
+    }
+
+    @channels_foreign {
+      method POST
+      path /api/channels/*
+      not header Origin https://busola-sandbox.simplesmartai.io
+    }
+    respond @channels_foreign "Open the Busola sandbox URL before using demo channels." 403
+
+    @channels_audio {
+      method POST
+      path /api/channels/transcribe
+    }
+    handle @channels_audio {
+      request_body {
+        max_size 2MB
+      }
+      import busola_upstream
+    }
+
+    @channels_write {
+      method POST
+      path /api/channels/speak /api/channels/sms /api/channels/call
+    }
+    handle @channels_write {
+      request_body {
+        max_size 16KB
+      }
+      import busola_upstream
+    }
+
+    @chat_foreign {
+      method POST DELETE
+      path /api/chat
+      not header Origin https://busola-sandbox.simplesmartai.io
+    }
+    respond @chat_foreign "Open the Busola sandbox URL before using chat." 403
+
+    @chat {
+      method POST DELETE
+      path /api/chat
+    }
+    handle @chat {
+      request_body {
+        max_size 128KB
+      }
+      import busola_upstream
+    }
+
+    @workspace_foreign {
+      method POST
+      path /api/trip /api/memory
+      not header Origin https://busola-sandbox.simplesmartai.io
+    }
+    respond @workspace_foreign "Open the Busola sandbox URL before updating your trip or preferences." 403
+
+    @workspace {
+      method POST
+      path /api/trip /api/memory
+    }
+    handle @workspace {
+      request_body {
+        max_size 128KB
+      }
+      import busola_upstream
+    }
+
+    respond "This route is not available in the public Busola preview." 403
+  }
+}

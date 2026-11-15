@@ -5,9 +5,9 @@ function wav(samples:Float32Array,rate:number){
  const b=new ArrayBuffer(44+samples.length*2),v=new DataView(b);const text=(p:number,s:string)=>[...s].forEach((c,i)=>v.setUint8(p+i,c.charCodeAt(0)));
  text(0,'RIFF');v.setUint32(4,b.byteLength-8,true);text(8,'WAVE');text(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);text(36,'data');v.setUint32(40,samples.length*2,true);samples.forEach((s,i)=>v.setInt16(44+i*2,Math.max(-1,Math.min(1,s))*32767,true));return b;
 }
-export default function CammyDemoChannels({onVoiceTurn,onStop,latestReply}:{onVoiceTurn:(text:string)=>Promise<string>;onStop:()=>void;latestReply:string}){
- const [status,setStatus]=useState(''),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[to,setTo]=useState(''),[draft,setDraft]=useState('');
- const resources=useRef<{stream:MediaStream;context:AudioContext;processor:ScriptProcessorNode;chunks:Float32Array[];timer:ReturnType<typeof setTimeout>}|null>(null),playback=useRef<HTMLAudioElement|null>(null),audioUrl=useRef<string|null>(null),generation=useRef(0),smsAttempt=useRef<{id:string;to:string;text:string}|null>(null);
+export default function CammyDemoChannels({onVoiceTurn,onStop,latestReply,tripId}:{onVoiceTurn:(text:string)=>Promise<string>;onStop:()=>void;latestReply:string;tripId?:string}){
+ const [status,setStatus]=useState(''),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[to,setTo]=useState(''),[draft,setDraft]=useState(''),[purpose,setPurpose]=useState('Discuss my current Busola itinerary and answer my travel questions.');
+ const resources=useRef<{stream:MediaStream;context:AudioContext;processor:ScriptProcessorNode;chunks:Float32Array[];timer:ReturnType<typeof setTimeout>}|null>(null),playback=useRef<HTMLAudioElement|null>(null),audioUrl=useRef<string|null>(null),generation=useRef(0),smsAttempt=useRef<{id:string;to:string;text:string}|null>(null),callAttempt=useRef<{id:string;to:string;purpose:string;tripId?:string}|null>(null);
  const cleanup=()=>{const r=resources.current;if(r){clearTimeout(r.timer);r.processor.disconnect();r.stream.getTracks().forEach(t=>t.stop());void r.context.close();resources.current=null;}setRecording(false);};
  const stopPlayback=()=>{playback.current?.pause();playback.current=null;if(audioUrl.current){URL.revokeObjectURL(audioUrl.current);audioUrl.current=null;}};
  const stop=()=>{generation.current++;cleanup();stopPlayback();onStop();setBusy(false);setStatus('Stopped.');};
@@ -30,6 +30,27 @@ export default function CammyDemoChannels({onVoiceTurn,onStop,latestReply}:{onVo
   finally{if(turn===generation.current)setBusy(false);}
  }
 
- async function sms(){const text=draft||latestReply;if(!smsAttempt.current||smsAttempt.current.to!==to||smsAttempt.current.text!==text)smsAttempt.current={id:crypto.randomUUID(),to,text};setBusy(true);try{const r=await fetch('/api/channels/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...smsAttempt.current,requestId:smsAttempt.current.id})});const value=await r.json();setStatus(value.ok?'SMS accepted by Cammy’s provider; delivery is not yet confirmed.':value.state==='unknown'||value.state==='pending'?'SMS outcome is unconfirmed. This request will not be sent again.':value.error||'SMS unavailable.');}catch{setStatus('SMS outcome is unconfirmed. Retry keeps the same request ID.');}finally{setBusy(false);}}
- return <section className="bu-card" aria-label="Cammy demo channels"><h2 className="bu-h">Cammy demo voice and SMS</h2><p className="bu-note">Uses Cammy’s existing speech services and SMS sender. Conversation stays with Busola and One Brain.</p><div className="bu-actions"><button className="bu-btn" disabled={busy} onClick={()=>recording?void finish():void record()}>{recording?'Finish recording':'Speak using Cammy'}</button><button className="bu-btn bu-btn-quiet" onClick={stop}>Stop Cammy audio</button></div><label>Send a trip update by SMS<input aria-label="SMS phone number" placeholder="+ international phone number" value={to} onChange={e=>setTo(e.target.value)}/></label><textarea aria-label="SMS message" placeholder="Use the latest Busola reply, or write your message" maxLength={1600} value={draft} onChange={e=>setDraft(e.target.value)}/><button className="bu-btn" disabled={busy||recording||!to||!(draft||latestReply)} onClick={()=>void sms()}>Send this SMS</button><p role="status" className="bu-note">{status}</p><p className="bu-note">Telephone calling is not connected to Busola yet. Existing Cammy calls remain unchanged.</p></section>;
+ async function sms(){const text=draft||latestReply;if(!smsAttempt.current||smsAttempt.current.to!==to||smsAttempt.current.text!==text)smsAttempt.current={id:crypto.randomUUID(),to,text};setBusy(true);try{const r=await fetch('/api/channels/sms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...smsAttempt.current,requestId:smsAttempt.current.id})});const value=await r.json();if(value.ok)smsAttempt.current=null;setStatus(value.ok?'SMS accepted by Cammy’s provider; delivery is not yet confirmed.':value.state==='unknown'||value.state==='pending'?'SMS outcome is unconfirmed. This request will not be sent again.':value.error||'SMS unavailable.');}catch{setStatus('SMS outcome is unconfirmed. Retry keeps the same request ID.');}finally{setBusy(false);}}
+ async function callCustomer(){
+  if(!callAttempt.current||callAttempt.current.to!==to||callAttempt.current.purpose!==purpose||callAttempt.current.tripId!==tripId)callAttempt.current={id:crypto.randomUUID(),to,purpose,tripId};
+  setBusy(true);
+  try{
+   const r=await fetch('/api/channels/call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...callAttempt.current,requestId:callAttempt.current.id})});
+   const value=await r.json();
+   if(value.ok)callAttempt.current=null;
+   setStatus(value.ok?'Call placed from Cammy’s number as Cammy Busola Travel Agent. Answering is not yet confirmed.':value.state==='unknown'||value.state==='pending'?'Call outcome is unconfirmed. This request will not be placed again.':value.error||'Calling is unavailable.');
+  }catch{setStatus('Call outcome is unconfirmed. Retrying keeps the same request ID.');}
+  finally{setBusy(false);}
+ }
+ return <section className="bu-card" aria-label="Cammy demo channels">
+  <h2 className="bu-h">Cammy Busola Travel Agent</h2>
+  <p className="bu-note">Calls and texts come from Cammy’s existing number. Busola supplies the travel context and persona; your trip stays in One Brain.</p>
+  <div className="bu-actions"><button className="bu-btn" disabled={busy} onClick={()=>recording?void finish():void record()}>{recording?'Finish recording':'Speak using Cammy'}</button><button className="bu-btn bu-btn-quiet" onClick={stop}>Stop Cammy audio</button></div>
+  <label>Customer mobile number<input aria-label="Customer mobile number" placeholder="+ international phone number" value={to} onChange={e=>setTo(e.target.value)}/></label>
+  <label>SMS message<textarea aria-label="SMS message" placeholder="Use the latest Busola reply, or write your message" maxLength={1573} value={draft} onChange={e=>setDraft(e.target.value)}/></label>
+  <button className="bu-btn" disabled={busy||recording||!to||!(draft||latestReply)} onClick={()=>void sms()}>Send this SMS</button>
+  <label>Call purpose<textarea aria-label="Call purpose" maxLength={600} value={purpose} onChange={e=>setPurpose(e.target.value)}/></label>
+  <button className="bu-btn" disabled={busy||recording||!to||!purpose.trim()} onClick={()=>void callCustomer()}>Call this customer</button>
+  <p role="status" className="bu-note">{status}</p>
+ </section>;
 }

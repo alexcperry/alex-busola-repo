@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>BUSOLA_PHONE_APP_URL</key>
+		<string>http://127.0.0.1:3221</string>
+		<key>BUSOLA_PHONE_PORT</key>
+		<string>7465</string>
+		<key>BUSOLA_PHONE_PUBLIC_ORIGIN</key>
+		<string>https://busola-sandbox.simplesmartai.io</string>
+	</dict>
+	<key>KeepAlive</key>
+	<true/>
+	<key>Label</key>
+	<string>io.simplesmartai.busola-phone-adapter</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/atescivitci/cammy/cammy-pipecat/.venv/bin/python</string>
+		<string>/Users/atescivitci/cammy/busola-sandboxes/releases/busola-outbound-persona-20261114/scripts/cammy_busola_phone.py</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>StandardErrorPath</key>
+	<string>/Users/atescivitci/cammy/logs/busola-phone-adapter.log</string>
+	<key>StandardOutPath</key>
+	<string>/Users/atescivitci/cammy/logs/busola-phone-adapter.log</string>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>WorkingDirectory</key>
+	<string>/Users/atescivitci/cammy/busola-sandboxes/releases/busola-outbound-persona-20261114</string>
+</dict>
+</plist>
