@@ -1,0 +1,256 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2200" height="2480" viewBox="0 0 2200 2480"><rect width="100%" height="100%" fill="#F4F6F9"/>
+<rect x="0" y="0" width="2200" height="175" rx="0" fill="#102745" stroke="#102745" stroke-width="2"/>
+<text x="65" y="53.7" fill="#DDB34F" font-family="Arial,sans-serif" font-size="22" font-weight="700">BUSOLA / DESIRED DESIGN</text>
+<text x="65" y="113.4" fill="#FFFFFF" font-family="Arial,sans-serif" font-size="44" font-weight="700">One travel team. One shared memory.</text>
+<text x="65" y="153.7" fill="#C6D7E9" font-family="Arial,sans-serif" font-size="22" font-weight="400">Target operating model • every AI call uses Headroom → OmniRoute • no client model preselection</text>
+<text x="70" y="228.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">01</text>
+<text x="122" y="228.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">LISTEN, REMEMBER AND COORDINATE</text>
+<g class="node" data-node="traveler" tabindex="0" role="button" aria-label="Traveler">
+<rect x="70" y="255" width="490" height="205" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="255" width="8" height="205" rx="4" fill="#DDB34F" stroke="#DDB34F" stroke-width="2"/>
+<text x="95" y="294.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">HUMAN EXPERIENCE</text>
+<text x="95" y="334.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Traveler</text>
+<text x="95" y="378.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Text or voice</text>
+<text x="95" y="407.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Deepgram transcription</text>
+<text x="95" y="436.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">ElevenLabs speech • Simli avatar</text>
+</g>
+<g class="node" data-node="concierge" tabindex="0" role="button" aria-label="Warm AI concierge">
+<rect x="610" y="255" width="490" height="205" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="610" y="255" width="8" height="205" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="635" y="294.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">CONVERSATION DIRECTOR</text>
+<text x="635" y="334.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Warm AI concierge</text>
+<text x="635" y="378.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Gather what is missing. Remember what is</text>
+<text x="635" y="407.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">known. Understand intent, budget and</text>
+<text x="635" y="436.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">priorities.</text>
+</g>
+<g class="node" data-node="tripstate" tabindex="0" role="button" aria-label="Living trip state">
+<rect x="1150" y="255" width="490" height="205" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="1150" y="255" width="8" height="205" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="1175" y="294.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">SHARED WORKING CONTEXT</text>
+<text x="1175" y="334.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Living trip state</text>
+<text x="1175" y="378.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Dates, stops, party, rooms, budget, pinned</text>
+<text x="1175" y="407.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">experiences and current choices.</text>
+</g>
+<polyline points="560,355 610,355" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="610,355 599.4690092573155,360.75310646325045 599.4690092573155,349.24689353674955" fill="#8094AB"/>
+<polyline points="1100,355 1150,355" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="1150,355 1139.4690092573155,360.75310646325045 1139.4690092573155,349.24689353674955" fill="#8094AB"/>
+<text x="70" y="518.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">02</text>
+<text x="122" y="518.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">ALL MODEL WORK ENTERS THE SAME INTELLIGENCE LAYER</text>
+<g class="node" data-node="headroom" tabindex="0" role="button" aria-label="Headroom">
+<rect x="70" y="545" width="760" height="220" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="545" width="8" height="220" rx="4" fill="#DDB34F" stroke="#DDB34F" stroke-width="2"/>
+<text x="95" y="584.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">CONTEXT PROCESSING</text>
+<text x="95" y="624.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Headroom</text>
+<text x="95" y="668.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Prepare useful context. Optimize/compress without losing facts. Reuse</text>
+<text x="95" y="697.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">valid cache. Preserve the requested output contract.</text>
+</g>
+<g class="node" data-node="omniroute" tabindex="0" role="button" aria-label="OmniRoute">
+<rect x="880" y="545" width="760" height="220" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="880" y="545" width="8" height="220" rx="4" fill="#DDB34F" stroke="#DDB34F" stroke-width="2"/>
+<text x="905" y="584.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">CENTRAL MODEL SELECTION</text>
+<text x="905" y="624.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">OmniRoute</text>
+<text x="905" y="668.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Interpret the task. Rank eligible models and accounts. Select best fit; use</text>
+<text x="905" y="697.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">deadline-aware fallback, local last.</text>
+</g>
+<polyline points="855,460 855,485 45,485 45,655 70,655" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="70,655 59.46900925731553,660.7531064632504 59.46900925731553,649.2468935367496" fill="#8094AB"/>
+<polyline points="830,655 880,655" fill="none" stroke="#DDB34F" stroke-width="4" />
+<polygon points="880,655 869.4690092573155,660.7531064632504 869.4690092573155,649.2468935367496" fill="#DDB34F"/>
+<text x="70" y="823.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">03</text>
+<text x="122" y="823.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">COORDINATE SPECIALIST WORK — ROUTE EACH AI CALL ABOVE</text>
+<g class="node" data-node="flights" tabindex="0" role="button" aria-label="Flights">
+<rect x="70" y="850" width="355" height="210" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="850" width="8" height="210" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="95" y="889.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">AI SPECIALIST</text>
+<text x="95" y="929.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Flights</text>
+<text x="95" y="973.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Routes, cabins, fare tradeoffs</text>
+<text x="95" y="1002.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">and sensible upgrades.</text>
+</g>
+<g class="node" data-node="stays" tabindex="0" role="button" aria-label="Stays">
+<rect x="475" y="850" width="355" height="210" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="475" y="850" width="8" height="210" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="500" y="889.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">AI SPECIALIST</text>
+<text x="500" y="929.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Stays</text>
+<text x="500" y="973.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Rooms, location, board,</text>
+<text x="500" y="1002.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">conditions and traveler fit.</text>
+</g>
+<g class="node" data-node="ground" tabindex="0" role="button" aria-label="Transport">
+<rect x="880" y="850" width="355" height="210" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="880" y="850" width="8" height="210" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="905" y="889.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">AI SPECIALIST</text>
+<text x="905" y="929.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Transport</text>
+<text x="905" y="973.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Airports, intercity legs and</text>
+<text x="905" y="1002.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">realistic connections.</text>
+</g>
+<g class="node" data-node="experiences" tabindex="0" role="button" aria-label="Experiences">
+<rect x="1285" y="850" width="355" height="210" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="1285" y="850" width="8" height="210" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="1310" y="889.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">AI SPECIALIST</text>
+<text x="1310" y="929.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Experiences</text>
+<text x="1310" y="973.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Interests, activities, dining and</text>
+<text x="1310" y="1002.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">protected must-haves.</text>
+</g>
+<polyline points="1260,765 1260,830 247,830 247,850" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="247,850 241.24689353674955,839.4690092573155 252.75310646325045,839.4690092573155" fill="#8094AB"/>
+<polyline points="1260,830 652,830 652,850" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="652,850 646.2468935367496,839.4690092573155 657.7531064632504,839.4690092573155" fill="#8094AB"/>
+<polyline points="1260,830 1057,830 1057,850" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="1057,850 1051.2468935367497,839.4690092573155 1062.7531064632503,839.4690092573155" fill="#8094AB"/>
+<polyline points="1260,830 1462,830 1462,850" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="1462,850 1456.2468935367497,839.4690092573155 1467.7531064632503,839.4690092573155" fill="#8094AB"/>
+<text x="70" y="1118.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">04</text>
+<text x="122" y="1118.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">USE TOOLS AND INVENTORY; ATTACH EVIDENCE TO EVERY OPTION</text>
+<g class="node" data-node="toolbroker" tabindex="0" role="button" aria-label="Tool layer">
+<rect x="70" y="1145" width="490" height="245" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="1145" width="8" height="245" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="95" y="1184.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">EXECUTE • INSPECT • REMEMBER</text>
+<text x="95" y="1224.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Tool layer</text>
+<text x="95" y="1268.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">AI chooses useful tools and arguments.</text>
+<text x="95" y="1297.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Supplier adapters, search, browser, FX,</text>
+<text x="95" y="1326.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">arithmetic and itinerary tools.</text>
+</g>
+<g class="node" data-node="web" tabindex="0" role="button" aria-label="Search + browser">
+<rect x="610" y="1145" width="490" height="245" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="610" y="1145" width="8" height="245" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="635" y="1184.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">WEB DISCOVERY + RETRIEVAL</text>
+<text x="635" y="1224.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Search + browser</text>
+<text x="635" y="1268.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Firecrawl search/scrape. Browserbase cloud</text>
+<text x="635" y="1297.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">browser; local Chrome fallback. Read any</text>
+<text x="635" y="1326.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">relevant public source.</text>
+</g>
+<g class="node" data-node="suppliers" tabindex="0" role="button" aria-label="Supplier inventory">
+<rect x="1150" y="1145" width="490" height="245" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="1150" y="1145" width="8" height="245" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="1175" y="1184.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">API-FIRST + ONLINE FALLBACK</text>
+<text x="1175" y="1224.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Supplier inventory</text>
+<text x="1175" y="1268.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Firm APIs and repositories (Coral when</text>
+<text x="1175" y="1297.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">connected). Official airlines, hotels, tours,</text>
+<text x="1175" y="1326.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">transport and aggregators.</text>
+</g>
+<polyline points="1462,1060 1660,1060 1660,1130 315,1130 315,1145" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="315,1145 309.24689353674955,1134.4690092573155 320.75310646325045,1134.4690092573155" fill="#8094AB"/>
+<polyline points="560,1267 610,1267" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="610,1267 599.4690092573155,1272.7531064632503 599.4690092573155,1261.2468935367497" fill="#8094AB"/>
+<polyline points="315,1390 315,1410 1395,1410 1395,1390" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="1395,1390 1400.7531064632503,1400.5309907426845 1389.2468935367497,1400.5309907426845" fill="#8094AB"/>
+<text x="70" y="1448.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">05</text>
+<text x="122" y="1448.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">COMPILE, VALIDATE AND EXPLAIN A COHERENT TRIP</text>
+<g class="node" data-node="evidence" tabindex="0" role="button" aria-label="Evidence + itinerary engine">
+<rect x="70" y="1475" width="760" height="235" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="1475" width="8" height="235" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="95" y="1514.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">TOOLS VALIDATE FACTS AND ARITHMETIC</text>
+<text x="95" y="1554.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Evidence + itinerary engine</text>
+<text x="95" y="1598.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Bind source URL, read time, currency, price basis and quantities. Check</text>
+<text x="95" y="1627.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">dates, nights, transfers and return flight. Distinguish estimates from</text>
+<text x="95" y="1656.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">confirmed quotes.</text>
+</g>
+<g class="node" data-node="recommendations" tabindex="0" role="button" aria-label="Thoughtful recommendations">
+<rect x="880" y="1475" width="760" height="235" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="880" y="1475" width="8" height="235" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="905" y="1514.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">AI CHOOSES AND EXPLAINS</text>
+<text x="905" y="1554.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Thoughtful recommendations</text>
+<text x="905" y="1598.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">AI compares the whole trip against budget and preferences. Explain</text>
+<text x="905" y="1627.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">tradeoffs; offer supported packages or near-price upgrades softly, never</text>
+<text x="905" y="1656.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">silently replace.</text>
+</g>
+<polyline points="1640,1380 1660,1380 1660,1460 450,1460 450,1475" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="450,1475 444.24689353674955,1464.4690092573155 455.75310646325045,1464.4690092573155" fill="#8094AB"/>
+<polyline points="830,1592 880,1592" fill="none" stroke="#DDB34F" stroke-width="4" />
+<polygon points="880,1592 869.4690092573155,1597.7531064632503 869.4690092573155,1586.2468935367497" fill="#DDB34F"/>
+<text x="70" y="1768.7" fill="#087F85" font-family="Arial,sans-serif" font-size="22" font-weight="700">06</text>
+<text x="122" y="1768.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="700">TRAVELER DECIDES; THE TEAM ADAPTS AND CONTINUES</text>
+<g class="node" data-node="booking" tabindex="0" role="button" aria-label="Booking handoff">
+<rect x="70" y="1795" width="490" height="255" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="70" y="1795" width="8" height="255" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="95" y="1834.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">HUMAN CONTROL</text>
+<text x="95" y="1874.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Booking handoff</text>
+<text x="95" y="1918.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Traveler chooses and pays with supplier.</text>
+<text x="95" y="1947.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Keep checkout links; retrieve real supplier</text>
+<text x="95" y="1976.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">confirmations. A saved plan is not a booking.</text>
+</g>
+<g class="node" data-node="changes" tabindex="0" role="button" aria-label="Changes + anticipation">
+<rect x="610" y="1795" width="490" height="255" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="610" y="1795" width="8" height="255" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="635" y="1834.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">CONTINUOUS SERVICE</text>
+<text x="635" y="1874.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Changes + anticipation</text>
+<text x="635" y="1918.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Apply a budget/date edit once. Preserve</text>
+<text x="635" y="1947.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">must-haves. Reuse fresh evidence; refresh</text>
+<text x="635" y="1976.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">only changed or expired parts. Explain the</text>
+<text x="635" y="2005.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">revised plan.</text>
+</g>
+<g class="node" data-node="recovery" tabindex="0" role="button" aria-label="Recovery + resume">
+<rect x="1150" y="1795" width="490" height="255" rx="16" fill="#FFFFFF" stroke="#CCD7E3" stroke-width="2"/>
+<rect x="1150" y="1795" width="8" height="255" rx="4" fill="#173D67" stroke="#173D67" stroke-width="2"/>
+<text x="1175" y="1834.3" fill="#526B83" font-family="Arial,sans-serif" font-size="18" font-weight="700">USEFUL FAILURE HANDLING</text>
+<text x="1175" y="1874.65" fill="#16324F" font-family="Arial,sans-serif" font-size="29" font-weight="700">Recovery + resume</text>
+<text x="1175" y="1918.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Select another eligible model when needed.</text>
+<text x="1175" y="1947.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Keep facts and completed searches. Resume</text>
+<text x="1175" y="1976.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">safely; never fabricate prices or replay</text>
+<text x="1175" y="2005.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">uncertain transactions.</text>
+</g>
+<polyline points="1260,1710 1660,1710 1660,1780 315,1780 315,1795" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="315,1795 309.24689353674955,1784.4690092573155 320.75310646325045,1784.4690092573155" fill="#8094AB"/>
+<polyline points="560,1922 610,1922" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="610,1922 599.4690092573155,1927.7531064632503 599.4690092573155,1916.2468935367497" fill="#8094AB"/>
+<polyline points="1100,1922 1150,1922" fill="none" stroke="#8094AB" stroke-width="4" />
+<polygon points="1150,1922 1139.4690092573155,1927.7531064632503 1139.4690092573155,1916.2468935367497" fill="#8094AB"/>
+<rect x="1700" y="255" width="430" height="1795" rx="22" fill="#E4F3F2" stroke="#85BEBB" stroke-width="2"/>
+<text x="1730" y="319.75" fill="#087F85" font-family="Arial,sans-serif" font-size="35" font-weight="700">ONE BRAIN</text>
+<text x="1730" y="354.15" fill="#087F85" font-family="Arial,sans-serif" font-size="19" font-weight="700">SHARED MEMORY BACKBONE</text>
+<text x="1730" y="423.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Recall before asking</text>
+<text x="1730" y="462.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Traveler facts, preferences,</text>
+<text x="1730" y="493.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">decisions, constraints and open</text>
+<text x="1730" y="524.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">tasks.</text>
+<text x="1730" y="605.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">One current trip</text>
+<text x="1730" y="644.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Every specialist works from the</text>
+<text x="1730" y="675.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">same versioned trip, not separate</text>
+<text x="1730" y="706.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">remembered copies.</text>
+<text x="1730" y="787.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Evidence has a clock</text>
+<text x="1730" y="826.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Store sources and conditions. A</text>
+<text x="1730" y="857.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">remembered price is not a current</text>
+<text x="1730" y="888.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">quote.</text>
+<text x="1730" y="969.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Persist outcomes</text>
+<text x="1730" y="1008.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Save choices, edits, confirmations,</text>
+<text x="1730" y="1039.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">failures and resumable work.</text>
+<text x="1730" y="1120.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Prove the save</text>
+<text x="1730" y="1159.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Write receipt → exact readback →</text>
+<text x="1730" y="1190.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">later retrieval. No “saved” claim</text>
+<text x="1730" y="1221.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">from a bare HTTP200.</text>
+<text x="1730" y="1302.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Shared, scoped context</text>
+<text x="1730" y="1341.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Authorized agents and tools share</text>
+<text x="1730" y="1372.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">useful memory; traveler/session</text>
+<text x="1730" y="1403.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">boundaries remain distinct.</text>
+<text x="1730" y="1484.25" fill="#087F85" font-family="Arial,sans-serif" font-size="25" font-weight="700">Busola memory adapter</text>
+<text x="1730" y="1523.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">Public save receipts observed;</text>
+<text x="1730" y="1554.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">existing memory preference</text>
+<text x="1730" y="1585.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">honored. Independent exact</text>
+<text x="1730" y="1616.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">readback verified. SQLite remains</text>
+<text x="1730" y="1647.55" fill="#526B83" font-family="Arial,sans-serif" font-size="23" font-weight="400">the working trip state.</text>
+<polyline points="1640,352 1698,352" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1698,352 1687.4690092573155,357.75310646325045 1687.4690092573155,346.24689353674955" fill="#087F85"/>
+<polyline points="1698,362 1640,362" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1640,362 1650.5309907426845,356.24689353674955 1650.5309907426845,367.75310646325045" fill="#087F85"/>
+<polyline points="1640,650 1698,650" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1698,650 1687.4690092573155,655.7531064632504 1687.4690092573155,644.2468935367496" fill="#087F85"/>
+<polyline points="1698,660 1640,660" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1640,660 1650.5309907426845,654.2468935367496 1650.5309907426845,665.7531064632504" fill="#087F85"/>
+<polyline points="1640,1262 1698,1262" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1698,1262 1687.4690092573155,1267.7531064632503 1687.4690092573155,1256.2468935367497" fill="#087F85"/>
+<polyline points="1698,1272 1640,1272" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1640,1272 1650.5309907426845,1266.2468935367497 1650.5309907426845,1277.7531064632503" fill="#087F85"/>
+<polyline points="1640,1587 1698,1587" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1698,1587 1687.4690092573155,1592.7531064632503 1687.4690092573155,1581.2468935367497" fill="#087F85"/>
+<polyline points="1698,1597 1640,1597" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1640,1597 1650.5309907426845,1591.2468935367497 1650.5309907426845,1602.7531064632503" fill="#087F85"/>
+<polyline points="1640,1917 1698,1917" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1698,1917 1687.4690092573155,1922.7531064632503 1687.4690092573155,1911.2468935367497" fill="#087F85"/>
+<polyline points="1698,1927 1640,1927" fill="none" stroke="#087F85" stroke-width="3" stroke-dasharray="9 7"/>
+<polygon points="1640,1927 1650.5309907426845,1921.2468935367497 1650.5309907426845,1932.7531064632503" fill="#087F85"/>
+<rect x="70" y="2110" width="2060" height="180" rx="18" fill="#102745" stroke="#102745" stroke-width="2"/>
+<text x="100" y="2158.7" fill="#DDB34F" font-family="Arial,sans-serif" font-size="22" font-weight="700">OBSERVABILITY + LEARNING</text>
+<text x="100" y="2201.25" fill="#E4EDF7" font-family="Arial,sans-serif" font-size="25" font-weight="400">Record request IDs, selected provider/model, latency, fallback attempts, source evidence, trip changes and save receipts. Feed observed reliability and task outcomes back into</text>
+<text x="100" y="2235.25" fill="#E4EDF7" font-family="Arial,sans-serif" font-size="25" font-weight="400">central routing and team memory.</text>
+<text x="70" y="2349.55" fill="#16324F" font-family="Arial,sans-serif" font-size="23" font-weight="700">READ THIS AS THE TARGET DESIGN — not a claim that every connection is already live.</text>
+<text x="70" y="2388.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">Verified update: routing repair is public with no build-stamp gate or forced Headroom bypass. Browserbase read passed in 4.89s; session closed. One Brain public save receipts observed; independent exact</text>
+<text x="70" y="2418.7" fill="#526B83" font-family="Arial,sans-serif" font-size="22" font-weight="400">readback verified. 667 tests pass. Direct answer-quality scoring remains unavailable.</text></svg>

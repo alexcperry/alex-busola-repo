@@ -1,0 +1,36 @@
+flowchart TD
+ U["Traveler: text or voice"] --> A["LIVE · Busola conversation + trip state"]
+ A <--> M["LIVE · One Brain shared brief
+Opt-in, scoped read/write + version readback"]
+ A --> H["LIVE · Headroom :8791
+Context processing + cache; no forced bypass"]
+ H --> O["LIVE · OmniRoute :20128
+Central task-aware model selection"]
+ O --> S["LIVE · Eligible models ranked by
+fitness, capabilities, health, quota, latency and policy"]
+ S --> R["Selected model: reason, ask, search or revise"]
+ R --> T["LIVE · Busola travel tools"]
+ T --> W["LIVE · Public source search + HTML reads"]
+ W --> B["LIVE · Browserbase browser reader
+Local Chrome fallback when safe"]
+ W --> E["LIVE · Evidence + price parsing
+source URL, amount, basis, timestamp"]
+ B --> E
+ E --> H
+ R --> V["LIVE · Validate itinerary
+dates, nights, budget, protected tour, evidence"]
+ V -->|contradiction| H
+ V -->|valid| P["LIVE · Itinerary + price links + reply"]
+ P --> U
+ A --> C["LIVE · Budget change / resume
+Reuse fresh sources; preserve protected items"]
+ C --> H
+ O --> F["LIVE · Deadline / failure handling
+Central recovery; app retains resumable state"]
+ F --> A
+ P -.-> N["NOT VERIFIED · Supplier-confirmed booking
+No automatic purchase proof"]
+ classDef live fill:#e4f3f2,stroke:#087f85,color:#102745;
+ classDef limit fill:#fff3d1,stroke:#b78a22,color:#102745;
+ class A,M,H,O,S,R,T,W,B,E,V,P,C,F live;
+ class N limit;
