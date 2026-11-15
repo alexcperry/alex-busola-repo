@@ -1,0 +1,118 @@
+{
+  "at": "2026-11-15T04:47:10.907Z",
+  "publicUrl": "https://busola-sandbox.simplesmartai.io/",
+  "ready": {
+    "sms": {
+      "configured": true,
+      "serviceHealthy": true,
+      "deliveryVerified": false
+    },
+    "transcription": {
+      "serviceHealthy": true
+    },
+    "speech": {
+      "serviceHealthy": true
+    },
+    "telephony": {
+      "connected": true,
+      "adapterHealthy": true,
+      "configured": true,
+      "persona": "Cammy Busola Travel Agent",
+      "callVerified": false,
+      "reason": "Busola outbound adapter is ready; no call has been verified"
+    }
+  },
+  "invalidCallRejected": 400,
+  "unsignedCallbackRejected": 403,
+  "initialMs": 2194,
+  "brief": {
+    "origin": "London Gatwick",
+    "destination": "Lisbon, Madrid",
+    "startDate": "2027-05-11",
+    "endDate": "2027-05-20",
+    "adults": 3,
+    "children": 0,
+    "rooms": 2,
+    "budget": 5250,
+    "currency": "EUR",
+    "interests": [
+      "Alfama food tour"
+    ],
+    "pinnedInterests": [
+      "Alfama food tour"
+    ],
+    "preferences": [],
+    "stops": [
+      {
+        "city": "Lisbon",
+        "checkIn": "2027-05-11"
+      },
+      {
+        "city": "Madrid",
+        "checkIn": "2027-05-15"
+      }
+    ],
+    "roomOccupancies": [
+      2,
+      1
+    ]
+  },
+  "lines": [
+    {
+      "label": "Outbound flight: London Gatwick → Lisbon",
+      "total": 129.24,
+      "url": "https://www.momondo.co.uk/flights/gatwick-airport-lgw/lisbon"
+    },
+    {
+      "label": "Return flight: Madrid → London Gatwick",
+      "total": 100.53,
+      "url": "https://www.momondo.co.uk/flights/madrid/gatwick-airport-lgw"
+    },
+    {
+      "label": "Lisbon · Double room",
+      "total": 244,
+      "url": "https://www.lishotels.pt/en/baixa/rooms/"
+    },
+    {
+      "label": "Lisbon · Single room",
+      "total": 220,
+      "url": "https://www.lishotels.pt/en/baixa/rooms/"
+    },
+    {
+      "label": "Experience: Lisbon",
+      "total": 279,
+      "url": "https://treasuresoflisboa.com/"
+    },
+    {
+      "label": "Madrid · Double room",
+      "total": 320,
+      "url": "https://www.hostal-madrid.info/en/rooms/"
+    },
+    {
+      "label": "Madrid · Single room",
+      "total": 270,
+      "url": "https://www.hostal-madrid.info/en/rooms/"
+    },
+    {
+      "label": "Intercity: Lisbon → Madrid",
+      "total": 26.94,
+      "url": "https://global.flixbus.com/bus-routes/bus-lisbon-madrid"
+    },
+    {
+      "label": "Lisbon airport → city",
+      "total": 5.76,
+      "url": "https://www.metrolisboa.pt/en/lisboa-by-metro-from-airport/"
+    },
+    {
+      "label": "Madrid city → airport",
+      "total": 15.3,
+      "url": "https://www.esmadrid.com/en/airport-express-shuttle"
+    }
+  ],
+  "phoneConversation": {
+    "reply": "Cammy Busola Travel Agent here. Your total budget is €5,250.00 and you want to keep the Alfama food tour.",
+    "acceptedTurns": 4,
+    "elapsedMs": 6878
+  },
+  "noCarrierCallOrSmsSent": true
+}

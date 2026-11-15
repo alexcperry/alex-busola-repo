@@ -18,7 +18,7 @@ Shared continuity requires the same server-owned traveler scope. This release do
 
 ## Telephone status
 
-The isolated candidate in `scripts/cammy_busola_phone.py` reuses Cammy Pipecat, local speech and Twilio media transport. It does not launch a Cammy persona or use owner-private memory. Fifteen protocol tests and runtime construction checks pass. It is **not activated on the existing number**. The current Cammy entry has no Busola runtime-persona dispatcher. A namespaced proxy mount and an explicit per-call Busola routing choice must be integrated before real carrier testing. No shared phone/Caddy service or Twilio callback was changed. No number was bought, call placed or SMS sent during development. See CAMMY-BUSOLA-PHONE-CANDIDATE.md for exact setup and remaining limits.
+Outbound origin-based persona is now activated; see LIVE-OUTBOUND-STATUS.md. Busola initiates the customer contact using Cammy’s existing number. No inbound menu, keyword or normal Cammy incoming change is involved. Carrier delivery and physical-device audio remain unverified until an explicit customer demo action.
 
 ## Rollback
 

@@ -1,0 +1,30 @@
+{
+  "at": "2026-11-15T04:49:41.661815+00:00",
+  "release": "/Users/atescivitci/cammy/busola-sandboxes/releases/busola-outbound-persona-20261114",
+  "sourceCommit": "536e74d",
+  "build": {
+    "version": 1,
+    "buildId": "PVnMoqEJrX4Zk3hEeL9YJ",
+    "publicFlags": {
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW": "1",
+      "NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE": "1"
+    },
+    "sourceFingerprint": "fde4911885baa1b0bd6b3a027455620d1bfe4a16fdcdcbea6819b506951b1217"
+  },
+  "applicationTests": 720,
+  "phoneProtocolTests": 22,
+  "origin": "busola-sandbox",
+  "persona": "Cammy Busola Travel Agent",
+  "sender": "existing canonical TWILIO_NUMBER_LOCAL",
+  "publicControlsVerified": true,
+  "adapterReady": true,
+  "liveAiPersonaAndTripRecallVerified": true,
+  "all10Sourced": true,
+  "budget": 5250,
+  "carrierCallOrSmsSent": false,
+  "carrierDeliveryVerified": false,
+  "normalCammyIncomingUnchanged": true,
+  "headroomAndOmniRouteSettingsUnchanged": true,
+  "headroomFactProtection": "Supported structured-user workflow tags; normal processing/cache/model selection, no passthrough header",
+  "rollback": "Restore before-app-launchagent.plist and before-phone-access-template.caddy; stop new io.simplesmartai.busola-phone-adapter; Busola-only health-gated restarts. Stable SQLite state unchanged."
+}
