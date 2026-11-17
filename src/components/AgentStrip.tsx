@@ -16,6 +16,7 @@ export interface AgentStripProps {
   /** Agents dispatched but not yet reported. Drives the running state. */
   pending?: PendingAgent[];
   loading: boolean;
+  activityLabel?: string | null;
   totalMs?: number | null;
   phases?: Record<string, number> | null;
   dataModeSummary?: { live: number; mock: number } | null;
@@ -31,6 +32,7 @@ export default function AgentStrip({
   agents,
   pending = [],
   loading,
+  activityLabel,
   totalMs = null,
   phases = null,
   dataModeSummary = null,
@@ -49,7 +51,7 @@ export default function AgentStrip({
           {loading ? (
             <span className="bu-badge bu-badge-accent">
               <span className="bu-pulse" aria-hidden="true" />
-              Searching
+              Working
             </span>
           ) : (
             <span className="bu-badge">{agents.length ? 'Run complete' : 'Idle'}</span>
@@ -68,7 +70,7 @@ export default function AgentStrip({
       <div aria-live="polite" aria-atomic="false" className="bu-stack-sm">
         <p className="bu-sr">
           {loading
-            ? `${waiting.length} specialist agents are still running. ${succeeded.length} have returned results.`
+            ? activityLabel || 'Busola is preparing your response.'
             : agents.length
               ? `${agents.length} specialist agents ran. ${failed.length} reported an error.`
               : 'No specialist agent has run yet.'}
@@ -116,7 +118,7 @@ export default function AgentStrip({
                   <span>{agent.label || CATEGORY_TEXT[agent.category]}</span>
                 </p>
                 <p className="bu-agent-meta">
-                  <span>Searching supplier inventory</span>
+                  <span>{activityLabel || 'Preparing your response'}</span>
                 </p>
               </li>
             ))}

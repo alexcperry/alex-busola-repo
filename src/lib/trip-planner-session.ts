@@ -79,8 +79,10 @@ export async function plannerTurn(input:{
     reason:'Use your explicit route and a proposed split of nights.',provider:'',modelCallMs:0};
  }
  let decisionFeedback:string|undefined;
+ let intakeElapsedMs=0;
  let decisionMemory:AITravelMemory|null=old?{brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory??null;
  for(let attempt=0;!decision&&attempt<2;attempt++){
+  const attemptStart=performance.now();
   try {
    const candidate=await decideTravelTurn({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,signal:input.signal,runModel:input.runModel,validationFeedback:decisionFeedback});
    if((old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action))throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');
@@ -90,10 +92,12 @@ export async function plannerTurn(input:{
    if(error.validatedMemory){
     const retained=error.validatedMemory,preferences=planningPreferences(retained.brief,input.acceptedPreferences),key=sourceKey(retained.brief,preferences);
     const sameSources=!!old&&old.key===key;
-    decisionMemory={...retained,plan:sameSources?(old?.view.plan??old?.previousPlan):null,pricesReadAt:sameSources?old?.view.pricesReadAt:null};
+    const previousBudget=decisionMemory?.brief.budget??null;
+    const correctionOperation=decisionMemory?.pendingOperation??(retained.brief.budget!==previousBudget?{userText:input.userTexts.at(-1)??'',budgetBefore:previousBudget,budgetAfter:retained.brief.budget}:undefined);
+    decisionMemory={...retained,pendingOperation:correctionOperation,plan:sameSources?(old?.view.plan??old?.previousPlan):null,pricesReadAt:sameSources?old?.view.pricesReadAt:null};
     // Only already validated traveler facts survive a rejected action. Prices
     // remain the matching local cache; no new quote or action is manufactured.
-    input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers:sameSources?old!.offers:[],at:Date.now(),previousPlan:decisionMemory.plan,sourceTrace:sameSources?old?.sourceTrace:undefined,
+    input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers:sameSources?old!.offers:[],at:Date.now(),previousPlan:decisionMemory.plan,pendingOperation:correctionOperation,sourceTrace:sameSources?old?.sourceTrace:undefined,
      view:{brief:retained.brief,notes:retained.notes,preferences,plan:null,pricesReadAt:decisionMemory.pricesReadAt??null,reused:sameSources,canResumeItinerary:false,sourcedOptions:sameSources?old!.view.sourcedOptions:[],elapsedMs:Math.round(performance.now()-start)}});
    }
    if(attempt===1)throw error;
@@ -101,12 +105,12 @@ export async function plannerTurn(input:{
    const rejectedResponse=error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_shape';
    if(error.code==='model_unavailable'&&!rejectedResponse)throw error;
    decisionFeedback=rejectedResponse?'The previous response was incomplete. Return one complete, short JSON decision.':error.message;
-  }
+  } finally { intakeElapsedMs+=performance.now()-attemptStart; }
  }
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');
  const brief=decision.brief,preferences=planningPreferences(brief,input.acceptedPreferences),key=sourceKey(brief,preferences);
  let offers:PlannerOffer[]=old?.offers??[],plan:TripPlan|null=old?.view.plan??null;
- let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:SourceTrace[]|null=null,sourceMs=0,modelCallMs=decision.modelCallMs;
+ let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:SourceTrace[]|null=null,sourceMs=0,modelCallMs=Math.round(intakeElapsedMs);
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
  if(!sameScope){plan=null;offers=[];pricesReadAt=null;reused=false;}
@@ -158,9 +162,10 @@ export async function plannerTurn(input:{
   // A returned HTTP 404 permits one fresh, read-only itinerary request using
   // the saved prices. Timeouts and uncertain transport failures stay resumable.
   for(let attempt=0;attempt<3;attempt++){
+   const attemptStart=performance.now();
    try {
     const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots)});
-    modelCallMs+=recommendation.modelCallMs;provider=recommendation.provider;
+    provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}
     console.warn(JSON.stringify({event:'busola_ai_selection_rejected',requestId:input.requestId,attempt:attempt+1,issues:checked.issues.map(({code,message})=>({code,message:message.slice(0,500)}))}));
@@ -180,7 +185,7 @@ export async function plannerTurn(input:{
     if(correctedSelection)throw error;
     correctedSelection=true;
     feedback=[{code:error.code,message:error.message}];
-   }
+   } finally { modelCallMs+=Math.round(performance.now()-attemptStart); }
   }
   if(!selected)throw new TravelAIError('model_evidence_invalid','The AI could not produce a supported itinerary from the current public prices. Your previous trip is preserved.');
   plan=selected;reply=selected.reply;status=offers.some(x=>x.amount!==null)?'results':'unavailable';

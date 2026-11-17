@@ -395,3 +395,10 @@ test('a retained action correction cannot carry old-city prices or itinerary int
  let checkpoint;await assert.rejects(plannerTurn(baseInput([user('Change the destination to Vienna. Build the full itinerary now.')],{savedState:{...baseline.state,token:'previous'},runModel:queueModel([decision('ask',{briefPatch:{destination:'Vienna'},evidence:{destination:'destination to Vienna'},reply:'Let me confirm that city change.'}),new Error('Synthetic second-call failure')]),onCheckpoint:state=>{checkpoint=state;}})),e=>e.code==='model_unavailable');
  assert.equal(checkpoint.view.brief.destination,'Vienna');assert.equal(checkpoint.offers.length,0);assert.equal(checkpoint.previousPlan,null);assert.equal(checkpoint.view.pricesReadAt,null);
 });
+
+test('intake correction checkpoints an applied budget delta so it cannot be applied twice',async()=>{
+ const report=sourceReport();const initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const calls=[];let checkpoint;
+ await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...initial.state,token:'budget-correction'},runModel:queueModel([decision('answer',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:cut},reply:'Your total is EUR 999.'}),new Error('Synthetic correction failure')],calls),onCheckpoint:s=>{checkpoint=s;}})),e=>e.code==='model_unavailable');
+ const data=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.equal(data.savedBrief.budget,1050);assert.equal(data.pendingOperation.budgetBefore,1300);assert.equal(data.pendingOperation.budgetAfter,1050);assert.equal(checkpoint.pendingOperation.budgetAfter,1050);
+});

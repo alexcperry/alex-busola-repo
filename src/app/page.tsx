@@ -896,6 +896,7 @@ export default function Page() {
                 agents={response?.activeAgents ?? []}
                 pending={chatLoading ? pendingAgents : []}
                 loading={chatLoading}
+                activityLabel={statusLine}
                 totalMs={response?.timing.totalMs ?? null}
                 phases={response?.timing.phases ?? null}
                 dataModeSummary={response?.dataModeSummary ?? null}
@@ -1031,7 +1032,7 @@ export default function Page() {
                 </ul>
               </section>
 
-              {response ? (
+              {response && !PUBLIC_PREVIEW ? (
                 <section className="bu-card bu-card-meta" aria-label="Parsed request">
                   <h2 className="bu-h">Parsed request</h2>
                   <dl className="bu-kv bu-mt-md">

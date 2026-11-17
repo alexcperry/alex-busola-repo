@@ -353,3 +353,48 @@ test('planning action validation preserves negation, conditional requests and ge
  for(const request of ['Do not build the trip yet.','Please plan our trip without searching.','If I confirm tomorrow, build the full itinerary.','Before you build the trip, ask me about pace.','How would you plan our trip?','This is a hypothetical example: build the itinerary.'])assert.equal((await decideTravelTurn({messages:[msg(request)],savedState:{brief},signal:signal(),runModel:model(answer)})).action,'ask');
  assert.equal((await decideTravelTurn({messages:[msg('Build the full itinerary.')],savedState:{brief:{...brief,startDate:null}},signal:signal(),runModel:model(answer)})).action,'ask');
 });
+
+test('traveler budget echoes accept code/symbol formats and remembered caps without admitting other prices',async()=>{
+ for(const copy of ['GBP 4,200','GBP 4200.00','£4,200','4200 GBP','GBP {{budget}}','{{budget}} GBP','GBP £4,200']){
+  const saved={brief:{...brief,budget:4200,currency:'GBP'}};
+  const r=await decideTravelTurn({messages:[msg('Please confirm my budget without searching.')],savedState:saved,signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:`Your budget is ${copy}.`,reason:'Confirm your saved budget.'})});
+  assert.equal(r.reply,'Your budget is {{budget}}.');
+ }
+ for(const copy of ['GBP 4201','EUR 4200','GBP 4200.50']){
+  await assert.rejects(decideTravelTurn({messages:[msg('Please confirm.')],savedState:{brief:{...brief,budget:4200,currency:'GBP'}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:`Your budget is ${copy}.`,reason:'Confirm.'})}),e=>e.code==='model_price_invalid'&&e.validatedMemory.brief.budget===4200);
+ }
+});
+
+test('consultation-only turns cannot dispatch sourcing and preserve validated facts for AI correction',async()=>{
+ for(const instruction of ['Do not search yet.','No source searches yet.','Please consult before searching.']){
+  const statement='Two adults from Zurich to Porto, 2027-05-14 to 2027-05-17, budget EUR 1800. '+instruction;
+  const decision={action:'search',briefPatch:{...brief},evidence:Object.fromEntries(Object.keys(brief).map(k=>[k,statement])),budgetChange:null,notes:['quiet room'],keepOfferIds:[],reply:'I will search.',reason:'Search requested.'};
+  await assert.rejects(decideTravelTurn({messages:[msg(statement)],signal:signal(),runModel:model(decision)}),e=>e.code==='model_evidence_invalid'&&/without searching/.test(e.message)&&e.validatedMemory.brief.budget===1800);
+ }
+});
+
+test('remember-only multi-city requests cannot silently collapse to one city',async()=>{
+ const statement='Three nights in each city, no search yet.';
+ await assert.rejects(decideTravelTurn({messages:[msg(statement)],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:'Understood.',reason:'Retain the trip.'})}),e=>e.code==='model_evidence_invalid'&&/multiple cities/.test(e.message));
+});
+
+test('relative budget edits accept only the independently calculated cap when model echoes it as a patch',async()=>{
+ const messages=[msg('Our total budget is EUR 2600.'),msg('Cut our total budget by EUR 250 but keep the food tour.')];
+ const value={action:'answer',briefPatch:{budget:2350},evidence:{budget:messages[1].content},budgetChange:null,notes:[],keepOfferIds:[],reply:'I will use {{budget}}.',reason:'Keep the food tour.'};
+ const r=await decideTravelTurn({messages,savedState:{brief:{...brief,budget:2600}},signal:signal(),runModel:model(value)});
+ assert.equal(r.brief.budget,2350);assert.equal(r.action,'revise');
+ await assert.rejects(decideTravelTurn({messages,savedState:{brief:{...brief,budget:2600}},signal:signal(),runModel:model({...value,briefPatch:{budget:2300}})}),e=>e.code==='tool_arguments_invalid');
+});
+
+test('budget edits cannot erase unrelated preferences through empty extraction arrays',async()=>{
+ const statement='Cut our budget by EUR 250 but keep the Porto food tour.';
+ const value={action:'revise',briefPatch:{preferences:[]},evidence:{preferences:statement},budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:statement},notes:[],keepOfferIds:[],reply:'I will revise.',reason:'Budget change.'};
+ await assert.rejects(decideTravelTurn({messages:[msg(statement)],savedState:{brief},signal:signal(),runModel:model(value)}),e=>e.code==='model_evidence_invalid'&&/preferences/.test(e.message));
+ const r=await decideTravelTurn({messages:[msg(statement)],savedState:{brief},signal:signal(),runModel:model({...value,briefPatch:{},evidence:{}})});
+ assert.deepEqual(Array.from(r.brief.preferences),['quiet room']);assert.deepEqual(Array.from(r.brief.pinnedInterests),['Porto food tour']);assert.equal(r.brief.budget,1550);
+});
+
+test('an earlier multi-city request cannot be silently collapsed on the next planning turn',async()=>{
+ const messages=[msg('Three nights in each city, no search yet.'),msg('Build the full itinerary now.')];
+ await assert.rejects(decideTravelTurn({messages,savedState:{brief},signal:signal(),runModel:model({action:'search',briefPatch:{},notes:[],keepOfferIds:[],reply:'I will build it.',reason:'Plan the trip.'})}),e=>e.code==='model_evidence_invalid'&&/multiple cities/.test(e.message));
+});
