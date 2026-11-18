@@ -1,3 +1,4 @@
+import {canonicalCityText} from './travel-city-names';
 /** Public travel pricing: queries find sources, only freshly read product pages supply money. */
 import { createHash } from 'node:crypto';
 import {publicOperatorPages,verifyOperatorPrices} from './public-operator-prices';
@@ -30,7 +31,7 @@ const safe = (s:string) => s.replace(/[\r\n]/g,' ').replace(/(?:-?site|inurl|all
 const clean = (s:string) => s.replace(/&#(?:x([a-f\d]+)|(\d+));/gi,(_m,h,d)=>{const n=parseInt(h??d,h?16:10);return n>0&&n<=0x10ffff?String.fromCodePoint(n):' ';}).replace(/<[^>]*>/g,' ').replace(/\[([^\]]+)\]\(([^)]*)\)/g,'$1').replace(/[*_`#]/g,'').replace(/&nbsp;|&#160;/g,' ').replace(/&amp;/g,'&').replace(/\s+/g,' ').trim();
 const normalize=(s:string)=>clean(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 // Common city endonyms on local operator pages. Only normalize names, never prices, routes or venues.
-const cityText=(s:string)=>normalize(s).replace(/\b(?:lisboa|lisbonne|lissabon)\b/g,'lisbon').replace(/\b(?:milano|mailand)\b/g,'milan').replace(/\b(?:roma|rom)\b/g,'rome').replace(/\b(?:wien|vienne)\b/g,'vienna').replace(/\bmunchen\b/g,'munich').replace(/\bpraha\b/g,'prague').replace(/\bwarszawa\b/g,'warsaw').replace(/\bfirenze\b/g,'florence').replace(/\bbruxelles|brussel\b/g,'brussels');
+const cityText=(s:string)=>canonicalCityText(normalize(s));
 const has=(text:string,needle:string)=>cityText(text).includes(cityText(needle));
 const money=(v:number)=>Math.round(v*100)/100;
 const unique=<T>(xs:T[])=>[...new Set(xs)];
@@ -62,8 +63,8 @@ export function buildTripSourceQuery(i:TripSourceInput,l:Lane):string {
   if(i.slot){
     const date=fmtDate(i.startDate), p=i.slot.occupancy;
     if(i.slot.mode==='oneway')return `flights ${orig} to ${dest} ${date} official airline one-way ${l.cabin??'economy'} fare per passenger ${who} ${hint}`;
-    if(i.slot.mode==='room')return `${dest} official hotel ${p===1?'single room':p===2?'double or twin room':p?`room for ${p} guests`:'room'} rates from per night ${dates} ${hint}`;
-    if(i.slot.mode==='intercity')return `${orig} to ${dest} ${date} official coach train ticket from per person ${who} ${hint}`;
+    if(i.slot.mode==='room')return `"${dest.replaceAll('"','')}" ${p===1?'"single room"':p===2?'"double room"':p?`room for ${p} guests`:'room'} "price list" per night pension ${hint}`;
+    if(i.slot.mode==='intercity')return `${orig} to ${dest} ${date} official ${/\b(?:trains?|rail)\b/i.test((i.preferences??[]).join(' '))?'train rail':'coach train'} ticket from per person ${who} ${hint}`;
     if(i.slot.mode==='airport-arrival'||i.slot.mode==='airport-departure')return `${dest} airport city centre bus metro official single ticket fare ${cur(i.currency)} ${hint}`;
     if(i.slot.mode==='experience')return `${dest} ${interest(i)||'walking tour'} official tour operator adult price per person ${dates} ${hint}`;
   }
@@ -221,10 +222,26 @@ function editorialOrStale(title:string,url:string):boolean {
   if(/(?:^|\.)community\.|(?:^|\.)forum\.|(?:^|\.)reddit\.|(?:^|\.)tripadvisor\..*\/ShowTopic/i.test(host))return true;
   if(/forum|showtopic[-/]|travel-board|discussion|(?:^|[-_/])guide(?:[-./]|$)|(?:^|[-_/])tips(?:[-./]|$)|(?:^|[-_/])advice(?:[-./]|$)|travel.?guide|dh20\d{2}|msrconf|issbd/.test(path+' '+host))return true;
   if(/\b(?:forum|community discussion|travel advice|travel board|what (?:a room|it) (?:really )?costs|tourist guide|tickets, lines and map|getting from |ways to get|transportation options compared|dh20\d{2})\b/i.test(title))return true;
-  return /\b(?:city guide|travel guide|cost of living|best \d+|best guided|what to expect|travel tips|travel news|conference|symposium|delegate rates|dh20[0-9]{2}|average (?:cost|price))\b/i.test(title)||/\/(?:city-guides?|travel-guides?|guides?|blog|stories?|news|articles?)(?:\/|$)/i.test(new URL(url).pathname);}
+  return /\b(?:preferential rates|united nations|corporate contract|city guide|travel guide|cost of living|best \d+|best guided|what to expect|travel tips|travel news|conference|symposium|delegate rates|dh20[0-9]{2}|average (?:cost|price))\b/i.test(title)||/\/(?:city-guides?|travel-guides?|guides?|blog|stories?|news|articles?)(?:\/|$)/i.test(new URL(url).pathname);}
 function publicLinks(page:PublicPage):{url:string;label:string}[]{
  const out:{url:string;label:string}[]=[];for(const m of page.html.matchAll(/<a\b[^>]*?href=["']([^"'<>]{1,1600})["'][^>]*>([\s\S]{0,650}?)<\/a>/gi)){let u='';try{u=publicWebUrl(new URL(m[1].replace(/&amp;/g,'&'),page.url).href)||'';}catch{continue;}if(u&&!out.some(x=>x.url===u))out.push({url:u,label:clean(m[2])});if(out.length>=350)break;}return out;
 }
+/** Follow only pricing/room links actually supplied by this public property. */
+export function relatedStayLinks(page:PublicPage,occupancy?:number):{url:string;label:string}[]{
+ const host=(url:string)=>new URL(url).hostname.replace(/^www\./,'');
+ const wanted=occupancy===1?/\bsingle\b/i:occupancy===2?/\b(?:double|twin)\b/i:/\broom\b/i;
+ const score=(link:{url:string;label:string})=>{
+  const path=new URL(link.url).pathname;let nearPrice=false,from=0;
+  for(let n=0;n<8;n++){const at=page.html.indexOf(path,from);if(at<0)break;from=at+path.length;
+   const context=clean(page.html.slice(Math.max(0,at-850),at+850).replace(/&euro;/gi,'€'));
+   if(/(?:EUR|GBP|USD|[€£$])\s*\d|\d[\d,.]*\s*[€£]/i.test(context)){nearPrice=true;break;}
+  }
+  return Number(wanted.test(link.label+' '+path))*40+Number(nearPrice)*20+Number(/stay|save|deal|promo|discount/i.test(path))*8+Number(/rate|price|offer|tariff/i.test(path+link.label))*5;
+ };
+ return publicLinks(page).filter(link=>link.url.replace(/\/$/,'')!==page.url.replace(/\/$/,'')&&host(link.url)===host(page.url)&&/room|offer|rate|price|tariff|package|special|stay|save|deal|promo/i.test(link.label+' '+new URL(link.url).pathname)&&!/checkout|payment|cart|account|login/i.test(new URL(link.url).pathname))
+  .sort((a,b)=>score(b)-score(a)).slice(0,2);
+}
+
 export function qualifyTripPage(i:TripSourceInput,l:Lane,page:PublicPage):TripSourceOption[] {
   if(!publicWebUrl(page.url)||!Number.isFinite(Date.parse(page.observedAt)))return [];
   // News, TripAdvisor-style price summaries and citywide averages are not bookable products.
@@ -276,10 +293,10 @@ function supplierDiscoveryQuery(i:TripSourceInput):string {
   const origin=safe(i.origin),destination=safe(i.destination);
   switch(i.slot?.mode){
     case 'oneway':return `${origin} to ${destination} cheap flights airline low fare calendar one way`;
-    case 'room':return `${destination} "${i.slot.occupancy===1?'single room':i.slot.occupancy===2?'double room':'room'}" "per night" "official website"`;
-    case 'intercity':return `${origin} to ${destination} bus tickets from coach operator`;
+    case 'room':return `${destination} hotel "${i.slot.occupancy===1?'single room':i.slot.occupancy===2?'double room':'room'}" "per night"`;
+    case 'intercity':return `${origin} to ${destination} ${/\b(?:train|rail)\b/i.test((i.preferences??[]).join(' '))?'train rail official tickets fare':'bus tickets from coach operator'}`;
     case 'airport-arrival':
-    case 'airport-departure':return `${destination} airport city centre fare operator airport bus metro price per trip`;
+    case 'airport-departure':return `${destination} airport official public transport ticket tariff adult single journey price`;
     case 'experience':return `${destination} ${[...new Set(interest(i).split(' '))].join(' ')} tour operator tickets price`;
     default:return '';
   }
@@ -293,11 +310,12 @@ function rankHit(i:TripSourceInput,l:Lane,r:PublicSearchRow):number {
   if(l.kind==='stay'&&/hotel|guesthouse|apartment/.test(r.title.toLowerCase()))score+=3;
   if(/[€£]|\bEUR\b/i.test(r.description))score+=2;
   if(/tripadvisor|reddit|pinterest|instagram|youtube|quora|facebook|wikipedia|wikivoyage|\/city-guides?\/|\/travel-guides?\/|\/stor(?:y|ies)\//.test(url))score-=12;
+  if(l.kind==='transfer'&&/\.aero$/i.test(new URL(url).hostname)&&/airport|aeroporto|aeropuerto/i.test(s))score+=20;
   if(l.kind==='transfer'&&/metro|airport|transit|shuttle/.test(new URL(url).hostname)){score+=6;if(/airport|aeroporto/.test(new URL(url).pathname))score+=8;}
   if(editorialOrStale(r.title,r.url)||/\b(?:conference|congress|symposium|delegates?)\b/i.test(s))score-=30;
   if(l.kind==='stay'&&/(?:guesthouse|double room|room rates|per night|double rooms)/i.test(s))score+=4;
   if(l.kind==='activity'&&/food|tours?|culinary/.test(new URL(url).hostname)&&!url.includes('guide'))score+=3;
-  if(l.kind==='stay'&&/hotel|hostel|inn/.test(new URL(url).hostname))score+=3;
+  if(l.kind==='stay'&&/hotel|hostel|inn|pension|guesthouse/.test(new URL(url).hostname))score+=3;
   if(l.kind==='flight'&&/airline|airways|air\.|fly|aviation|flights-from/.test(url)&&has(r.title,i.origin)&&has(r.title,i.destination))score+=6;
   if(/average|travel guide|cost of living|blog|forum|review of/.test(s))score-=4;
   if(/round.trip|return fare|nightly rate|per (?:person|adult|night)|starting at|tickets from|single ticket/.test(s))score+=2;
@@ -306,6 +324,8 @@ function rankHit(i:TripSourceInput,l:Lane,r:PublicSearchRow):number {
     const comparison=/\b(?:compare|best hotels|hotels in|top hotels|find and compare|hotel deals|price comparison)\b/i.test(s);
     if(comparison&&l.kind==='stay')score-=12;
     if(l.kind==='stay'&&/\/(?:rooms?|accommodation|habitaciones|quartos)(?:[/-]|$)/i.test(pathname)&&!comparison)score+=12;
+    if(l.kind==='stay'&&/\b(?:rates?|tariffs?|prices?|preisliste|cenik|cennik)\b/i.test(pathname.replace(/[-_]/g,' '))&&!comparison)score+=16;
+    if(l.kind==='stay'&&!comparison&&/\b(?:price list|rooms? (?:and|&) prices|tariffs?|cenik|cennik)\b/i.test(canonicalCityText(r.title)))score+=16;
     if(l.kind==='flight'&&/\/(?:cheap-flights|low-fare-calendar|flights-from|vuelos-baratos)\//i.test(pathname)&&!/(?:comparison|reviews)/i.test(s))score+=8;
     if(i.slot.mode==='intercity'&&/\/(?:bus-routes|coach-routes|bus-tickets)\//i.test(pathname))score+=14;
     if(l.kind==='activity'&&hostname.includes('tour')&&!/activities|tourradar|tripadvisor|guide|viator/.test(hostname))score+=6;
@@ -346,7 +366,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const readCache=new Map<string,Promise<Awaited<ReturnType<typeof scrapePublicPage>>>>(); const httpCache=new Map<string,Promise<PublicPage|null>>();
   let browserReads=0;const localKinds=new Set<PlannerKind>();
   const pages=new Map<string,{page:PublicPage;kinds:Set<PlannerKind>;lanes:Set<string>;priority:number}>();
-  const remember=(page:PublicPage,l:Lane,priority=0)=>{const lane=l.kind+':'+(l.reverse?'inbound':l.cabin==='business'?'business':'outbound'),prior=pages.get(page.url);if(prior){prior.kinds.add(l.kind);prior.lanes.add(lane);prior.priority=Math.max(prior.priority,priority);}else pages.set(page.url,{page,kinds:new Set([l.kind]),lanes:new Set([lane]),priority});};
+  const remember=(page:PublicPage,l:Lane,priority=0)=>{priority+=Math.min(30,qualifyTripPage(i,l,page).filter(row=>row.unitPrice!==null&&row.basis!=='unknown').length*10);const lane=l.kind+':'+(l.reverse?'inbound':l.cabin==='business'?'business':'outbound'),prior=pages.get(page.url);if(prior){prior.kinds.add(l.kind);prior.lanes.add(lane);prior.priority=Math.max(prior.priority,priority);}else pages.set(page.url,{page,kinds:new Set([l.kind]),lanes:new Set([lane]),priority});};
   // Fetch conversion evidence in parallel with public retrieval; semantic interpretation gets its own deadline.
   const fxSignal=AbortSignal.any([options.signal??new AbortController().signal,AbortSignal.timeout(3200)]);
   const fxTask=deps.fx(fxSignal).catch(()=>null);
@@ -355,50 +375,74 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     const query=i.slot?buildTripSourceQuery(i,l):deps===transport&&l.kind==='stay'?`${i.destination} hotel rooms official "from" "per night" double room`:deps===transport&&l.kind==='activity'&&wordsFood.test(interest(i))?`${i.destination} "food tour" operator official price per person adults ${i.currency}`:buildTripSourceQuery(i,l),start=performance.now();
     const reply=await withinWebLimit(signal,()=>deps.search(query,{signal,limit:6,timeoutMs:7800}));
     traces.push({kind:l.kind,phase:'search',query,elapsedMs:Math.round(performance.now()-start),outcome:reply.ok?`${reply.results.length} candidate links`:reply.code});
-    const discoveryRows=reply.ok?reply.results:deps===transport?await publicHtmlDiscovery(query,signal):[];
+    const discoveryRows=(reply.ok?reply.results:deps===transport?await publicHtmlDiscovery(query,signal):[]).filter(r=>!editorialOrStale(r.title,r.url));
     if(!discoveryRows.length&&!reply.ok){return [];}
     const byDomain=new Set<string>(),ranked=[...discoveryRows].filter(r=>publicWebUrl(r.url)).sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a));
     const ordered=ranked.filter(r=>{const d=new URL(r.url).hostname;if(byDomain.has(d))return false;byDomain.add(d);return true;});
-    const fallback=i.slot?null:checkoutPage(i,l);if(fallback&&!ranked.some(r=>r.url===fallback.url))ordered.push(fallback);
+    const fallback=i.slot&&l.kind!=='stay'?null:checkoutPage(i,l);if(fallback&&!ranked.some(r=>r.url===fallback.url))ordered.push(fallback);
     const discovery=(r:PublicSearchRow):TripSourceOption=>({component:l.kind,title:r.title||new URL(r.url).hostname,url:r.url,sourceHost:new URL(r.url).hostname,observedAt:new Date().toISOString(),unitPrice:null,currency:null,basis:'unknown',quantity:null,estimatedTotal:null,match:'unpriced',assumptions:['Public discovery link; no qualified price was read.'],evidenceText:'',tags:[],fromPrice:false});
+    const qualifyRead=async(page:PublicPage):Promise<TripSourceOption[]>=>{
+      const hints=qualifyTripPage(i,l,page);
+      if(deps!==transport)return hints;
+      const {verifyLiteralPlannerOptions}=await import('./trip-planner-extract');
+      return [...hints,...verifyLiteralPlannerOptions(i,page,hints,options.signal??new AbortController().signal)];
+    };
     async function read(r:PublicSearchRow,mayBrowser:boolean,directOnly=false):Promise<TripSourceOption[]>{
       if(signal.aborted)return [];
       const t=performance.now();
-      if(deps===transport){let net=httpCache.get(r.url);if(!net){net=directTripPage(r.url,signal);httpCache.set(r.url,net);}const actual=await net;if(actual)remember(actual,l,rankHit(i,l,r));let direct=actual?qualifyTripPage(i,l,actual):[];
+      if(deps===transport){let net=httpCache.get(r.url);if(!net){net=directTripPage(r.url,signal);httpCache.set(r.url,net);}const actual=await net;if(actual)remember(actual,l,rankHit(i,l,r));let direct=actual?await qualifyRead(actual):[];
         traces.push({kind:l.kind,phase:'direct',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:actual?`${direct.length} priced options on ${actual.title.slice(0,90)}`:'No admissible public HTML'});
-        if(direct.some(v=>v.estimatedTotal!==null))return direct;
+        if(actual&&l.kind==='stay'&&i.slot?.mode==='room'){
+          const confirmed=direct.filter(row=>row.semanticProof);
+          if(!confirmed.some(row=>row.estimatedTotal!==null)){
+            const related=await Promise.all(relatedStayLinks(actual,i.slot.occupancy).map(async link=>{
+              let task=httpCache.get(link.url);if(!task){task=directTripPage(link.url,signal);httpCache.set(link.url,task);}
+              const page=await task;if(page)remember(page,l,rankHit(i,l,r)-8);
+              let found=page?await qualifyRead(page):[];
+              traces.push({kind:l.kind,phase:'direct',url:link.url,elapsedMs:Math.round(performance.now()-t),outcome:page?'Read a linked property room/offer page':'Linked property page unavailable'});
+              if(mayBrowser&&!directOnly&&!localKinds.has(l.kind)&&!signal.aborted&&!found.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&/reservations?|booking|availability/i.test(new URL(link.url).pathname)){
+                localKinds.add(l.kind);const beganBrowser=performance.now();
+                const rendered=await readPlannerPage(link.url,{signal,timeoutMs:9000});
+                if(rendered.ok){remember(rendered.page,l,rankHit(i,l,r)-8);found=[...found,...await qualifyRead(rendered.page)];}
+                traces.push({kind:l.kind,phase:'browser',url:link.url,elapsedMs:Math.round(performance.now()-beganBrowser),outcome:rendered.ok?'Rendered linked public availability page':rendered.code});
+              }
+              return found;
+            }));direct.push(...related.flat());
+          }
+        }
+        if(direct.some(v=>v.semanticProof&&v.estimatedTotal!==null))return direct;
         if(actual&&l.kind==='transfer'&&/metro|airport|aeroport|transit/i.test(new URL(actual.url).hostname)){
           const destHost=new URL(actual.url).hostname.replace(/^www\./,'');const ds=publicLinks(actual).filter(x=>x.url!==actual.url&&/airport|aeroporto|aeropuerto/i.test(x.label+' '+new URL(x.url).pathname)&&new URL(x.url).hostname.replace(/^www\./,'')===destHost).sort((a,b)=>Number(/metro.*airport|airport.*metro/i.test(b.url+b.label))-Number(/metro.*airport|airport.*metro/i.test(a.url+a.label))).slice(0,2);
-          const linked=await Promise.all(ds.map(async x=>{let t=httpCache.get(x.url);if(!t){t=directTripPage(x.url,signal);httpCache.set(x.url,t);}const page=await t;if(page)remember(page,l,rankHit(i,l,r)+2);const found=page?qualifyTripPage(i,l,page):[];traces.push({kind:l.kind,phase:'direct',url:x.url,elapsedMs:Math.round(performance.now()-start),outcome:`${found.length} priced options from linked operator airport page`});return found;}));direct=linked.flat();if(direct.some(v=>v.estimatedTotal!==null))return direct;
+          const linked=await Promise.all(ds.map(async x=>{let t=httpCache.get(x.url);if(!t){t=directTripPage(x.url,signal);httpCache.set(x.url,t);}const page=await t;if(page)remember(page,l,rankHit(i,l,r)+2);const found=page?await qualifyRead(page):[];traces.push({kind:l.kind,phase:'direct',url:x.url,elapsedMs:Math.round(performance.now()-start),outcome:`${found.length} priced options from linked operator airport page`});return found;}));direct=linked.flat();if(direct.some(v=>v.semanticProof&&v.estimatedTotal!==null))return direct;
         }
 
 
         // A full, readable page has already been inspected: don't scrape the same HTML again or spend a browser slot on it.
         if(directOnly||actual&&actual.markdown.trim().length>1000&&!/enable javascript|turn on javascript|loading availability/i.test(actual.markdown.slice(0,450)))return direct;
-        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});if(br.ok)remember(br.page,l,rankHit(i,l,r));const parsed=br.ok?qualifyTripPage(i,l,br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});if(br.ok)return parsed;}
+        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});if(br.ok)remember(br.page,l,rankHit(i,l,r));const parsed=br.ok?await qualifyRead(br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});if(br.ok)return parsed;}
       }
       let task=readCache.get(r.url);if(!task){task=withinWebLimit(signal,()=>deps.read(r.url,{signal,timeoutMs:6200}));readCache.set(r.url,task);}
-      const out=await task;if(out.ok)remember(out.page,l,rankHit(i,l,r));let rows=out.ok?qualifyTripPage(i,l,out.page):[];
+      const out=await task;if(out.ok)remember(out.page,l,rankHit(i,l,r));let rows=out.ok?await qualifyRead(out.page):[];
       traces.push({kind:l.kind,phase:'read',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:out.ok?`${rows.length} priced options`:out.code});
-      if(!rows.some(v=>v.quantity!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...qualifyTripPage(i,l,br.page)];}traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});}
-      if(!rows.some(v=>v.quantity!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted){
-        browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...qualifyTripPage(i,l,br.page)];}
+      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...await qualifyRead(br.page)];}traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});}
+      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted){
+        browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...await qualifyRead(br.page)];}
         traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-bt),outcome:br.ok?`${rows.length} priced options`:br.code});
       }
       return rows;
     }
     const extra=deps===transport&&!l.reverse?(async()=>{const q=i.slot?supplierDiscoveryQuery(i):l.kind==='stay'?buildTripSourceQuery(i,l):alternateQuery(i,l);const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6500}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} additional source candidates`:x.code});return x.ok?x.results:[];})():Promise.resolve([] as PublicSearchRow[]);
-    const targeted=deps===transport&&!i.slot&&(l.kind==='stay'||l.kind==='transfer')?(async()=>{const q=l.kind==='stay'?`${i.destination} hotel guesthouse official double room "from" "per night" ${i.currency}`: `${i.destination} by metro from the airport official metro contactless price per journey`;const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6000}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} targeted source candidates`:x.code});return x.ok?x.results:await publicHtmlDiscovery(q,signal);})():Promise.resolve([] as PublicSearchRow[]);
-    const extraRows=(await Promise.all([extra,targeted])).flat(); const uniqRows=new Map([...ordered,...extraRows.filter(r=>publicWebUrl(r.url))].map(r=>[r.url,r]));
+    const targeted=deps===transport&&(l.kind==='stay'||!i.slot&&l.kind==='transfer')?(async()=>{const q=l.kind==='stay'?`${i.destination} guesthouse pension official ${i.slot?.occupancy===1?'single':'double'} room prices per night ${i.currency}`: `${i.destination} by metro from the airport official metro contactless price per journey`;const b=performance.now();const x=await withinWebLimit(signal,()=>deps.search(q,{signal,limit:6,timeoutMs:6000}));traces.push({kind:l.kind,phase:'search',query:q,elapsedMs:Math.round(performance.now()-b),outcome:x.ok?`${x.results.length} targeted source candidates`:x.code});return x.ok?x.results:await publicHtmlDiscovery(q,signal);})():Promise.resolve([] as PublicSearchRow[]);
+    const extraRows=(await Promise.all([extra,targeted])).flat(); const uniqRows=new Map([...ordered,...extraRows.filter(r=>publicWebUrl(r.url)&&!editorialOrStale(r.title,r.url))].map(r=>[r.url,r]));
     ordered.splice(0,ordered.length,...[...uniqRows.values()].sort((a,b)=>rankHit(i,l,b)-rankHit(i,l,a)));
     // Read a diverse set directly in the first wave. Don't hold operator sources behind paid scrape retries for blocked aggregators.
     let rows:TripSourceOption[]=[]; const recover=async(p:Promise<TripSourceOption[]>)=>{try{return await p;}catch{return [];}};
     if(deps===transport){
       const quick=ordered.slice(0,9);rows=(await Promise.all(quick.map(r=>recover(read(r,false,true))))).flat();
-      if(!rows.some(x=>x.estimatedTotal!==null)&&!signal.aborted){
+      if(!rows.some(x=>x.semanticProof&&x.estimatedTotal!==null)&&!signal.aborted){
         const more=ordered.slice(9,14);rows.push(...(await Promise.all(more.map(r=>recover(read(r,false,true))))).flat());
       }
-      if(!rows.some(x=>x.estimatedTotal!==null)&&!signal.aborted&&performance.now()-began<25500){
+      if(!rows.some(x=>x.semanticProof&&x.estimatedTotal!==null)&&!signal.aborted&&performance.now()-began<25500){
         // Reserve a render slot for a plausible dynamic property page. Editorial/conference URLs have already been removed.
         const candidates=ordered.slice(0,8);const missing=await Promise.all(candidates.map(async r=>({r,page:await httpCache.get(r.url)})));
         const best=missing.sort((a,b)=>Number(!b.page||b.page.markdown.length<1000)-Number(!a.page||a.page.markdown.length<1000)).slice(0,2);
@@ -421,7 +465,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
           const verified=page?verifyOperatorPrices(i,entry,page):[];
           traces.push({kind:l.kind,phase:'read',url:entry.url,elapsedMs:Math.round(performance.now()-began),
             outcome:verified.length?`Verified ${verified.length} published product rates`:'No verifiable published operator rate'});
-          if(verified.length){components[l.kind].push(...verified);return [];}
+          if(verified.length){components[l.kind].push(...verified);if(!(i.slot.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((i.preferences??[]).join(' '))))return [];}
         }
       }
       return await lane(l);
@@ -434,8 +478,13 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const completed=await Promise.all(tasks);if(options.signal?.aborted)throw options.signal.reason;
   // Regex outputs are discovery hints only. Neither their prices nor their unit guesses enter inventory.
   const asDiscovery=(row:TripSourceOption):TripSourceOption=>({...row,unitPrice:null,currency:null,basis:'unknown',quantity:null,estimatedTotal:null,match:'unpriced',fromPrice:false,fare:undefined,semanticProof:undefined,assumptions:['Public discovery link; no semantic product/price evidence has been accepted.'],evidenceText:''});
-  completed.forEach((rows,ix)=>components[jobs[ix].kind].push(...rows.map(asDiscovery)));
-  const rankedPages=[...pages.values()].sort((a,b)=>b.priority-a.priority);
+  completed.forEach((rows,ix)=>components[jobs[ix].kind].push(...rows.map(row=>row.semanticProof?.contract==='public-source-semantics-v1'?row:asDiscovery(row))));
+  const sortedPages=[...pages.values()].sort((a,b)=>b.priority-a.priority);
+  // Preserve independent supplier coverage before spending the bounded reader
+  // on several promotions/room links from the same property or comparison site.
+  const counts=new Map<string,number>(),primary:typeof sortedPages=[],overflow:typeof sortedPages=[];
+  for(const entry of sortedPages){const host=new URL(entry.page.url).hostname.replace(/^www\./,'');const count=counts.get(host)??0;counts.set(host,count+1);(count<2?primary:overflow).push(entry);}
+  const rankedPages=[...primary,...overflow];
   const selected:typeof rankedPages=[];
   for(const kind of wanted){
     if(kind==='flight'&&!i.slot)for(const lane of ['flight:outbound','flight:inbound','flight:business']){const row=rankedPages.find(p=>p.lanes.has(lane));if(row&&!selected.includes(row))selected.push(row);}
@@ -443,13 +492,47 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   }
   for(const row of rankedPages)if(selected.length<10&&!selected.includes(row))selected.push(row);
   const batchPages=selected.slice(0,10).map(p=>({page:p.page,kinds:[...p.kinds]}));
+  // Literal product cards with explicit units can be verified by tools before
+  // dispatching expensive semantic reads. Missing/ambiguous coverage still goes
+  // through the normal central AI reader; no provider is selected here.
+  if(deps===transport){
+    const {verifyLiteralPlannerOptions}=await import('./trip-planner-extract');
+    for(const entry of rankedPages)for(const kind of entry.kinds){
+      const literal=verifyLiteralPlannerOptions(i,entry.page,qualifyTripPage(i,{kind},entry.page),options.signal??new AbortController().signal);
+      components[kind].push(...literal);
+    }
+  }
+  const prefersRail=i.slot?.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((i.preferences??[]).join(' '));
+  const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null));
+  const semanticPages=batchPages.map(entry=>({...entry,kinds:entry.kinds.filter(kind=>missingKinds.includes(kind))})).filter(entry=>entry.kinds.length);
   const semanticReader=options.semanticReader??deps.semantic;
-  if(semanticReader&&batchPages.length){
+  if(semanticReader&&semanticPages.length){
     const start=performance.now();let semantic:TripSourceOption[]=[];
-    try{semantic=await semanticReader({input:i,pages:batchPages,signal:options.signal??new AbortController().signal,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-start),outcome})});}catch(error){if(options.signal?.aborted)throw error;}
+    try{semantic=await semanticReader({input:i,pages:semanticPages,signal:options.signal??new AbortController().signal,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-start),outcome})});}catch(error){if(options.signal?.aborted)throw error;}
     const proven=semantic.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product');
     for(const row of proven)if(wanted.includes(row.component))components[row.component].push(row);
     for(const kind of wanted)traces.push({kind,phase:'read',elapsedMs:Math.round(performance.now()-start),outcome:`${proven.filter(row=>row.component===kind).length} semantically verified base product rates from one shared central AI batch; absent components remain unpriced.`});
+  }
+  // If normal discovery found no usable room rate, let the AI choose one
+  // materially different public search. Existing priced components are untouched.
+  if(deps===transport&&i.slot?.mode==='room'&&!components.stay.some(row=>row.semanticProof&&row.estimatedTotal!==null)&&options.signal&&!options.signal.aborted&&performance.now()-began<80000){
+    const refine=AbortSignal.any([options.signal,AbortSignal.timeout(35000)]);
+    try{
+      const {planRoomRateQuery}=await import('./trip-planner-extract');
+      const query=await planRoomRateQuery(i,[...pages.values()].map(row=>row.page),traces.flatMap(trace=>trace.query?[trace.query]:[]),refine);
+      if(query){
+        const at=performance.now(),search=await withinWebLimit(refine,()=>deps.search(query,{signal:refine,limit:8,timeoutMs:10000}));
+        traces.push({kind:'stay',phase:'search',query,elapsedMs:Math.round(performance.now()-at),outcome:search.ok?`${search.results.length} AI-refined public source candidates`:search.code});
+        const newPages:PublicPage[]=[];
+        if(search.ok)await Promise.all(search.results.filter(row=>!pages.has(row.url)&&!editorialOrStale(row.title,row.url)).slice(0,8).map(async row=>{
+          const page=await directTripPage(row.url,refine);if(page)newPages.push(page);
+        }));
+        if(newPages.length&&semanticReader){
+          const refined=await semanticReader({input:i,pages:newPages.map(page=>({page,kinds:['stay' as const]})),signal:refine,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-at),outcome})});
+          components.stay.push(...refined.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product'));
+        }
+      }
+    }catch{options.signal.throwIfAborted();traces.push({kind:'stay',phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Room-rate refinement did not return a verified rate within its budget'});}
   }
   const all=Object.values(components).flat();
   if(all.some(v=>v.unitPrice&&v.currency!==i.currency)&&!options.signal?.aborted){

@@ -169,6 +169,19 @@ export function protectStructuredUserContent(content){
  return `<${tag}>\n${content}\n</${tag}>`;
 }
 
+/** Some centrally selected providers require alternating roles. Adjacent
+ * messages from the same speaker remain one turn; preserve their exact order
+ * and content without inventing an assistant acknowledgement. */
+export function coalesceAdjacentMessages(messages){
+ const turns=[];
+ for(const message of messages){
+  const previous=turns.at(-1);
+  if(previous&&previous.role===message.role)previous.content+='\n\n'+message.content;
+  else turns.push({...message});
+ }
+ return turns;
+}
+
 export async function requestSandboxLLM(
   messages,
   signal,
@@ -209,15 +222,20 @@ export async function requestSandboxLLM(
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
-      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'busola_reply', schema: jsonSchema } } }),
+      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_object' } }),
       // Task effort is optional; central routing owns provider/model compatibility.
       ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
-      // JSON schema is a decoder constraint, not an API tool or thinking request.
+      // Portable JSON syntax is a decoder constraint; the exact contract is model-visible and locally validated.
       // System content also records the exact central model/connection profile.
-      messages: [
-        { role: 'system', content: [...messages.filter(m => m.role === 'system').map(m => m.content), SANDBOX_RUNTIME_PROFILE].join('\n\n') },
+      messages: coalesceAdjacentMessages([
+        { role: 'system', content: (content=>jsonSchema===undefined?content:protectStructuredUserContent(content))([
+          ...messages.filter(m => m.role === 'system').map(m => m.content),
+          ...(jsonSchema !== undefined && !messages.some(m => m.role === 'system' && m.content.includes(JSON.stringify(jsonSchema)))
+            ? ['Return one JSON object conforming to this exact output contract. Do not emit prose outside the object.\nOutput schema: ' + JSON.stringify(jsonSchema) + '\nEND OUTPUT SCHEMA'] : []),
+          SANDBOX_RUNTIME_PROFILE,
+        ].join('\n\n')) },
         ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
-      ],
+      ]),
     }),
   })
     .catch(() => {
@@ -247,12 +265,19 @@ export async function requestSandboxLLM(
 
   const validationStart = performance.now();
   const message = result?.choices?.[0]?.message;
+  // Some JSON-mode providers hit their token limit while emitting trailing
+  // whitespace after a complete object. Accept only a fully parsed object;
+  // each caller still validates every application field and source citation.
+  let completeJsonAtLimit=false;
+  if(jsonSchema!==undefined&&result?.choices?.[0]?.finish_reason==='length'&&typeof message?.content==='string'){
+    try{const parsed=JSON.parse(message.content);completeJsonAtLimit=parsed!==null&&typeof parsed==='object'&&!Array.isArray(parsed);}catch{}
+  }
   if (
     !Array.isArray(result?.choices) || result.choices.length !== 1 ||
-    result.choices[0]?.finish_reason !== 'stop' ||
+    (result.choices[0]?.finish_reason !== 'stop' && !completeJsonAtLimit) ||
     message?.role !== 'assistant' || typeof message.content !== 'string' ||
-    (message.tool_calls !== undefined && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
-    message.function_call !== undefined
+    (message.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+    message.function_call != null
   ) {
     throw new SandboxReplyError('gateway_shape');
   }

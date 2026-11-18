@@ -14,7 +14,8 @@ export function sourceSlots(b:PlannerBrief):SourceSlot[] {
  }
  for(const [n,s] of stops.entries()){
   if(wanted.includes('stay')){
-   const occupancy=b.roomOccupancies?.length?b.roomOccupancies:[undefined];
+   const party=(b.adults??0)+(b.children??0);
+   const occupancy=b.roomOccupancies?.length?b.roomOccupancies:[b.rooms===1&&party>0?party:undefined];
    for(const [room,count] of occupancy.entries()){
     out.push({id:`stay_${n+1}_${room+1}`,kind:'stay',mode:'room',origin:'',destination:s.city,startDate:s.checkIn,endDate:stops[n+1]?.checkIn??b.endDate,label:`${s.city} · ${count===1?'Single room':count===2?'Double room':count?`Room for ${count}`:'Stay'}`,occupancy:count});
    }

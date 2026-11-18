@@ -316,7 +316,7 @@ test('an unsuccessful stop reason is refused', async () => {
   );
 });
 
-test('JSON schema reaches the supported OpenAI wire without introducing API tools', async () => {
+test('portable JSON mode exposes the exact contract to the model without introducing API tools', async () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   const schema = { type: 'object', properties: { evidence: { type: 'string' } }, required: ['evidence'], additionalProperties: false };
   let wire;
@@ -329,7 +329,11 @@ test('JSON schema reaches the supported OpenAI wire without introducing API tool
       return new Response(JSON.stringify({ model: FIXTURE_MODEL, choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '{"evidence":"what I provided"}' } }] }), { headers: { 'x-omniroute-provider': 'ollama' } });
     },
   });
-  assert.deepEqual(wire.response_format, { type: 'json_schema', json_schema: { name: 'busola_reply', schema } });
+  assert.deepEqual(wire.response_format, { type: 'json_object' });
+  assert.ok(wire.messages[0].content.includes('Output schema: '+JSON.stringify(schema)));
+  assert.ok(wire.messages[0].content.includes('END OUTPUT SCHEMA'));
+  assert.match(wire.messages[0].content,/^<busola-facts-[a-f0-9]+>\n/);
+  assert.match(wire.messages[0].content,/<\/busola-facts-[a-f0-9]+>$/);
   assert.equal(Object.hasOwn(wire, 'tools'), false);
   assert.equal(Object.hasOwn(wire, 'thinking'), false);
 });
@@ -403,4 +407,34 @@ test('structured factual user payloads receive supported byte-preserving Headroo
   }
  }
  assert.equal(protectStructuredUserContent('Alfama €5,250'),protectStructuredUserContent('Alfama €5,250'));
+});
+
+test('central-provider wire alternates adjacent same-speaker turns without losing source data or inventing replies',async()=>{
+ const {coalesceAdjacentMessages}=await import('../src/lib/busola-omniroute.mjs');
+ const messages=[{role:'system',content:'Rules'},{role:'user',content:'PUBLIC SOURCE DATA\nEUR 125'},{role:'user',content:'Read the actual rate.'},{role:'assistant',content:'Previous answer'},{role:'assistant',content:'Its continuation'},{role:'user',content:'Keep the tour.'}];
+ const joined=coalesceAdjacentMessages(messages);
+ assert.deepEqual(joined.map(m=>m.role),['system','user','assistant','user']);
+ assert.equal(joined[1].content,'PUBLIC SOURCE DATA\nEUR 125\n\nRead the actual rate.');
+ assert.equal(joined[2].content,'Previous answer\n\nIts continuation');
+ assert.equal(messages.length,6);assert.equal(messages[1].content,'PUBLIC SOURCE DATA\nEUR 125');
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let wire,headers;
+ await requestSandboxLLM(messages,undefined,{env,jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{assert.equal(url,SANDBOX_GATEWAY);wire=JSON.parse(options.body);headers=options.headers;return new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]}),{headers:{'x-omniroute-provider':'ollama'}});}});
+ assert.deepEqual(wire.messages.map(m=>m.role),['system','user','assistant','user']);
+ assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[1].content)));assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[2].content)));
+ assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(!Object.hasOwn(wire,'reasoning_effort'));
+});
+
+test('token-limited JSON is usable only when the entire object is complete; partial text remains rejected',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const [content,complete] of [['{"reply":"A complete answer"}   ',true],['{"reply":"cut off',false],['{"reply":"done"} trailing text',false],['[1,2]',false]]){
+  const options={env,jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async()=>new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'length',message:{role:'assistant',content}}]}),{headers:{'x-omniroute-provider':'ollama'}})};
+  if(complete)assert.equal((await requestSandboxLLM([{role:'user',content:'Answer in JSON.'}],undefined,options)).content,content.trim());
+  else await assert.rejects(requestSandboxLLM([{role:'user',content:'Answer in JSON.'}],undefined,options),error=>sandboxFailureCode(error)==='gateway_shape');
+ }
+});
+
+test('standard null optional tool metadata is not mistaken for an actual tool request',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const result=await requestSandboxLLM([{role:'user',content:'Hello'}],undefined,{env,authorize:()=> 'fixture-only',fetcher:async()=>new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'Hello',tool_calls:null,function_call:null}}]}),{headers:{'x-omniroute-provider':'ollama'}})});
+ assert.equal(result.content,'Hello');
 });

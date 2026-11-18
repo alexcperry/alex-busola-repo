@@ -12,9 +12,14 @@ export function globallyRoutable(ip:string):boolean {
 const decode=(s:string)=>s.replace(/&nbsp;|&#160;/gi,' ').replace(/&amp;/gi,'&').replace(/&euro;|&#8364;/gi,'€').replace(/&pound;/gi,'£').replace(/&quot;|&#34;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&ndash;|&mdash;/gi,' – ').replace(/&#(\d+);/g,(_,v)=>{const n=Number(v);return n>0&&n<1114112?String.fromCodePoint(n):' ';});
 /** Keep published price buttons; discard only unpriced input/widget controls. */
 export function productEvidenceHtml(html:string):string {
- return html.replace(/<(form|select|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<input\b[^>]*>/gi,' ')
+ return html.replace(/<(del|s)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<(form|select|textarea)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ').replace(/<input\b[^>]*>/gi,' ')
   .replace(/<button\b([^>]*)>([\s\S]*?)<\/button\s*>/gi,(all,attrs:string,body:string)=>
    /aria-haspopup|aria-controls/i.test(attrs)&&!/[\p{Sc}]\s*\d|\d\s*[\p{Sc}]|[A-Z]{3}\s*\d|\d\s*[A-Z]{3}/u.test(body.replace(/<[^>]*>/g,' '))?' ':all);
+}
+/** Visible publisher contact blocks establish location without lending a rate. */
+export function publicContactText(html:string):string {
+ const blocks=[...html.slice(0,1250000).matchAll(/<(footer|address)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi)].slice(0,4);
+ return blocks.map(match=>decode(match[2].replace(/<(script|style|svg|template|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi,' ').replace(/<[^>]*>/g,' ')).replace(/\s+/g,' ').trim().slice(0,3000)).filter(Boolean).join('\n');
 }
 export function pageFromPublicHtml(url:string,html:string):PublicPage|null{
   if(!publicWebUrl(url)||!html.trim())return null;

@@ -1,3 +1,4 @@
+import {readOnlyPriceRequest} from './public-price-request.mjs';
 /** Browserbase public-page reader. REST session lifecycle + Node CDP WebSocket;
  * fresh sessions only, never the operator's saved authenticated browser context.
  * API keys and connect URLs are read live/in memory and never emitted. */
@@ -67,7 +68,7 @@ export async function readBrowserbasePage(url,{signal,timeoutMs=10000}={},deps={
   ws=new Socket(created.connectUrl);
   await new Promise((resolve,reject)=>{const cancel=()=>{ws.close();reject(new Error('Browserbase connection cancelled'));};operation.signal.addEventListener('abort',cancel,{once:true});ws.addEventListener('open',()=>{operation.signal.removeEventListener('abort',cancel);resolve();},{once:true});ws.addEventListener('error',()=>{operation.signal.removeEventListener('abort',cancel);reject(new Error('Browserbase connection failed'));},{once:true});});
   ws.addEventListener('message',event=>{let msg;try{msg=JSON.parse(String(event.data));}catch{return;}if(msg.id){const p=pending.get(msg.id);if(p){pending.delete(msg.id);clearTimeout(p.timer);msg.error?p.reject(new Error('Browserbase CDP rejected command')):p.resolve(msg.result);}}else if(msg.method==='Network.responseReceived'&&msg.params.type==='Document')http=msg.params.response.status;else if(msg.method==='Fetch.requestPaused'){
-   const p=msg.params,u=publicBrowserbaseURL(p.request.url);void(async()=>{const allowed=u&&['GET','HEAD'].includes(p.request.method)&&!['Image','Media','Font','WebSocket','EventSource','Ping'].includes(p.resourceType)&&await checkDNS(u.hostname);await command(allowed?'Fetch.continueRequest':'Fetch.failRequest',{requestId:p.requestId,...(!allowed?{errorReason:'BlockedByClient'}:{})},msg.sessionId).catch(()=>{});})();
+   const p=msg.params,u=publicBrowserbaseURL(p.request.url);void(async()=>{const allowed=u&&readOnlyPriceRequest(p.request)&&!['Image','Media','Font','WebSocket','EventSource','Ping'].includes(p.resourceType)&&await checkDNS(u.hostname);await command(allowed?'Fetch.continueRequest':'Fetch.failRequest',{requestId:p.requestId,...(!allowed?{errorReason:'BlockedByClient'}:{})},msg.sessionId).catch(()=>{});})();
   }});
   targetId=(await command('Target.createTarget',{url:'about:blank'},undefined)).targetId;cdpSession=(await command('Target.attachToTarget',{targetId,flatten:true},undefined)).sessionId;
   await Promise.all([command('Network.enable'),command('Page.enable'),command('Fetch.enable',{patterns:[{urlPattern:'*',requestStage:'Request'}]})]);

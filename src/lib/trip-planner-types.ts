@@ -8,7 +8,7 @@ export interface PlannerBrief {
   stops?: {city:string;checkIn:string}[]; roomOccupancies?:number[];
   categories?: PlannerKind[]; noExtras?: boolean; preferences?: string[];
 }
-export type PlannerBasis = 'party_total' | 'roundtrip_per_person' | 'oneway_per_person' | 'per_room_night' | 'per_person' | 'transfer_oneway_per_person' | 'transfer_oneway_party' | 'unknown';
+export type PlannerBasis = 'party_total' | 'roundtrip_per_person' | 'oneway_per_person' | 'per_room_night' | 'per_person_night' | 'per_person' | 'transfer_oneway_per_person' | 'transfer_oneway_party' | 'unknown';
 /** Server-verified citations from AI interpretation of actually retrieved public pages. */
 export interface PlannerSemanticProof {
   contract:'public-source-semantics-v1';sourceUrl:string;productUrl:string;observedAt:string;
@@ -17,7 +17,7 @@ export interface PlannerSemanticProof {
   components?:PlannerSemanticProof[];
   calculation?:{operation:'sum_one_way_fares';amount:number;currency:string};
   facts?:{tag:string;quote:string}[];
-  productQuote:string;priceQuote:string;unitQuote:string;applicabilityQuote:string;
+  productQuote:string;priceQuote:string;unitQuote:string;applicabilityQuote:string;locationQuote?:string;tableBinding?:{table:number;row:number;column:number;header:string;value:string;label:string};
   readerProvider?:string;readerModel?:string;
 }
 export interface PlannerOffer {

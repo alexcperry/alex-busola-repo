@@ -63,3 +63,11 @@ test('late create acknowledgement after cancellation is released before opening 
 test('ambiguous session create transport failure cannot open a replacement browser',async()=>{
  let creates=0;const r=await readBrowserbasePage(page.url,{timeoutMs:3000},{secrets,publicDNS:async()=>true,fetcher:async()=>{creates++;throw Error('response lost after dispatch');}});assert.equal(creates,1);assert.equal(r.code,'web_browser_cleanup_unconfirmed');
 });
+
+import {readOnlyPriceRequest} from '../src/lib/public-price-request.mjs';
+test('unreviewed public POST endpoints never gain read access from their names',()=>{
+ const req=(path,postData='')=>({method:'POST',url:'https://travel.example.org'+path,postData});
+ for(const path of ['/api/availability','/search','/api/rates/calendar','/offers','/search/book','/graphql','/unknown'])assert.equal(readOnlyPriceRequest(req(path)),false,path);
+ assert.equal(readOnlyPriceRequest({...req('/offers'),method:'GET'}),true);
+ assert.equal(readOnlyPriceRequest({...req('/offers'),method:'HEAD'}),true);
+});

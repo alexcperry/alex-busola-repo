@@ -7,7 +7,7 @@ import ts from 'typescript';
 const native=createRequire(import.meta.url), modules=new Map();
 function load(name){if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
  const file=new URL('../src/lib/'+name+'.ts',import.meta.url);const js=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
+ vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')||id==='parse5'?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
 const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
 const {verifyPlannerBatchExtraction:verifySemantic}=load('trip-planner-extract');
 const {pageFromPublicHtml}=load('trip-planner-public-read');
@@ -151,4 +151,20 @@ test('an Alfama food-tour request finds the existing supplier without naming its
   assert.equal(rows[0].semanticProof.priceRole,'base_product');
  }
  assert.equal(publicOperatorPages({...input,interests:['Alfama architecture walk'],pinnedInterests:[]}).length,0);
+});
+
+test('room discovery follows actual property links, prioritizes requested occupancy and never invents a checkout URL',()=>{
+ const {relatedStayLinks}=load('trip-planner-sources');
+ const page={url:'https://property.example.org/rooms',title:'Rooms',markdown:'',html:'<a href="/rooms/single">Single room</a><a href="/offers/long-stay">Long stay rate</a><a href="/rooms/double">Double room</a><a href="https://other.example.org/rooms/double">Other property</a><a href="/checkout/pay">Book room</a>'};
+ const links=relatedStayLinks(page,2);assert.equal(links.length,2);assert.equal(links[0].url,'https://property.example.org/rooms/double');assert.equal(links[1].url,'https://property.example.org/offers/long-stay');
+});
+
+test('a real priced offer link outranks generic navigation when the anchor only says read more',()=>{
+ const {relatedStayLinks}=load('trip-planner-sources');const page={url:'https://property.example.org/rooms',title:'Rooms',markdown:'',html:'<nav><a href="/offers">Offers</a><a href="/winter-promo">Winter offer</a></nav>'+('Unrelated description. '.repeat(100))+'<section><h2>Stay longer</h2><p>From EUR 95 per night</p><a href="/stay-longer-save">Read more</a></section>'};
+ assert.equal(relatedStayLinks(page,2)[0].url,'https://property.example.org/stay-longer-save');
+});
+
+test('room discovery targets geographically scoped public tariffs without a fixed supplier',()=>{
+ const query=buildTripSourceQuery({origin:'Zurich',destination:'Lyon',startDate:'2027-06-08',endDate:'2027-06-11',travelers:2,rooms:1,slot:{id:'stay',kind:'stay',mode:'room',occupancy:2}},{kind:'stay'});
+ assert.match(query,/"Lyon"/);assert.match(query,/"double room"/);assert.match(query,/price list/);assert.doesNotMatch(query,/booking\.com|kayak|Prague/i);
 });

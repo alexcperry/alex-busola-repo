@@ -155,26 +155,37 @@ export async function plannerTurn(input:{
   }
   input.onProgress?.('building_itinerary');
   let feedback:unknown=null,selected:AISelectedPlan|null=null;
-  let retriedMissingRoute=false, correctedSelection=false;
-  // Multi-city dates and prices come from the validated plan. Correct unsafe
-  // price prose in place, while still validating the actual offer selection.
+  let retriedMissingRoute=false, retriedIncompleteReply=false, correctedSelection=false;
+  let fixedOfferIds:import('./ai-plan-selection').AIPlanSelection['offerIds']|undefined;
+  let fixedOptionalUpgrade:import('./ai-plan-selection').AIPlanSelection['optionalUpgrade'];
+  // Multi-city dates and prices come from the validated plan. Unsupported
+  // prose is returned to the AI for bounded correction using the same sources.
   const hasDatedSlots=sourceSlots(brief).length>0;
   // A returned HTTP 404 permits one fresh, read-only itinerary request using
   // the saved prices. Timeouts and uncertain transport failures stay resumable.
   for(let attempt=0;attempt<3;attempt++){
    const attemptStart=performance.now();
    try {
-    const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots)});
+    const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,previousBudget:resume?pending?.budgetBefore:old?.view.brief.budget,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots),fixedOfferIds,fixedOptionalUpgrade});
     provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){selected=checked.plan;break;}
     console.warn(JSON.stringify({event:'busola_ai_selection_rejected',requestId:input.requestId,attempt:attempt+1,issues:checked.issues.map(({code,message})=>({code,message:message.slice(0,500)}))}));
     if(correctedSelection)break;
+    if(checked.issues.every(issue=>issue.code==='transport_mode_mismatch')){fixedOfferIds=structuredClone(recommendation.selection.offerIds);fixedOptionalUpgrade=structuredClone(recommendation.selection.optionalUpgrade);}
     correctedSelection=true;
     feedback=checked.issues;
    } catch(error){
     if(!(error instanceof TravelAIError))throw error;
     if(error.code==='model_unavailable'){
+     // A received but incomplete completion is a known failed answer, not an
+     // uncertain transport send. Retry its JSON task once with existing prices.
+     if(error.diagnostic?.code==='gateway_shape'&&!retriedIncompleteReply){
+      input.signal.throwIfAborted();retriedIncompleteReply=true;
+      feedback=[{code:'incomplete_reply',message:'The previous answer was incomplete. Return one complete short JSON object: one offer per slot, one concise sentence per date, a brief real reply and rationale. Do not repeat source text or add fields.'}];
+      console.info(JSON.stringify({event:'busola_itinerary_incomplete_reply_retry',requestId:input.requestId}));
+      continue;
+     }
      if(retriedMissingRoute||error.diagnostic?.kind!=='http'||error.diagnostic.status!==404)throw error;
      input.signal.throwIfAborted();
      retriedMissingRoute=true;

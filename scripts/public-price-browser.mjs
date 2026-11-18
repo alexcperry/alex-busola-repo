@@ -1,3 +1,4 @@
+import {readOnlyPriceRequest} from '../src/lib/public-price-request.mjs';
 /** Read-only, isolated system Chrome. DevTools is a private stdio pipe, not a TCP service.
  * No cookies or profile from the host user. One worker services at most two pages.
  * Start as a Node IPC child. --self-test checks actual rendering with offline markup only. */
@@ -40,7 +41,7 @@ async function paused(p,s){
   const body='<title>Render example</title><main><h2>Gallery tour</h2><p>€28 per adult</p><a href="https://example.com/rates">Details</a><nav>Exclude menu</nav></main>';
   await cmd('Fetch.fulfillRequest',{requestId:p.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html;charset=utf-8'}],body:Buffer.from(body).toString('base64')},s);return;
  }
- const u=publicURL(p.request.url),method=p.request.method;const ok=!selfTest&&u&&['GET','HEAD'].includes(method)&&
+ const u=publicURL(p.request.url),method=p.request.method;const ok=!selfTest&&u&&readOnlyPriceRequest(p.request)&&
   !['Image','Media','Font','WebSocket','EventSource','Ping'].includes(p.resourceType)&&await publicDNS(u.hostname);
  if(state&&ok)state.allowed++;await cmd(ok?'Fetch.continueRequest':'Fetch.failRequest',{requestId:p.requestId,...(!ok?{errorReason:'BlockedByClient'}:{})},s).catch(()=>{});
 }

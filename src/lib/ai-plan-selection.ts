@@ -111,7 +111,7 @@ function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot
 
 type TransportMode='bus'|'rail'|'ferry'|'car'|'flight';
 const modeOf=(word:string):TransportMode=>/^(?:bus|coach)$/i.test(word)?'bus':/^(?:train|rail|railway|metro|subway)$/i.test(word)?'rail':/^ferry$/i.test(word)?'ferry':/^(?:taxi|car)$/i.test(word)?'car':'flight';
-function sourcedTransportMode(offer:PlannerOffer):TransportMode|null {
+export function sourcedTransportMode(offer:PlannerOffer):TransportMode|null {
   // Prefer the product name to a longer source quote that may discuss alternatives.
   // Ambiguous/unmentioned modes remain unknown; a provider name is not a mode.
   for(const text of [offer.title,offer.semanticProof?.productQuote??'']){

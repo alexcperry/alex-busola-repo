@@ -123,7 +123,7 @@ function parseStructured(page: PublicPage, category: Category): { products: Obse
  * identifies one selected currency. Arbitrary currency prose/scripts do not count.
  * This is a bounded HTML token walk, not execution or CSS visibility inference.
  */
-function selectedPriceCurrency(page: PublicPage): { code: string; label: string } | null {
+export function selectedPriceCurrency(page: PublicPage): { code: string; label: string } | null {
   const html = page.html.slice(0, 600000).replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
   const stack: { tag: string; hidden: boolean }[] = [];
   const found = new Map<string, string>();

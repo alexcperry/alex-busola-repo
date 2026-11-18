@@ -55,3 +55,9 @@ test('a business fare identified by its source tag cannot silently replace econo
  assert.equal(p.lines[0].offer.id,'econ');assert.equal(p.optionalUpgrade,null);
  const noEconomy=assembleTripPlan(B(),[tagged,...all.slice(1)]);assert.equal(noEconomy.lines[0].offer,null);assert.equal(noEconomy.complete,false);
 });
+
+test('person-night and room-night hotel prices use different quantities',()=>{
+ const b=B({rooms:1});const person=plannerLine(b,'stay',row('stay','person-rate',65,'per_person_night'));
+ const room=plannerLine(b,'stay',row('stay','room-rate',65,'per_room_night'));
+ assert.equal(person.total,390);assert.equal(room.total,195);assert.match(person.calculation,/3 nights.*2 travelers/);
+});

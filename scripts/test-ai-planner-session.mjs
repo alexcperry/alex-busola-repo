@@ -14,7 +14,7 @@ const memoryStore={
  removeConversation:key=>rows.delete(key),
 };
 function load(name){
- if(name.startsWith('node:'))return native(name);
+ if(name.startsWith('node:')||name==='parse5')return native(name);
  const short=name.split('/').at(-1);
  if(short.endsWith('.mjs'))return native(new URL('../src/lib/'+short,import.meta.url).pathname);
  if(short==='store')return {store:memoryStore};
@@ -231,11 +231,11 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  const choose=async messages=>{
   if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
   const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
-  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Follow the corresponding proposed itinerary.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
+  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2&&calls===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Follow the corresponding proposed itinerary.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
  };
  const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
  const plan=result.response.planner.plan;
- assert.equal(calls,2,'one decision and one composition despite unsupported price prose');
+ assert.equal(calls,3,'invalid monetary prose requires one real AI correction using the saved sources');
  assert.equal(plan.complete,true);
  assert.equal(plan.lines.length,10);
  assert.equal(plan.subtotal,2460);
@@ -401,4 +401,35 @@ test('intake correction checkpoints an applied budget delta so it cannot be appl
  const calls=[];let checkpoint;
  await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...initial.state,token:'budget-correction'},runModel:queueModel([decision('answer',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:cut},reply:'Your total is EUR 999.'}),new Error('Synthetic correction failure')],calls),onCheckpoint:s=>{checkpoint=s;}})),e=>e.code==='model_unavailable');
  const data=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.equal(data.savedBrief.budget,1050);assert.equal(data.pendingOperation.budgetBefore,1300);assert.equal(data.pendingOperation.budgetAfter,1050);assert.equal(checkpoint.pendingOperation.budgetAfter,1050);
+});
+
+test('one incomplete itinerary completion is repaired without repeating the source search',async()=>{
+ const report=sourceReport(),incomplete=Object.assign(Error('incomplete completion'),{code:'gateway_shape'});let searches=0;const calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),incomplete,selection(report)],calls)}));
+ assert.equal(searches,1);assert.equal(calls.length,3);assert.equal(result.response.planner.plan.complete,true);assert.equal(result.response.planner.plan.decisionSource,'ai');
+});
+test('repeated incomplete itinerary completions stop after one repair and retain their source checkpoint',async()=>{
+ const report=sourceReport(),incomplete=()=>Object.assign(Error('incomplete completion'),{code:'gateway_shape'});let searches=0,checkpoint;const calls=[];
+ await assert.rejects(plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),incomplete(),incomplete()],calls),onCheckpoint:state=>checkpoint=state})));
+ assert.equal(searches,1);assert.equal(calls.length,3);assert.ok(checkpoint.offers.length);assert.ok(checkpoint.view.canResumeItinerary);
+});
+
+test('a null itinerary reply is repaired into a real AI reply without redoing prices',async()=>{
+ const report=sourceReport();let searches=0;const actualReply='The quieter base and vegetarian food tour keep your trip relaxed and personal.';const calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),selection(report,undefined,null),selection(report,undefined,actualReply)],calls)}));
+ assert.equal(searches,1);assert.equal(calls.length,3);assert.equal(result.response.planner.plan.complete,true);assert.ok(result.response.reply.includes(actualReply));
+});
+
+test('a transport wording correction preserves the original source choice instead of oscillating bus and rail',async()=>{
+ const {sourceSlots}=load('trip-source-slots');
+ const b={...brief,destination:'Porto, Braga',startDate:'2027-05-14',endDate:'2027-05-17',budget:1800,categories:['transfer'],stops:[{city:'Porto',checkIn:'2027-05-14'},{city:'Braga',checkIn:'2027-05-16'}],interests:[],pinnedInterests:[]};
+ const prompt='Two adults from Helsinki, Porto then Braga, May 14 to May 17, 2027. Budget EUR 1800. Only airport and intercity transfers. Build the itinerary.';const slots=sourceSlots(b);let searches=0,calls=0,originalIds,railId;
+ const result=await plannerTurn(baseInput([user(prompt)],{readSources:async(_input)=>{searches++;const slot=_input.slot;return {components:{flight:[],stay:[],activity:[],transfer:[option('transfer',slot.id+' bus',10,'transfer_oneway_per_person'),...(slot.mode==='intercity'?[option('transfer',slot.id+' train',20,'transfer_oneway_per_person')]:[])]},traces:[],elapsedMs:1,cached:false};},runModel:async messages=>{
+  if(calls++===0)return {provider,content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(key=>[key,prompt]))}))};
+  const data=JSON.parse(messages[1].content.slice('DATA\n'.length));const pool=data.executedPublicOffers;const intercity=slots.find(slot=>slot.mode==='intercity');
+  if(!originalIds){originalIds=Object.fromEntries(slots.map(slot=>[slot.id,pool.find(o=>o.sourceSlot===slot.id&&o.title.endsWith('bus')).id]));railId=pool.find(o=>o.sourceSlot===intercity.id&&o.title.endsWith('train')).id;}
+  const mode=calls===2?'train':'bus';const days=['2027-05-14','2027-05-15','2027-05-16','2027-05-17'].map(date=>({date,description:date==='2027-05-16'?'Take the '+mode+' from Porto to Braga.':'Explore the city at a relaxed pace.'}));
+  return {provider,content:JSON.stringify({offerIds:calls===2?originalIds:{...originalIds,[intercity.id]:railId},days,reply:'Enjoy the city views and a relaxed itinerary.',rationale:'Leave room to rest between cities.',optionalUpgrade:null})};
+ }}));
+ assert.equal(searches,slots.length);assert.equal(calls,3);assert.equal(result.response.planner.plan.complete,true);assert.equal(result.response.planner.plan.selectedOfferIds[slots.find(slot=>slot.mode==='intercity').id],originalIds[slots.find(slot=>slot.mode==='intercity').id]);
 });

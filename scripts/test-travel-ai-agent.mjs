@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';import vm from 'node:vm';import ts from 'typescript';
 const native=createRequire(import.meta.url),cache=new Map();
-function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout});return exports;}
+function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')||id==='parse5'?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout});return exports;}
 const {decideTravelTurn,recommendTravelPlan,renderTravelReply,emptyAITravelBrief}=load('travel-ai-agent');
 const {plannerLine}=load('trip-planner-plan');
 const signal=()=>new AbortController().signal;
@@ -244,24 +244,14 @@ test('duplicate tool categories and protected offer IDs are rejected locally',as
  await assert.rejects(decideTravelTurn({messages:[msg('Keep the same food tour.')],savedState:{brief,plan:{lines:[{kind:'activity',offer:offers[4]}]}},signal:signal(),runModel:model({...base,keepOfferIds:['food-a','food-a']})}),e=>e.code==='model_output_invalid');
 });
 
-test('price copy recovery preserves sourced selections and never admits invented offers or bookings',async()=>{
+test('invalid price prose is rejected for AI repair, never replaced by canned success',async()=>{
  const input={messages:[msg('Show the hotel and trip costs')],brief,offers,signal:signal(),recoverPriceCopy:true};
- const result=await recommendTravelPlan({...input,runModel:model({...selection,reply:'The trip costs €1.23.'})});
- assert.equal(result.selection.offerIds.stay,'quiet-hotel');
- assert.equal(result.selection.days[1].description,selection.days[1].description);
- assert.doesNotMatch(result.selection.reply,/1\.23/);
+ await assert.rejects(recommendTravelPlan({...input,runModel:model({...selection,reply:'The trip costs €1.23.'})}),e=>e.code==='model_price_invalid');
  await assert.rejects(recommendTravelPlan({...input,runModel:model({...selection,reply:'I have booked your flight for €1.23.'})}),e=>e.code==='model_evidence_invalid');
 });
 
-test('a null model reply preserves the sourced itinerary and gives the traveler usable copy',async()=>{
- for(const reply of [null,' null ','NULL']){
-  const result=await recommendTravelPlan({
-   messages:[msg('Build the itinerary')],brief,offers,signal:signal(),
-   runModel:model({...selection,reply})
-  });
-  assert.match(result.selection.reply,/day-by-day plan/);
-  assert.deepEqual(JSON.parse(JSON.stringify(result.selection.offerIds)),selection.offerIds);
- }
+test('a null model reply is rejected for repair rather than labelled as AI-generated success',async()=>{
+ for(const reply of [null,' null ','NULL'])await assert.rejects(recommendTravelPlan({messages:[msg('Build the itinerary')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_output_invalid');
 });
 
 test('an incomplete open-jaw decision cannot send two cities as one sourcing destination', async () => {
@@ -397,4 +387,120 @@ test('budget edits cannot erase unrelated preferences through empty extraction a
 test('an earlier multi-city request cannot be silently collapsed on the next planning turn',async()=>{
  const messages=[msg('Three nights in each city, no search yet.'),msg('Build the full itinerary now.')];
  await assert.rejects(decideTravelTurn({messages,savedState:{brief},signal:signal(),runModel:model({action:'search',briefPatch:{},notes:[],keepOfferIds:[],reply:'I will build it.',reason:'Plan the trip.'})}),e=>e.code==='model_evidence_invalid'&&/multiple cities/.test(e.message));
+});
+
+test('AI night allocations use calendar arithmetic for different routes and reject mismatched totals',async()=>{
+ for(const [cities,startDate,endDate,nights] of [[['Prague','Vienna'],'2027-06-08','2027-06-14',[3,3]],[['Bergen','Oslo'],'2028-02-27','2028-03-04',[2,4]],[['Lyon','Nice','Paris'],'2027-09-01','2027-09-09',[2,3,3]]]){
+  const saved={...brief,startDate,endDate,destination:cities.join(', ')};
+  const statement=`Please remember the ${cities.join(' and ')} trip with ${nights.join(', ')} nights in that order. No search yet.`;
+  const value={action:'answer',briefPatch:{},budgetChange:null,stayAllocation:{stays:cities.map((city,i)=>({city,nights:nights[i]}))},notes:[],keepOfferIds:[],reply:'I have kept the route.',reason:'Retain the stays.'};
+  const r=await decideTravelTurn({messages:[msg(statement)],savedState:{brief:saved},signal:signal(),runModel:model(value)});
+  assert.equal(r.brief.stops.length,cities.length);assert.equal(r.brief.stops[0].checkIn,startDate);
+  assert.equal(r.brief.stops[1].checkIn,new Date(Date.parse(startDate)+nights[0]*86400000).toISOString().slice(0,10));
+  await assert.rejects(decideTravelTurn({messages:[msg(statement)],savedState:{brief:saved},signal:signal(),runModel:model({...value,stayAllocation:{stays:cities.map(city=>({city,nights:1}))}})}),e=>e.code==='tool_arguments_invalid');
+ }
+});
+
+test('keeping both cities and an existing tour does not create a new search interest',async()=>{
+ const tour='Prague food tour',saved={...brief,destination:'Prague, Vienna',interests:['good food',tour],pinnedInterests:[tour],stops:[{city:'Prague',checkIn:brief.startDate},{city:'Vienna',checkIn:'2027-05-16'}]};
+ const statement='Cut our budget by EUR 250, keep both cities and the Prague food tour, and revise.';
+ const r=await decideTravelTurn({messages:[msg(statement)],savedState:{brief:saved},signal:signal(),runModel:model({action:'revise',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:statement},reply:'I will revise.',reason:'Keep the route and experience.'})});
+ assert.deepEqual(Array.from(r.brief.interests),saved.interests);assert.deepEqual(Array.from(r.brief.pinnedInterests),[tour]);assert.equal(r.brief.budget,1550);
+});
+
+test('AI allocations cannot override an explicit night split or silently move hotel dates on a budget cut',async()=>{
+ const dates={...brief,startDate:'2027-06-08',endDate:'2027-06-14',destination:'Prague, Vienna'};
+ const proposal={action:'answer',briefPatch:{},budgetChange:null,stayAllocation:{stays:[{city:'Prague',nights:4},{city:'Vienna',nights:2}]},notes:[],keepOfferIds:[],reply:'I have kept your trip.',reason:'Retain the nights.'};
+ await assert.rejects(decideTravelTurn({messages:[msg('Three nights in Prague, then three nights in Vienna. No search yet.')],savedState:{brief:dates},signal:signal(),runModel:model(proposal)}),e=>e.code==='tool_arguments_invalid'&&/explicit city\/night split/.test(e.message));
+ await assert.rejects(decideTravelTurn({messages:[msg('Cut our budget by EUR250, keeping the cities.')],savedState:{brief:{...dates,stops:[{city:'Prague',checkIn:'2027-06-08'},{city:'Vienna',checkIn:'2027-06-11'}]}},signal:signal(),runModel:model({...proposal,action:'revise',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0}})}),e=>e.code==='tool_arguments_invalid'&&/budget-only edit/.test(e.message));
+});
+
+test('narrative-only repair cannot silently swap the AI-selected product or remove a valid optional upgrade',async()=>{
+ const balcony=offer('balcony-room','stay',150,'per_room_night','A balcony is explicitly advertised.');const upgrade={offerId:'balcony-room',reason:'A balcony offers outdoor space.'};let contract;
+ const result=await recommendTravelPlan({messages:[msg('Keep the plan and correct its wording.')],brief,offers:[...offers,balcony],signal:signal(),fixedOfferIds:selection.offerIds,fixedOptionalUpgrade:upgrade,compactRequest:true,runModel:async(_messages,_signal,options)=>{contract=options.jsonSchema;return {provider:'offline-injected-model',content:JSON.stringify({...selection,offerIds:{...selection.offerIds,stay:'cheapest-hotel'},optionalUpgrade:null})};}});
+ assert.equal(result.selection.offerIds.stay,'quiet-hotel');assert.equal(result.selection.optionalUpgrade.offerId,'balcony-room');assert.ok(!Object.hasOwn(contract.properties,'offerIds'));assert.ok(!Object.hasOwn(contract.properties,'optionalUpgrade'));
+});
+
+test('an unchanged saved budget does not need invented fresh monetary evidence and incidental nulls cannot erase its context',async()=>{
+ const statement='Build the complete itinerary now using my saved trip.';
+ const value={action:'search',briefPatch:{budget:{value:brief.budget,evidence:0},currency:{value:null,evidence:0},origin:{value:null,evidence:0},destination:{value:brief.destination,evidence:0}},budgetChange:null,notes:[],keepOfferIds:[],reply:'I will compare the options for your saved trip.',reason:'Build the known trip.'};
+ const result=await decideTravelTurn({messages:[msg(statement)],savedState:{brief},signal:signal(),runModel:model(value)});
+ assert.equal(result.brief.budget,1800);assert.equal(result.brief.currency,'EUR');assert.equal(result.brief.origin,'Zurich');assert.equal(result.brief.destination,'Porto');
+ await assert.rejects(decideTravelTurn({messages:[msg(statement)],savedState:{brief},signal:signal(),runModel:model({...value,briefPatch:{budget:{value:1900,evidence:0}}})}),error=>error.code==='tool_arguments_invalid');
+});
+
+test('initial consultation may omit an inapplicable retention list without losing the AI reply',async()=>{
+ const p={action:'ask',budgetChange:null,briefPatch:{destination:{value:'Prague and Vienna',evidence:0}},notes:[],reply:'What dates work for you?',reason:'Clarify the dates.'};
+ const r=await decideTravelTurn({messages:[msg('Prague and Vienna please')],signal:signal(),runModel:model(p)});
+ assert.equal(r.reply,p.reply);assert.deepEqual(Array.from(r.keepOfferIds),[]);
+});
+
+test('whole-trip evidence cannot justify silently omitting requested service categories',async()=>{
+ const user='Our whole-trip budget is EUR 3400 covering flights, hotels, airport and intercity transport and a food tour.';
+ const proposal={action:'answer',briefPatch:{categories:{value:['stay','activity'],evidence:0}},budgetChange:null,notes:[],keepOfferIds:[],reply:'Noted.',reason:'Remember the scope.'};
+ await assert.rejects(decideTravelTurn({messages:[msg(user)],savedState:{brief},signal:signal(),runModel:model(proposal)}),e=>e.code==='tool_arguments_invalid'&&/all four categories/.test(e.message));
+ const changed=await decideTravelTurn({messages:[msg(user),msg('Only hotels and activities now, remove flights and transport.')],savedState:{brief},signal:signal(),runModel:model({...proposal,briefPatch:{categories:{value:['stay','activity'],evidence:1}}})});
+ assert.deepEqual(Array.from(changed.brief.categories),['stay','activity']);
+});
+
+test('AI night allocation cannot replace the traveler route with unrelated cities',async()=>{
+ const saved={...brief,destination:'Prague and Vienna',startDate:'2027-06-08',endDate:'2027-06-14',stops:undefined};
+ const decision={action:'search',briefPatch:{},budgetChange:null,notes:[],reply:'I will compare your trip.',reason:'Allocate the requested nights.',keepOfferIds:[],stayAllocation:{stays:[{city:'Paris',nights:3},{city:'Lyon',nights:3}]}};
+ await assert.rejects(decideTravelTurn({messages:[msg('Please plan the Prague and Vienna trip and suggest the night split.')],savedState:{brief:saved},signal:signal(),runModel:model(decision)}),error=>error.code==='tool_arguments_invalid'&&/validated cities/.test(error.message));
+ const valid=await decideTravelTurn({messages:[msg('Please plan the Prague and Vienna trip and suggest the night split.')],savedState:{brief:saved},signal:signal(),runModel:model({...decision,stayAllocation:{stays:[{city:'Praha',nights:3},{city:'Wien',nights:3}]}})});
+ assert.equal(valid.brief.stops.length,2);
+});
+
+test('honest advertised-price wording can contrast estimates with confirmed availability',async()=>{
+ const reply='Every component carries a published estimate, so treat these as advertised prices rather than confirmed availability.';
+ const result=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});
+ assert.equal(result.selection.reply,reply);
+ await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply:'These prices include confirmed availability.'})}),error=>error.code==='model_evidence_invalid');
+});
+
+test('an affirmative confirmation cannot hide behind an unrelated contrast',async()=>{
+ await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply:'These prices rather than estimates include confirmed availability.'})}),error=>error.code==='model_evidence_invalid');
+});
+
+test('an explicit absence of guaranteed availability is not an invented booking claim',async()=>{
+ const reply='All prices shown are published estimates and not confirmed bookings or guaranteed availability.';
+ const result=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});assert.equal(result.selection.reply,reply);
+ for(const reply of ['These prices have guaranteed availability.','These are not estimates but guaranteed availability.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
+});
+
+test('exact-date disclaimers and negated guarantees remain ordinary valid travel prose',async()=>{
+ for(const reply of ['Note that all prices are published estimates from the listed sources and are not confirmed bookings or guaranteed availability for your exact dates and party size.','None of these are confirmed bookings or guaranteed availability for your exact dates.']){
+  const result=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});assert.equal(result.selection.reply,reply);
+ }
+});
+
+test('compact tool facts distinguish published estimates from exact-date confirmation',async()=>{
+ let data;
+ await recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),compactRequest:true,previousBudget:2050,runModel:async messages=>{
+  const content=messages[1].content;data=JSON.parse(content.slice(content.indexOf('Trip and sourced options: ')+'Trip and sourced options: '.length));return {provider:'offline-injected-model',content:JSON.stringify(selection)};
+ }});
+ assert.equal(data.appliedBudget.before,2050);assert.equal(data.appliedBudget.after,1800);assert.equal(data.appliedBudget.alreadyApplied,true);
+ const room=data.offers.find(offer=>offer.id==='quiet-hotel');assert.equal(room.publishedEstimatedTotal,420);assert.equal(room.exactDatePartyQuote,false);assert.equal(room.advertisedStartingRate,true);assert.equal(Object.hasOwn(room,'matched'),false);
+});
+
+test('positive exact-date guarantees remain rejected when the predicate follows the date phrase',async()=>{
+ await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply:'Availability for your exact travel dates is guaranteed.'})}),error=>error.code==='model_evidence_invalid');
+ const reply='Availability for your exact travel dates is not guaranteed.';
+ const result=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});assert.equal(result.selection.reply,reply);
+});
+
+test('affirmative certainty labels remain rejected without a verb',async()=>{
+ for(const reply of ['Your flight prices: verified.','Flight availability — confirmed.','Availability = guaranteed.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
+});
+test('actual conditional estimate disclaimers remain valid while affirmative guarantees reject',async()=>{
+ for(const reply of [
+  'These are advertised starting rates rather than date-matched quotes, so treat them as estimates until confirmed for your exact travel dates and party size',
+  'Note these are advertised rates rather than confirmed exact-date quotes, so treat them as estimates until booked',
+ ]){
+  const result=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});
+  assert.equal(result.selection.reply,reply);
+ }
+ for(const reply of ['These prices are confirmed.','Availability for your exact travel dates is guaranteed.','These are confirmed exact-date quotes.']){
+  await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
+ }
 });
