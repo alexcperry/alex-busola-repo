@@ -86,3 +86,11 @@ test('local metro suggestions and explicitly optional alternatives do not change
 test('ambiguous source mode remains unknown rather than being guessed from a provider',()=>{
  pass(transportCase({reply:'A train ride is a possibility.'},'Intercity transfer service'));
 });
+
+test('airport rail and intercity bus retain their separate roles in one paragraph',()=>{
+ pass(transportCase({rationale:'Keeping the same priced Berlin and Hamburg stays, flights, transfer, and pinned food tour also means the rail transfer to the Berlin airport and bus link to Hamburg keep ground travel simple.'}));
+ pass(transportCase({reply:'You fly into Berlin, reach the city by train, continue to Hamburg by bus, and head to the airport by shuttle.'}));
+ fails(transportCase({reply:'Take the train from Berlin to Hamburg, then take a bus to the airport.'}),'transport_mode_mismatch');
+ fails(transportCase({reply:'Continue to Hamburg by train.'}),'transport_mode_mismatch');
+ fails(transportCase({reply:'From Berlin, take the train to Hamburg.'}),'transport_mode_mismatch');
+});

@@ -132,14 +132,26 @@ function transportNarrativeIssues(selection:AIPlanSelection,slots:SourceSlot[],l
   for(const entry of prose)for(const clause of entry.text.split(/[.!?;\n]/)){
     // A separately proposed alternative or local excursion does not assert the
     // transport mode of the selected intercity component.
-    const claims=[...clause.matchAll(/\b(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\s+(?:ride|journey|trip|transfer|crossing|connection|from|to|between)\b|\b(?:by|aboard|on|board(?:ing)?|catch(?:ing)?|tak(?:e|ing))\s+(?:(?:a|an|the|your|our|selected|smooth|comfortable|scenic|direct|overnight)\s+){0,3}(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\b/gi)].map(match=>modeOf(match[1]??match[2]));
-    if(!claims.length||/\b(?:optional|alternative|instead|consider)\b/i.test(clause))continue;
-    for(const leg of intercity){
-      const routeNamed=normalize(clause).includes(normalize(leg.slot.origin))&&normalize(clause).includes(normalize(leg.slot.destination));
-      const legDay=entry.date===leg.slot.startDate;
-      if(!routeNamed&&!legDay&&intercity.length!==1)continue;
-      if(!routeNamed&&/\b(?:day trip|excursion|local|sightseeing|airport|metro|subway)\b/i.test(clause))continue;
-      for(const claimed of claims){
+    const matches=[...clause.matchAll(/\b(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\s+(?:ride|journey|trip|transfer|crossing|connection|from|to|between)\b|\b(?:by|aboard|on|board(?:ing)?|catch(?:ing)?|tak(?:e|ing))\s+(?:(?:a|an|the|your|our|selected|smooth|comfortable|scenic|direct|overnight)\s+){0,3}(bus|coach|train|rail|metro|subway|ferry|taxi|car|plane|flight)\b/gi)];
+    if(!matches.length)continue;
+    // Bind each claim to its own transport phrase. A paragraph can correctly
+    // describe an airport train AND a different intercity bus; neither lends
+    // its mode to the other merely because both city names appear elsewhere.
+    const boundaries=[...clause.matchAll(/,|\b(?:and|while|then)\b(?=\s+(?:(?:the|your|our|a|an)\s+)?(?:rail|train|bus|coach|metro|subway|shuttle|ferry|taxi|car|plane|flight|airport)\b)/gi)];
+    for(const match of matches){
+      const position=match.index!,before=boundaries.filter(b=>b.index!<position).at(-1),after=boundaries.find(b=>b.index!>position);
+      const context=clause.slice(before?before.index!+before[0].length:0,after?.index??clause.length);
+      if(/\b(?:optional|alternative|instead|consider)\b/i.test(context))continue;
+      const claimed=modeOf(match[1]??match[2]);
+      for(const leg of intercity){
+        const routeNamed=normalize(context).includes(normalize(leg.slot.origin))&&normalize(context).includes(normalize(leg.slot.destination));
+        const legDay=entry.date===leg.slot.startDate;
+        if(!routeNamed&&/\b(?:day trip|excursion|local|sightseeing|airport|metro|subway)\b/i.test(context))continue;
+        const legReference=/\b(?:intercity|onward|between\s+(?:(?:the|these|two|both)\s+)*cities|selected\s+(?:connection|transfer|journey))\b/i.test(context);
+        const destination=normalize(leg.slot.destination);
+        const destinationNamed=normalize(context).includes('to '+destination)||normalize(context).includes('into '+destination)||normalize(context).includes('towards '+destination);
+        const uniqueDestination=destinationNamed&&intercity.filter(other=>normalize(other.slot.destination)===destination).length===1;
+        if(!routeNamed&&!legDay&&!uniqueDestination&&!(intercity.length===1&&legReference))continue;
         // Outbound/return flight prose is not an unstated intercity claim.
         if(claimed==='flight'&&!routeNamed&&!legDay)continue;
         const key=leg.slot.id+':'+claimed;
