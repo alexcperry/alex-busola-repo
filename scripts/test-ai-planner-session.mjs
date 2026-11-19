@@ -141,8 +141,9 @@ test('changing the trip scope clears the old displayed itinerary while retaining
 test('a budget change cannot bypass rechecking its selected plan by choosing answer; model feedback requests a revision',async()=>{
  const report=sourceReport(),calls=[];const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
  const edit={budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[catalog(report)['Seville vegetarian food tour']]};
- const result=await plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...baseline.state,token:'edit'},runModel:queueModel([decision('answer',edit),decision('revise',edit),selection(report,'Seville simpler quiet room')],calls),readSources:async()=>{throw Error('A budget-only revision should reuse fresh evidence.');}}));
- assert.equal(calls.length,3);assert.match(JSON.parse(calls[1][1].content.slice('DATA\n'.length)).toolValidationFeedback,/requires revise or search/);assert.equal(result.response.planner.ai.action,'revise');assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.plan.subtotal,952);
+ const verdicts=[],queued=queueModel([decision('answer',edit),decision('revise',edit),selection(report,'Seville simpler quiet room')],calls);
+ const result=await plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...baseline.state,token:'edit'},runModel:async(...args)=>({...await queued(...args),reportQuality:async(...v)=>verdicts.push(v)}),readSources:async()=>{throw Error('A budget-only revision should reuse fresh evidence.');}}));
+ assert.deepEqual(verdicts.map(v=>v[0]),[false,true,true]); assert.equal(calls.length,3);assert.match(JSON.parse(calls[1][1].content.slice('DATA\n'.length)).toolValidationFeedback,/requires revise or search/);assert.equal(result.response.planner.ai.action,'revise');assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.plan.subtotal,952);
 });
 
 test('a saved decision checkpoint preserves cumulative budget changes when recommendation inference fails',async()=>{

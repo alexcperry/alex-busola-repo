@@ -394,3 +394,10 @@ test('room-prefixed breakfast supplements stay ancillary while included breakfas
   if(expected){assert.equal(accepted[0].estimatedTotal,300);assert.equal(accepted[0].semanticProof.tableBinding.label,label);}
  }
 });
+
+test('partial useful evidence is retained without rewarding a second forged source reference',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),verdicts=[];
+ const pages=[0,1].map(n=>({page:{...c.page,url:`https://supplier${n}.example.org/rooms`},kinds:['stay']}));
+ const rows=await extract({input:c.input,pages,signal:new AbortController().signal},async()=>({provider:'offline-validator-fixture',reportQuality:async(...v)=>verdicts.push(v),content:JSON.stringify({offers:[{...c.injectedSemanticResponse.offers[0],pageRef:'p0',productUrl:pages[0].page.url},{...c.injectedSemanticResponse.offers[0],pageRef:'p1',productUrl:pages[1].page.url,locationRef:'p1:forged'}]})}));
+ assert.equal(rows.length,1);assert.equal(verdicts.length,1);assert.equal(verdicts[0][0],false);assert.equal(verdicts[0][1],'source_validation_failed');
+});

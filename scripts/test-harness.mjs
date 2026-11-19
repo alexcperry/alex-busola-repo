@@ -401,7 +401,7 @@ test('structured factual user payloads receive supported byte-preserving Headroo
   assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(Object.keys(headers).every(k=>!/headroom-(?:mode|bypass)/i.test(k)));
   assert.equal(wire.messages[2].content,'Earlier reply');
   for(const index of [1,3]){
-   const actual=wire.messages[index].content,original=messages[index].content;
+   const actual=wire.messages[index].content.replace(/\n\nAnalyze the supplied traveler or supplier evidence[\s\S]*$/,''),original=messages[index].content;
    if(structured){const tag=actual.match(/^<([a-z0-9-]+)>\n/)[1];assert.equal(actual,`<${tag}>\n${original}\n</${tag}>`);assert.equal(actual,protectStructuredUserContent(original));}
    else assert.equal(actual,original);
   }
@@ -421,7 +421,7 @@ test('central-provider wire alternates adjacent same-speaker turns without losin
  await requestSandboxLLM(messages,undefined,{env,jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{assert.equal(url,SANDBOX_GATEWAY);wire=JSON.parse(options.body);headers=options.headers;return new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]}),{headers:{'x-omniroute-provider':'ollama'}});}});
  assert.deepEqual(wire.messages.map(m=>m.role),['system','user','assistant','user']);
  assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[1].content)));assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[2].content)));
- assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(!Object.hasOwn(wire,'reasoning_effort'));
+ assert.match(wire.messages.at(-1).content, /<\/busola-facts-[^>]+>\n\nAnalyze the supplied traveler or supplier evidence/);assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(!Object.hasOwn(wire,'reasoning_effort'));
 });
 
 test('token-limited JSON is usable only when the entire object is complete; partial text remains rejected',async()=>{
@@ -437,4 +437,16 @@ test('standard null optional tool metadata is not mistaken for an actual tool re
  const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
  const result=await requestSandboxLLM([{role:'user',content:'Hello'}],undefined,{env,authorize:()=> 'fixture-only',fetcher:async()=>new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'Hello',tool_calls:null,function_call:null}}]}),{headers:{'x-omniroute-provider':'ollama'}})});
  assert.equal(result.content,'Hello');
+});
+
+test('validated answer feedback uses a server receipt, never prompt data or a model pin',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};const calls=[];
+ const result=await requestSandboxLLM([{role:'user',content:'Private synthetic trip facts'}],undefined,{env,jsonSchema:{type:'object',properties:{briefPatch:{type:'object'},reply:{type:'string'}}},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{
+  calls.push({url,body:JSON.parse(options.body)});
+  if(String(url).endsWith('/routing/feedback'))return new Response('{"status":"recorded"}');
+  return new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]}),{headers:{'x-omniroute-provider':'ollama','x-omniroute-quality-receipt':'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
+ }});
+ assert.match(calls[0].body.metadata.omniroute_quality_contract,/^busola-json-[0-9a-f]{24}$/);assert.equal(calls[0].body.model,SANDBOX_ROUTE);
+ await result.reportQuality(false,'tool_arguments_invalid');await result.reportQuality(true);
+ assert.equal(calls.length,2);assert.equal(calls[1].url,'http://127.0.0.1:20128/v1/routing/feedback');assert.deepEqual(calls[1].body,{receipt:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',accepted:false,reason:'tool_arguments_invalid'});assert.ok(!JSON.stringify(calls[1].body).includes('Private'));
 });

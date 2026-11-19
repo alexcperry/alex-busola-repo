@@ -85,8 +85,8 @@ export async function plannerTurn(input:{
   const attemptStart=performance.now();
   try {
    const candidate=await decideTravelTurn({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,signal:input.signal,runModel:input.runModel,validationFeedback:decisionFeedback});
-   if((old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action))throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');
-   decision=candidate;break;
+   if((old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action)){await candidate.reportQuality?.(false,'model_evidence_invalid');throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');}
+   await candidate.reportQuality?.(true);decision=candidate;break;
   } catch(error){
    if(!(error instanceof TravelAIError))throw error;
    if(error.validatedMemory){
@@ -169,7 +169,8 @@ export async function plannerTurn(input:{
     const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,previousBudget:resume?pending?.budgetBefore:old?.view.brief.budget,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots),fixedOfferIds,fixedOptionalUpgrade});
     provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
-    if(checked.ok){selected=checked.plan;break;}
+    if(checked.ok){await recommendation.reportQuality?.(true);selected=checked.plan;break;}
+    await recommendation.reportQuality?.(false,'model_evidence_invalid');
     console.warn(JSON.stringify({event:'busola_ai_selection_rejected',requestId:input.requestId,attempt:attempt+1,issues:checked.issues.map(({code,message})=>({code,message:message.slice(0,500)}))}));
     if(correctedSelection)break;
     if(checked.issues.every(issue=>issue.code==='transport_mode_mismatch')){fixedOfferIds=structuredClone(recommendation.selection.offerIds);fixedOptionalUpgrade=structuredClone(recommendation.selection.optionalUpgrade);}

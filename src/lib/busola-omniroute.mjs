@@ -222,7 +222,7 @@ export async function requestSandboxLLM(
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
-      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_object' } }),
+      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_object' },metadata:{omniroute_quality_contract:'busola-json-'+createHash('sha256').update(JSON.stringify(Object.keys(jsonSchema.properties??{}).sort())).digest('hex').slice(0,24)} }),
       // Task effort is optional; central routing owns provider/model compatibility.
       ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
       // Portable JSON syntax is a decoder constraint; the exact contract is model-visible and locally validated.
@@ -235,7 +235,9 @@ export async function requestSandboxLLM(
           SANDBOX_RUNTIME_PROFILE,
         ].join('\n\n')) },
         ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
-      ]),
+      ]).map((message,index,turns)=>jsonSchema!==undefined&&message.role==='user'&&index===turns.length-1
+        ? {...message,content:message.content+'\n\nAnalyze the supplied traveler or supplier evidence, reconcile its constraints, and return only valid JSON matching the complete system output contract.'}
+        : message),
     }),
   })
     .catch(() => {
@@ -263,6 +265,19 @@ export async function requestSandboxLLM(
     })
     .finally(() => recordSandboxPhase('bodyMs', bodyStart));
 
+  const qualityReceipt=response.headers.get('x-omniroute-quality-receipt');
+  let qualitySent=false;
+  const reportQuality=qualityReceipt&&/^[0-9a-f-]{36}$/i.test(qualityReceipt)?async(accepted,reason='accepted')=>{
+    if(qualitySent)return;qualitySent=true;
+    const allowed=['accepted','model_output_invalid','model_evidence_invalid','model_price_invalid','tool_arguments_invalid','gateway_shape','source_validation_failed'];
+    if(!allowed.includes(reason)||accepted!==(reason==='accepted'))return;
+    try{
+      // Control-plane verdict only. All inference still uses Headroom above.
+      const feedback=await fetcher('http://127.0.0.1:20128/v1/routing/feedback',{method:'POST',redirect:'error',signal:AbortSignal.timeout(1500),headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({receipt:qualityReceipt,accepted,reason})});
+      await feedback.body?.cancel();
+      console.info(JSON.stringify({event:'busola_quality_feedback',accepted,reason,status:feedback.status,receipt:qualityReceipt}));
+    }catch{console.warn(JSON.stringify({event:'busola_quality_feedback_unavailable',accepted,reason}));}
+  }:undefined;
   const validationStart = performance.now();
   const message = result?.choices?.[0]?.message;
   // Some JSON-mode providers hit their token limit while emitting trailing
@@ -279,6 +294,7 @@ export async function requestSandboxLLM(
     (message.tool_calls != null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
     message.function_call != null
   ) {
+    await reportQuality?.(false,'gateway_shape');
     throw new SandboxReplyError('gateway_shape');
   }
   // Reasoning metadata is never spoken, logged, persisted or fed back.
@@ -321,7 +337,7 @@ export async function requestSandboxLLM(
       appRequestId: sandboxRequestId(),
     }),
   );
-  return { content, provider: canonicalProvider, model, route: SANDBOX_ROUTE, requestId: upstreamId || undefined };
+  return { content, provider: canonicalProvider, model, route: SANDBOX_ROUTE, requestId: upstreamId || undefined,...(reportQuality?{reportQuality}:{}) };
 }
 
 /** Accept the two observed serialization styles, never extract JSON from prose. */

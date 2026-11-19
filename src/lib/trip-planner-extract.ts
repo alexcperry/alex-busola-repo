@@ -12,7 +12,7 @@ interface SourcePriceReference {ref:string;spanRef:string;amount:number;currency
 export interface PlannerSemanticPage {page:PublicPage;kinds:PlannerKind[];evidenceText?:string;evidenceSpans?:{id:string;text:string}[];priceReferences?:SourcePriceReference[]}
 export interface PlannerBatchInput {input:TripSourceInput;pages:PlannerSemanticPage[];signal:AbortSignal;onRead?:(kind:PlannerKind,url:string,outcome:string)=>void}
 export interface PlannerExtractionInput {input:TripSourceInput;kind:PlannerKind;page:PublicPage;signal:AbortSignal;reverse?:boolean;cabin?:'economy'|'business'}
-export type PlannerSemanticModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema:Record<string,unknown>})=>Promise<{content:string;provider?:string;model?:string}>;
+export type PlannerSemanticModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema:Record<string,unknown>})=>Promise<{content:string;provider?:string;model?:string;reportQuality?:(accepted:boolean,reason?:string)=>Promise<void>}>;
 const compact=(s:string)=>s.normalize('NFKC').replace(/\s+/gu,' ').trim();
 const kinds:PlannerKind[]=['flight','stay','transfer','activity'];
 const bases:PlannerBasis[]=['party_total','roundtrip_per_person','oneway_per_person','per_room_night','per_person_night','per_person','transfer_oneway_per_person','transfer_oneway_party','unknown'];
@@ -358,6 +358,9 @@ export async function extractPlannerBatchOffers(x:PlannerBatchInput,runModel?:Pl
       const context={...task.context,onRead:(kind:PlannerKind,url:string,outcome:string)=>{if(outcome.startsWith('Rejected source evidence:'))rejected.push(outcome);task.context.onRead?.(kind,url,outcome);}};
       const validShape=record(parsed)&&Array.isArray(parsed.offers)&&parsed.offers.length<=task.context.pages.length;
       results[index]=validShape?verifyPlannerBatchExtraction(context,result.content,result):[];
+      const allClaimsVerified=validShape&&results[index].length===(parsed as {offers:unknown[]}).offers.length;
+      if(!allClaimsVerified)await result.reportQuality?.(false,'source_validation_failed');
+      else await result.reportQuality?.(true);
       if(results[index].length||validShape&&(parsed as {offers:unknown[]}).offers.length===0)break;
       const claimedBase=record(parsed)&&Array.isArray(parsed.offers)&&parsed.offers.some(row=>record(row)&&row.priceRole==='base_product');
       if(attempt===1||validShape&&(!claimedBase||!rejected.length))break;

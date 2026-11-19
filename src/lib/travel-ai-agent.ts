@@ -12,9 +12,10 @@ export interface AITravelMemory {brief:PlannerBrief;notes?:string[];plan?:TripPl
 export type TravelAIModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema?:Record<string,unknown>;reasoningEffort?:'low'})=>Promise<{content:string;provider?:string}>;
 export interface TravelDecision {
  action:'ask'|'search'|'revise'|'answer';brief:PlannerBrief;notes:string[];reply:string;reason:string;
- keepOfferIds:string[];provider:string;modelCallMs:number;
+ keepOfferIds:string[];provider:string;modelCallMs:number;reportQuality?:QualityReport;
 }
-export interface TravelRecommendation {selection:AIPlanSelection;provider:string;modelCallMs:number}
+export type QualityReport=(accepted:boolean,reason?:string)=>Promise<void>;
+export interface TravelRecommendation {selection:AIPlanSelection;provider:string;modelCallMs:number;reportQuality?:QualityReport}
 export class TravelAIError extends Error {
  constructor(readonly code:'model_unavailable'|'model_output_invalid'|'model_evidence_invalid'|'tool_arguments_invalid'|'model_price_invalid',message:string,readonly diagnostic?:{code?:string;kind?:string;status?:number},readonly validatedMemory?:Pick<AITravelMemory,'brief'|'notes'>){super(message);this.name='TravelAIError';}
 }
@@ -32,7 +33,7 @@ function json(raw:string):Record<string,unknown>{
  if(!object(value))throw new TravelAIError('model_output_invalid','The travel model did not return an action object.');return value;
 }
 async function modelCall(run:TravelAIModel|undefined,messages:{role:string;content:string}[],signal:AbortSignal,maxTokens:number,jsonSchema:Record<string,unknown>,reasoningEffort?:'low'){
- signal.throwIfAborted();const began=performance.now();let result:{content:string;provider?:string};
+ signal.throwIfAborted();const began=performance.now();let result:{content:string;provider?:string;reportQuality?:QualityReport};
  try{const caller=run??(await import('./busola-omniroute.mjs')).requestSandboxLLM;result=await caller(messages,signal,{maxTokens,jsonSchema,...(reasoningEffort?{reasoningEffort}:{})});}
  catch(error){
   signal.throwIfAborted();
@@ -41,7 +42,8 @@ async function modelCall(run:TravelAIModel|undefined,messages:{role:string;conte
   throw new TravelAIError('model_unavailable','The conversational AI service is unavailable. Your saved trip is preserved.',diagnostic);
  }
  signal.throwIfAborted();if(!text(result.content,24000)||!text(result.provider,100))throw new TravelAIError('model_output_invalid','The AI response has no usable content or route identity.');
- return {value:json(result.content),provider:result.provider!,modelCallMs:Math.round(performance.now()-began)};
+ let value:Record<string,unknown>;try{value=json(result.content);}catch(error){await result.reportQuality?.(false,'model_output_invalid');throw error;}
+ return {value,provider:result.provider!,modelCallMs:Math.round(performance.now()-began),reportQuality:result.reportQuality};
 }
 function trustedUsers(messages:readonly AgentMessage[]){
  const users=messages.filter(m=>m.role==='user');if(!users.length||users.length>80||users.some(m=>!text(m.content,4000)))throw new TravelAIError('tool_arguments_invalid','A traveler message is required.');return users;
@@ -156,6 +158,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
   'Use monetary placeholders instead of literal costs: {{budget}}, {{budget_cut}}, {{trip_total}}, {{remaining}}, {{flight_total}}, {{stay_total}}, {{transfer_total}}, {{activity_total}}. Advertised prices are estimates, not dated quotes. A partial plan cannot be claimed to fit the budget. Expired prices are historical. Complete every required field; no extra fields.'
  ].join('\n');
  const r=await modelCall(input.runModel,[{role:'system',content:intakePolicy},{role:'user',content:'DATA\n'+JSON.stringify(data)},{role:'user',content:users.at(-1)!.content}],input.signal,2400,travelDecisionSchema(plan?.lines.flatMap(l=>l.offer?[l.offer.id]:[])??[],users.map(message=>message.content)));
+ try {
  const v=r.value;
  // An absent empty retention list cannot select or discard any product when
  // no itinerary exists. Normalize this structural omission without inventing a decision.
@@ -353,7 +356,8 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
   }
  }
  if(planningImperative&&!blockedPlanning&&completeLookup&&['ask','answer'].includes(String(v.action)))throw new TravelAIError('model_evidence_invalid','The traveler explicitly asked to build or search this fully specified trip. Do not add a confirmation gate or promise a later search. Choose search or revise and carry out the authorized work using the supplied facts; ask only if a genuinely required fact is missing.',undefined,{brief:structuredClone(brief),notes:[...notes]});
- return {action:v.action as TravelDecision['action'],brief,notes,reply,reason,keepOfferIds:keep,provider:r.provider,modelCallMs:r.modelCallMs};
+ return {action:v.action as TravelDecision['action'],brief,notes,reply,reason,keepOfferIds:keep,provider:r.provider,modelCallMs:r.modelCallMs,reportQuality:r.reportQuality};
+ }catch(error){if(error instanceof TravelAIError&&error.code!=='model_unavailable')await r.reportQuality?.(false,error.code);throw error;}
 }
 export async function recommendTravelPlan(input:{messages:readonly AgentMessage[];brief:PlannerBrief;notes?:string[];assistantPersona?:'Busola'|'Cammy Busola Travel Agent';channelPurpose?:string;acceptedPreferences?:PreferenceSet|null;offers:readonly PlannerOffer[];previousPlan?:TripPlan|null;previousBudget?:number|null;keepOfferIds?:string[];signal:AbortSignal;runModel?:TravelAIModel;feedback?:unknown;validationFeedback?:unknown;recoverPriceCopy?:boolean;compactRequest?:boolean;fixedOfferIds?:AIPlanSelection['offerIds'];fixedOptionalUpgrade?:AIPlanSelection['optionalUpgrade']}):Promise<TravelRecommendation>{
  const users=trustedUsers(input.messages);validateBrief(input.brief);
@@ -401,6 +405,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   modelMessages[0].content+='\nThis is a narrative-only correction. Product choices in fixedSelections are already selected: do not choose or change products. Describe only their actual sourcedMode and retain the dates. Omit offerIds from the output; the server retains those exact prior AI choices.';
  }
  const r=await modelCall(input.runModel,modelMessages,input.signal,input.compactRequest?3000:2400,outputContract);
+ try {
  const v=input.fixedOfferIds?{...r.value,offerIds:structuredClone(input.fixedOfferIds),optionalUpgrade:input.fixedOptionalUpgrade??null}:r.value;if(!object(v.offerIds)||Object.keys(v.offerIds).some(k=>!(slots.length?slots.some(s=>s.id===k):kinds.includes(k as PlannerKind)))||Object.values(v.offerIds).some(x=>x!==null&&!text(x,200))||!Array.isArray(v.days)||v.days.length>366||v.days.some(d=>!object(d)||!date(d.date)||!text(d.description,1800)||(d.offerIds!==undefined&&!array(d.offerIds,12))))throw new TravelAIError('model_output_invalid','The AI did not supply a usable sourced itinerary selection.');
  if(v.optionalUpgrade!==undefined&&v.optionalUpgrade!==null&&(!object(v.optionalUpgrade)||!text(v.optionalUpgrade.offerId,200)||!text(v.optionalUpgrade.reason,1500)))throw new TravelAIError('model_output_invalid','The optional recommendation lacks a real candidate or benefit.');
  const modelReply=text(v.reply,10000);
@@ -428,7 +433,8 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   rationale:checkedCopy(rationale,'The itinerary uses the selected public sources.'),
   reply:checkedCopy(modelReply!,''),
   ...(upgrade?{optionalUpgrade:upgrade}:{})
- },provider:r.provider,modelCallMs:r.modelCallMs};
+ },provider:r.provider,modelCallMs:r.modelCallMs,reportQuality:r.reportQuality};
+ }catch(error){if(error instanceof TravelAIError&&error.code!=='model_unavailable')await r.reportQuality?.(false,error.code);throw error;}
 }
 /** Only executed arithmetic fills placeholders; unavailable values stay explicit. */
 export function renderTravelReply(reply:string,plan:TripPlan|null,brief:PlannerBrief,previousBudget?:number|null):string {
