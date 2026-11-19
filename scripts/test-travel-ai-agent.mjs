@@ -504,3 +504,10 @@ test('actual conditional estimate disclaimers remain valid while affirmative gua
   await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
  }
 });
+
+test('comparison adjectives and unresolved availability do not become affirmative price guarantees',async()=>{
+ for(const reply of ['Each of these is an advertised estimate rather than a date-matched, party-confirmed quote, so exact-date and three-guest availability still needs confirming.','Keep in mind these are advertised published prices rather than confirmed date-and-party-matched quotes, so exact availability for your three travelers still needs checking when you book.']){
+  assert.equal((await recommendTravelPlan({messages:[msg('Show sourced estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})})).selection.reply,reply);
+ }
+ for(const reply of ['Your exact availability is confirmed.','Exact availability needs no further checking.','These prices rather than estimates include confirmed availability.','Rather than estimates, we promise confirmed availability.','Prices rather than estimates offer confirmed availability.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show sourced estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_evidence_invalid');
+});
