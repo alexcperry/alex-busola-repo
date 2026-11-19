@@ -10,7 +10,8 @@
     "test": "node scripts/run-offline-tests.mjs",
     "test:offline": "node scripts/run-offline-tests.mjs",
     "test:live": "node --test --test-concurrency=1 scripts/test-live-sandbox.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "config:check": "node scripts/check-config.mjs"
   },
   "dependencies": {
     "next": "14.2.35",

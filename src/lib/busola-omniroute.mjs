@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { readSecret } from './runtime-config.mjs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.mjs';
@@ -8,9 +9,9 @@ import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.
  * The application supplies its task and output contract, and checks actual response identity.
  * It never selects a fixed provider, model or connection. */
 
-const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
-const database = '/Users/atescivitci/.omniroute/storage.sqlite';
-const buildFile = '/opt/homebrew/lib/node_modules/omniroute/dist/BUILD_SHA';
+// Diagnostics only (scripts/qualify-gateway.mjs); the request path never reads these.
+const database = process.env.OMNIROUTE_DB_PATH || `${process.env.HOME || ''}/.omniroute/storage.sqlite`;
+const buildFile = process.env.OMNIROUTE_BUILD_FILE || '/opt/homebrew/lib/node_modules/omniroute/dist/BUILD_SHA';
 // The allowlist must come from the active sandbox checkout, never an arbitrary
 // path. BUSOLA_OMNIROUTE_ALLOWLIST is allowed only when it stays inside
 // BUSOLA_SANDBOX_ROOT (or the cwd-derived root); anything outside fails closed.
@@ -152,8 +153,13 @@ export function readPolicySnapshot() {
  * not to a client-side build stamp or a duplicate selection-policy allowlist.
  * The actual response identity and structured output are still validated below.
  */
-export function authorizeGateway({readVault = () => readFileSync(vault, 'utf8')} = {}) {
-  try { return parseGatewayToken(readVault()); }
+export function authorizeGateway({readVault} = {}) {
+  try {
+    if (readVault) return parseGatewayToken(readVault());
+    const token = readSecret('OMNIROUTE_ENDPOINT_TOKEN');
+    if (!token) throw Error('Sandbox gateway credential unavailable');
+    return token;
+  }
   catch { throw new SandboxReplyError('gateway_policy'); }
 }
 

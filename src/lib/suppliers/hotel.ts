@@ -22,6 +22,7 @@ import type {
 } from '@/lib/contract';
 import { firecrawlSearch } from '@/lib/firecrawl-search';
 import { createHash } from 'node:crypto';
+import { appBaseUrl } from '../app-url';
 
 const CATEGORY = 'hotel' as const;
 // The admin surface uses these exact names for mode switching.
@@ -30,7 +31,7 @@ const CATEGORY = 'hotel' as const;
 // only; the built-in mock names are what the admin volatile state stores.
 const SUPPLIERS = ['Booking.com', 'Expedia'];
 const LIVE_SUPPLIER_NAMES = ['Busola Hotel Mock', 'Amadeus Hospitality Mock', 'Design Collection Mock'];
-const HANDOFF_BASE = 'http://127.0.0.1:3221/handoff';
+const HANDOFF_BASE = `${appBaseUrl()}/handoff`;
 /** Fixed snapshot stamp: mock rows must not move with the wall clock. */
 const SNAPSHOT_TS = '2026-10-23T00:00:00.000Z';
 const FALLBACK_DAY = '2026-11-02';

@@ -11,12 +11,11 @@ import {
   SANDBOX_GATEWAY,
   SANDBOX_ROUTE,
   readPolicySnapshot,
-  parseGatewayToken,
+  authorizeGateway,
   requestSandboxLLM,
 } from '../src/lib/busola-omniroute.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const vault = '/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
 
 let snapshot;
 try { snapshot = readPolicySnapshot(); }
@@ -25,7 +24,7 @@ catch { snapshot = { build: 'unavailable', combo: {} }; }
 console.log(`diagnostic build: ${snapshot.build}  route: ${SANDBOX_ROUTE}`);
 
 // The same credential and authenticated response contract as the app.
-const authorize = () => parseGatewayToken(readFileSync(vault, 'utf8'));
+const authorize = () => authorizeGateway();
 
 const env = {
   DEMO_ENV: 'sandbox',

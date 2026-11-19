@@ -1,24 +1,23 @@
 /** Browserbase public-page reader. REST session lifecycle + Node CDP WebSocket;
  * fresh sessions only, never the operator's saved authenticated browser context.
  * API keys and connect URLs are read live/in memory and never emitted. */
-import {readFileSync} from 'node:fs';
+import {parseSecretValue,readSecret} from './runtime-config.mjs';
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 const API='https://api.browserbase.com/v1/sessions';
-const VAULT='/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
+const BROWSERBASE_KEYS=['BROWSERBASE_API_KEY','BROWSERBASE_PROJECT_ID'];
 const failure=(code,message)=>({ok:false,code,message});
 let active=0;
 export function parseBrowserbaseSecrets(text){
  const out={};
- for(const key of ['BROWSERBASE_API_KEY','BROWSERBASE_PROJECT_ID']){
-  const rows=String(text).split(/\r?\n/).filter(line=>new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`).test(line));
-  if(rows.length!==1)continue;let value=rows[0].slice(rows[0].indexOf('=')+1).trim();
-  if((value.startsWith('"')&&value.endsWith('"'))||(value.startsWith("'")&&value.endsWith("'")))value=value.slice(1,-1);else value=value.replace(/\s+#.*$/,'').trim();
-  if(value&&!/\s|PASTE_|YOUR_KEY/.test(value))out[key]=value;
- }
+ for(const key of BROWSERBASE_KEYS){const value=parseSecretValue(text,key);if(value)out[key]=value;}
  return out;
 }
-export function readBrowserbaseSecrets(){try{return parseBrowserbaseSecrets(readFileSync(process.env.CAMMY_SECRET_VAULT_PATH||VAULT,'utf8'));}catch{return {};}}
+export function readBrowserbaseSecrets(){
+ const out={};
+ for(const key of BROWSERBASE_KEYS){const value=readSecret(key);if(value)out[key]=value;}
+ return out;
+}
 export function publicBrowserbaseURL(raw){
  try{const u=new URL(raw);if(!['http:','https:'].includes(u.protocol)||u.username||u.password||(u.port&&!['80','443'].includes(u.port))||!u.hostname.includes('.')||isIP(u.hostname.replace(/^\[|\]$/g,''))||/(?:^|\.)(?:local|internal|localhost|lan|home|test|invalid|localdomain)$/.test(u.hostname)||/\/(?:login|log-in|signin|sign-in|checkout|payment|cart|account)(?:\/|$)/i.test(u.pathname))return null;
  for(const k of u.searchParams.keys())if(/^(?:token|access_token|api_key|apikey|password|session|sessionid|auth|authorization)$/i.test(k))return null;

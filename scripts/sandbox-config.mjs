@@ -23,6 +23,16 @@ export const ALLOWED_KEYS = new Set([
   'SANDBOX_TTS_MODEL',
   'CAMMY_SECRET_VAULT_PATH',
   'BUSOLA_SUPPLIER_MODE',
+  // Runtime configuration (src/lib/runtime-config.mjs). Secret VALUES never go here:
+  // name a secrets file instead, kept outside the repository.
+  'BUSOLA_SECRETS_FILE',
+  'BUSOLA_APP_URL',
+  'BUSOLA_BRAIN_URL',
+  'BUSOLA_BRAIN_NAMESPACE',
+  'BUSOLA_SMS_URL',
+  'BUSOLA_PHONE_URL',
+  'BUSOLA_STT_URL',
+  'BUSOLA_TTS_URL',
 ]);
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';

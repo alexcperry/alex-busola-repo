@@ -24,3 +24,10 @@ Public pages can be read directly and, when needed, through an isolated system C
 Run `npm test`, `npm run typecheck`, then the existing supported `npm run sandbox:build` / `npm run sandbox:start` lifecycle with a separately provisioned `.env.sandbox`. Node26 was used for the deployed SQLite runtime. The existing host configuration supplies routing and provider credentials; none are included here. Chrome must be installed for the optional rendered-page reader. Four inherited router fixtures remain explicitly tracked in `docs/WATCH-LIST.md`; do not call the entire suite green.
 
 Exact deployment and live source/timing proof is recorded outside the app in `/Users/atescivitci/cammy/_artifacts/busola-trip-planner-20261106`. Preserve the previous frozen release and stable SQLite state for rollback.
+
+
+## Configuration (runtime-config layer)
+
+All secrets and service addresses are read through `src/lib/runtime-config.mjs`. For each secret, an environment variable of the same name wins; otherwise the file named by `BUSOLA_SECRETS_FILE` is read (`CAMMY_SECRET_VAULT_PATH` still works). There is no default secrets path. Service addresses (`BUSOLA_BRAIN_URL`, `BUSOLA_SMS_URL`, etc.) default to the original single-host loopback ports.
+
+See `.env.example` for every setting, and run `npm run config:check` to see what is configured (values are never printed). For the local sandbox, put `BUSOLA_SECRETS_FILE` and any service URLs in `.env.sandbox`; keep secret values in the secrets file, outside the repository.

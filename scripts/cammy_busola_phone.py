@@ -26,23 +26,37 @@ from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import Response
 import httpx
 
-DEFAULT_SPEECH_ROOT = Path('/Users/atescivitci/cammy/_backups/vapi-migrate-20261113/releases/5f3be63aa3c480044304f89b333fee1a05d42cdd')
-DEFAULT_VAULT = Path('/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env')
+# Separately supplied speech modules (speech.py, speech_services.py); see External-Dependencies.
+DEFAULT_SPEECH_ROOT = Path(os.environ.get('BUSOLA_PHONE_SPEECH_ROOT', 'external/phone-speech'))
+TRANSPORT_KEYS = ('TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_PHONE_NUMBER', 'TWILIO_NUMBER_LOCAL', 'ADMIN_TOKEN')
+
+
+def secrets_file_path() -> Path | None:
+    """Same contract as src/lib/runtime-config.mjs: no default path to any machine's vault."""
+    value = os.environ.get('BUSOLA_SECRETS_FILE') or os.environ.get('CAMMY_SECRET_VAULT_PATH')
+    return Path(value) if value else None
 CALL_RE = re.compile(r'CA[0-9a-fA-F]{32}')
 STREAM_RE = re.compile(r'MZ[0-9a-fA-F]{32}')
 COOKIE_RE = re.compile(r'[A-Za-z0-9_-]{43}')
 
 
-def read_transport_secrets(path: Path = DEFAULT_VAULT) -> dict[str, str]:
-    """Read only existing Twilio transport keys; never load Cammy identity data."""
+def read_transport_secrets(path: Path | None = None) -> dict[str, str]:
+    """Read only Twilio transport keys; never load Cammy identity data.
+
+    Environment variables of the same name take precedence over the secrets file."""
     found: dict[str, str] = {}
-    for line in path.read_text().splitlines():
+    path = path or secrets_file_path()
+    lines = path.read_text().splitlines() if path else []
+    for line in lines:
         match = re.fullmatch(r'\s*(?:export\s+)?(TWILIO_ACCOUNT_SID|TWILIO_AUTH_TOKEN|TWILIO_PHONE_NUMBER|TWILIO_NUMBER_LOCAL|ADMIN_TOKEN)\s*=\s*(.*?)\s*', line)
         if match:
             key, value = match.groups()
             if key in found:
                 raise ValueError('Duplicate transport credential')
             found[key] = value.strip('\"\'')
+    for key in TRANSPORT_KEYS:
+        if os.environ.get(key):
+            found[key] = os.environ[key].strip()
     return found
 
 

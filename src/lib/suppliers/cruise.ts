@@ -12,10 +12,11 @@ import type {
   TravelerProfile,
   TripIntent,
 } from '@/lib/contract';
+import { appBaseUrl } from '../app-url';
 
 const CATEGORY = 'cruise' as const;
 const SUPPLIERS = ['Traveltek', 'Widgety'];
-const HANDOFF_BASE = 'http://127.0.0.1:3221/handoff';
+const HANDOFF_BASE = `${appBaseUrl()}/handoff`;
 const SNAPSHOT_TS = '2026-10-23T00:00:00.000Z';
 const FALLBACK_DAY = '2026-11-02';
 const DEFAULT_NIGHTS = 7;

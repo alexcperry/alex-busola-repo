@@ -1,14 +1,10 @@
 /** Server-only channel identity. Public JSON cannot select an assistant persona. */
 import {createHmac,timingSafeEqual} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readSecret} from './runtime-config.mjs';
 export const BUSOLA_OUTBOUND_PERSONA='Cammy Busola Travel Agent';
-const VAULT='/Users/atescivitci/cammy/brain-repo/Cammy AI EA/00 Brain/credentials/Ates Secret Master.env';
-function adminToken(readVault=()=>readFileSync(VAULT,'utf8')){
- const rows=readVault().split(/\r?\n/).filter(line=>/^\s*(?:export\s+)?ADMIN_TOKEN\s*=/.test(line));
- if(rows.length!==1)throw Error('persona_auth_unavailable');
- let value=rows[0].slice(rows[0].indexOf('=')+1).trim();
- if((value[0]==='"'&&value.at(-1)==='"')||(value[0]==="'"&&value.at(-1)==="'"))value=value.slice(1,-1);else value=value.replace(/\s+#.*$/,'');
- if(!value||/\s|PASTE_|YOUR_KEY/.test(value))throw Error('persona_auth_unavailable');return value;
+function adminToken(readVault){
+ const value=readSecret('ADMIN_TOKEN',readVault?{readText:readVault}:{});
+ if(!value)throw Error('persona_auth_unavailable');return value;
 }
 export function verifiedAssistantPersona(headers,rawBody,options={}){
  try{
