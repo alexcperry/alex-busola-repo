@@ -301,7 +301,7 @@ export default function VoiceAvatarPanel({
         </div>
       ) : null}
 
-      <div className="bu-cols-2 bu-mt-md">
+      <div className="bu-avatar-layout bu-mt-md">
         <div className="bu-avatar-frame">
           {/* The hook replaces this node's children with its own video and
               audio elements, so React keeps it empty by design. */}
