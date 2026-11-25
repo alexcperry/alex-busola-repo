@@ -511,3 +511,45 @@ test('comparison adjectives and unresolved availability do not become affirmativ
  }
  for(const reply of ['Your exact availability is confirmed.','Exact availability needs no further checking.','These prices rather than estimates include confirmed availability.','Rather than estimates, we promise confirmed availability.','Prices rather than estimates offer confirmed availability.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show sourced estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_evidence_invalid');
 });
+
+
+test('spoken US dollar budget echoes use the verified traveler cap, never supplier claims',async()=>{
+ for(const copy of ['10,000 US dollars','10,000 U.S. dollars','10000 dollars','US$10,000','10,000 usd']){
+  const r=await decideTravelTurn({messages:[msg('I said 10,000 US dollars. Do not search yet.')],savedState:{brief:{...brief,budget:10000,currency:'USD'}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:`Your budget is ${copy}.`,reason:'Confirm your saved budget.'})});
+  assert.equal(r.reply,'Your budget is {{budget}}.');assert.equal(r.brief.budget,10000);assert.equal(r.brief.currency,'USD');
+ }
+ for(const copy of ['10,001 US dollars','10,000 Canadian dollars','10,000 euros']){
+  await assert.rejects(decideTravelTurn({messages:[msg('Confirm my budget.')],savedState:{brief:{...brief,budget:10000,currency:'USD'}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:`Your budget is ${copy}.`,reason:'Confirm.'})}),e=>e.code==='model_price_invalid');
+ }
+});
+
+test('a misplaced night allocation is validated without another model call',async()=>{
+ const saved={...brief,destination:'Porto, Lisbon',startDate:'2027-05-14',endDate:'2027-05-20'};
+ const messages=[msg('Porto then Lisbon, three nights in each, no search yet.')];
+ const proposal={action:'answer',briefPatch:{stayAllocation:{stays:[{city:'Porto',nights:3},{city:'Lisbon',nights:3}]}},notes:[],keepOfferIds:[],reply:'I have kept those six nights.',reason:'Remember your route.'};
+ const r=await decideTravelTurn({messages,savedState:{brief:saved},signal:signal(),runModel:model(proposal)});
+ assert.equal(r.brief.stops[1].checkIn,'2027-05-17');
+ await assert.rejects(decideTravelTurn({messages,savedState:{brief:saved},signal:signal(),runModel:model({...proposal,briefPatch:{stayAllocation:{stays:[{city:'Porto',nights:4},{city:'Lisbon',nights:4}]}}})}),e=>e.code==='tool_arguments_invalid');
+});
+
+test('redundant bare facts and nullable defaults do not erase memory or force another AI call',async()=>{
+ const r=await decideTravelTurn({messages:[msg('Thanks. Wait while I think.')],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{origin:brief.origin,destination:null,categories:null,budget:null},notes:[],keepOfferIds:[],reply:'Of course, take your time.',reason:'Wait for the traveler.'})});
+ assert.equal(r.brief.origin,brief.origin);assert.equal(r.brief.destination,brief.destination);assert.equal(r.brief.budget,brief.budget);
+ await assert.rejects(decideTravelTurn({messages:[msg('Thanks')],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{origin:'Tokyo'},notes:[],keepOfferIds:[],reply:'Okay.',reason:'Wait.'})}),e=>e.code==='model_evidence_invalid');
+});
+
+test('one evidenced budget set represented twice is applied once without a retry',async()=>{
+ const message='Our budget is 10,000 US dollars. No search yet.';
+ const r=await decideTravelTurn({messages:[msg(message)],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{budget:{value:10000,evidence:0},currency:{value:'USD',evidence:0}},budgetChange:{kind:'set',amount:10000,currency:'USD',evidence:0},notes:[],keepOfferIds:[],reply:'I will keep your {{budget}} budget in mind.',reason:'Remember your budget.'})});
+ assert.equal(r.brief.budget,10000);assert.equal(r.brief.currency,'USD');
+ const wait=await decideTravelTurn({messages:[msg('Wait while I finish.')],savedState:{brief:r.brief},signal:signal(),runModel:model({action:'answer',briefPatch:{},budgetChange:{kind:'set',amount:10000,currency:'USD',evidence:null},notes:[],keepOfferIds:[],reply:'Of course, go ahead.',reason:'Wait.'})});
+ assert.equal(wait.brief.budget,10000);
+});
+
+test('a verified budget reduction can be acknowledged without treating it as a supplier price',async()=>{
+ const saved={...brief,budget:10000,currency:'USD'};
+ const value={action:'answer',briefPatch:{},budgetChange:{kind:'reduce_by',amount:250,currency:'USD',evidence:0},notes:[],keepOfferIds:[],reply:'Taking 250 US dollars off leaves a 9,750 US dollar budget.',reason:'Apply your requested cut.'};
+ const r=await decideTravelTurn({messages:[msg('Cut our budget by 250 US dollars. No search.')],savedState:{brief:saved},signal:signal(),runModel:model(value)});
+ assert.equal(r.brief.budget,9750);assert.equal(r.reply,'Taking {{budget_cut}} off leaves a {{budget}} budget.');
+ await assert.rejects(decideTravelTurn({messages:[msg('Cut our budget by 250 US dollars. No search.')],savedState:{brief:saved},signal:signal(),runModel:model({...value,reply:'Taking 251 US dollars off leaves the budget.'})}),e=>e.code==='model_price_invalid');
+});

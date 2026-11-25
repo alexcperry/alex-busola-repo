@@ -36,8 +36,8 @@ function normalizeDates(text:string):string {
     +a>12&&+b<=12 ? y+'-'+pad(+b)+'-'+pad(+a) : +b>12&&+a<=12 ? y+'-'+pad(+a)+'-'+pad(+b) : all);
 }
 const currencyWords:Record<string,string> = {euros:'EUR',euro:'EUR','€':'EUR','£':'GBP',pound:'GBP',pounds:'GBP',sterling:'GBP',
-  '$':'USD',dollars:'USD',dollar:'USD','₺':'TRY',lira:'TRY',eur:'EUR',usd:'USD',gbp:'GBP',cad:'CAD',aud:'AUD',chf:'CHF',pln:'PLN',czk:'CZK',ron:'RON',try:'TRY',sek:'SEK',dkk:'DKK',nok:'NOK',jpy:'JPY'};
-const cc='(?:€|£|\\$|₺|\\b(?:eur(?:os?)?|usd|gbp|pounds?|dollars?|sterling|cad|aud|chf|pln|czk|ron|sek|dkk|nok|jpy)\\b)';
+  'us dollars':'USD','us dollar':'USD','u.s. dollars':'USD','u.s. dollar':'USD','canadian dollars':'CAD','australian dollars':'AUD','$':'USD',dollars:'USD',dollar:'USD','₺':'TRY',lira:'TRY',eur:'EUR',usd:'USD',gbp:'GBP',cad:'CAD',aud:'AUD',chf:'CHF',pln:'PLN',czk:'CZK',ron:'RON',try:'TRY',sek:'SEK',dkk:'DKK',nok:'NOK',jpy:'JPY'};
+const cc='(?:€|£|\\$|₺|\\b(?:(?:u\\.s\\.|us) dollars?|canadian dollars|australian dollars|eur(?:os?)?|usd|gbp|pounds?|dollars?|sterling|cad|aud|chf|pln|czk|ron|sek|dkk|nok|jpy)\\b)';
 const qty='\\d+(?:(?:[,.]\\d+)|(?:[ \\u00a0]\\d{3}\\b))*';
 const money=new RegExp('('+cc+')\\s*('+qty+')\\s*([kK])?\\b|\\b('+qty+')(?:\\s*([kK]))?\\s*('+cc+')','gi');
 function amount(s:string):number {

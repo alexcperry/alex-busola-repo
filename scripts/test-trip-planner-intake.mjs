@@ -67,3 +67,12 @@ test('arbitrary non-food experiences can be pinned using natural wording',()=>{
  const b=replay(seed,'Trim €100 while keeping the pottery class');assert.deepEqual(b.brief.protectedInterests,['pottery class']);assert.equal(b.brief.budget.amount,1700);
  const c=replay(seed,'Leave the gallery visit in the itinerary');assert.deepEqual(c.brief.protectedInterests,['gallery visit']);
 });
+
+test('spoken US dollar budgets survive followups without being confused with supplier prices',()=>{
+ for(const phrase of ['10,000 US dollars','10,000 U.S. dollars','USD 10,000','$10,000']) {
+ const a=replay('Plan a trip from Boston to Paris, December 1–8, 2027, three adults, two rooms.', 'Our budget is '+phrase);
+ assert.deepEqual(a.brief.budget,{amount:10000,currency:'USD'},phrase);
+ const b=replay('Plan a trip from Boston to Paris, December 1–8, 2027, three adults, two rooms.', 'Our budget is '+phrase,'Cut our budget by USD 250');
+ assert.deepEqual(b.brief.budget,{amount:9750,currency:'USD'},phrase);
+ }
+});

@@ -401,7 +401,7 @@ test('structured factual user payloads receive supported byte-preserving Headroo
   assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(Object.keys(headers).every(k=>!/headroom-(?:mode|bypass)/i.test(k)));
   assert.equal(wire.messages[2].content,'Earlier reply');
   for(const index of [1,3]){
-   const actual=wire.messages[index].content.replace(/\n\nAnalyze the supplied traveler or supplier evidence[\s\S]*$/,''),original=messages[index].content;
+   const actual=wire.messages[index].content.replace(/\n\nReturn only valid JSON matching the complete system output contract.[\s\S]*$/,''),original=messages[index].content;
    if(structured){const tag=actual.match(/^<([a-z0-9-]+)>\n/)[1];assert.equal(actual,`<${tag}>\n${original}\n</${tag}>`);assert.equal(actual,protectStructuredUserContent(original));}
    else assert.equal(actual,original);
   }
@@ -421,7 +421,7 @@ test('central-provider wire alternates adjacent same-speaker turns without losin
  await requestSandboxLLM(messages,undefined,{env,jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{assert.equal(url,SANDBOX_GATEWAY);wire=JSON.parse(options.body);headers=options.headers;return new Response(JSON.stringify({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]}),{headers:{'x-omniroute-provider':'ollama'}});}});
  assert.deepEqual(wire.messages.map(m=>m.role),['system','user','assistant','user']);
  assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[1].content)));assert.ok(wire.messages[1].content.includes(protectStructuredUserContent(messages[2].content)));
- assert.match(wire.messages.at(-1).content, /<\/busola-facts-[^>]+>\n\nAnalyze the supplied traveler or supplier evidence/);assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(!Object.hasOwn(wire,'reasoning_effort'));
+ assert.match(wire.messages.at(-1).content, /<\/busola-facts-[^>]+>\n\nReturn only valid JSON matching the complete system output contract./);assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);assert.equal(wire.model,SANDBOX_ROUTE);assert.ok(!Object.hasOwn(wire,'reasoning_effort'));
 });
 
 test('token-limited JSON is usable only when the entire object is complete; partial text remains rejected',async()=>{

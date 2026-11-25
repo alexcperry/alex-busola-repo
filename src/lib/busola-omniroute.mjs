@@ -236,7 +236,7 @@ export async function requestSandboxLLM(
         ].join('\n\n')) },
         ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
       ]).map((message,index,turns)=>jsonSchema!==undefined&&message.role==='user'&&index===turns.length-1
-        ? {...message,content:message.content+'\n\nAnalyze the supplied traveler or supplier evidence, reconcile its constraints, and return only valid JSON matching the complete system output contract.'}
+        ? {...message,content:message.content+'\n\nReturn only valid JSON matching the complete system output contract.'}
         : message),
     }),
   })

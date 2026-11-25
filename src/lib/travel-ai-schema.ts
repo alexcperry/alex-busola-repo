@@ -32,7 +32,7 @@ export function travelDecisionSchema(priorOfferIds:readonly string[]=[],traveler
   stayAllocation:nullable(obj({stays:{type:'array',minItems:2,maxItems:5,items:obj({city:text(100),nights:{type:'integer',minimum:1,maximum:365}},['city','nights'])}},['stays'])),
   budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:quote()},['kind','amount','currency','evidence'])),
   notes:list(),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
-  reply:text(5000),reason:text(1000),action:{type:'string',enum:['ask','search','revise','answer']},
+  reply:text(700),reason:text(300),action:{type:'string',enum:['ask','search','revise','answer']},
  },['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
 }
 
