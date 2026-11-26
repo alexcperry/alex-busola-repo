@@ -116,8 +116,14 @@ export function assertRoutePolicy(snapshot) {
   ) throw new SandboxReplyError('gateway_policy');
 }
 
-export function parseGatewayToken(text) {
-  const lines = text.split(/\r?\n/).filter(line => /^\s*(?:export\s+)?OMNIROUTE_ENDPOINT_TOKEN\s*=/.test(line));
+// PER_CONSUMER_KEY_V1 (2026-11-26, Ates): Busola sends requests with its own gateway key so
+// usage and the gateway-wide cash cap are attributed to Busola. Falls back to the shared
+// endpoint token when the Busola key is absent. Each name keeps the same fail-closed strictness.
+const GATEWAY_TOKEN_NAMES = ['OMNIROUTE_KEY_BUSOLA', 'OMNIROUTE_ENDPOINT_TOKEN'];
+function readNamedToken(text, name) {
+  const pattern = new RegExp('^\\s*(?:export\\s+)?' + name + '\\s*=');
+  const lines = text.split(/\r?\n/).filter(line => pattern.test(line));
+  if (lines.length === 0) return null;
   if (lines.length !== 1) throw Error('Sandbox gateway credential unavailable');
   let token = lines[0].slice(lines[0].indexOf('=') + 1).trim();
   if ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'"))) {
@@ -125,6 +131,14 @@ export function parseGatewayToken(text) {
   } else token = token.replace(/\s+#.*$/, '');
   if (!token || /\s|PASTE_|YOUR_KEY/.test(token)) throw Error('Sandbox gateway credential unavailable');
   return token;
+}
+
+export function parseGatewayToken(text) {
+  for (const name of GATEWAY_TOKEN_NAMES) {
+    const token = readNamedToken(text, name);
+    if (token) return token;
+  }
+  throw Error('Sandbox gateway credential unavailable');
 }
 
 const POLICY_SQL = `SELECT json_object(

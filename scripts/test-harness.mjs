@@ -165,6 +165,13 @@ test('a corrupt allowlist degrades to empty, which fails closed', () => {
   assert.deepEqual(readBuildAllowlist(() => '{"qualified":[{"build":"zzz"}]}'), []);
 });
 
+test('per-consumer Busola key wins; shared token is the fallback', () => {
+  assert.equal(parseGatewayToken('OMNIROUTE_ENDPOINT_TOKEN=shared\nOMNIROUTE_KEY_BUSOLA=busola\n'), 'busola');
+  assert.equal(parseGatewayToken('OMNIROUTE_ENDPOINT_TOKEN=shared\n'), 'shared');
+  assert.throws(() => parseGatewayToken('OMNIROUTE_KEY_BUSOLA=PASTE_ME\nOMNIROUTE_ENDPOINT_TOKEN=shared\n'), /unavailable/);
+  assert.throws(() => parseGatewayToken('OMNIROUTE_KEY_BUSOLA=a\nOMNIROUTE_KEY_BUSOLA=b\n'), /unavailable/);
+});
+
 test('gateway token parsing requires exactly one real value', () => {
   assert.equal(parseGatewayToken('OMNIROUTE_ENDPOINT_TOKEN=abc123\n'), 'abc123');
   assert.equal(parseGatewayToken('export OMNIROUTE_ENDPOINT_TOKEN="abc123"\n'), 'abc123');
