@@ -457,3 +457,30 @@ test('validated answer feedback uses a server receipt, never prompt data or a mo
  await result.reportQuality(false,'tool_arguments_invalid');await result.reportQuality(true);
  assert.equal(calls.length,2);assert.equal(calls[1].url,'http://127.0.0.1:20128/v1/routing/feedback');assert.deepEqual(calls[1].body,{receipt:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',accepted:false,reason:'tool_arguments_invalid'});assert.ok(!JSON.stringify(calls[1].body).includes('Private'));
 });
+
+test('Headroom retrieval finishes a CamelCase tool round trip through the same central alias',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};const calls=[];let inference=0;
+ const response=body=>Response.json(body,{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'claude-sonnet-test'}});
+ const result=await requestSandboxLLM([{role:'user',content:'Use my saved sourced trip.'}],undefined,{env,authorize:()=> 'fixture-only',jsonSchema:{type:'object',properties:{reply:{type:'string'}}},fetcher:async(url,options)=>{
+  const body=JSON.parse(options.body);calls.push({url,body});
+  if(url.endsWith('/v1/retrieve/tool_call'))return Response.json({success:true,data:{hash:'1234567890abcdef12345678',original_content:'{"source":"https://supplier.example.org/trip","amount":100}'}});
+  inference++;
+  if(inference===1)return response({model:'claude-sonnet-test',choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_1',type:'function',function:{name:'HeadroomRetrieve',arguments:'{"hash":"1234567890abcdef12345678"}'}}]}}]});
+  return response({model:'claude-sonnet-test',choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"reply":"Here is your sourced trip."}'}}]});
+ }});
+ assert.equal(result.content,'{"reply":"Here is your sourced trip."}');assert.equal(inference,2);assert.equal(calls[1].url,'http://127.0.0.1:8791/v1/retrieve/tool_call');
+ const follow=calls[2].body;assert.equal(follow.model,SANDBOX_ROUTE);assert.ok(!follow.messages.some(m=>m.role==='system'&&m.content.includes('passthrough')));assert.equal(follow.messages.at(-1).role,'tool');assert.equal(follow.messages.at(-1).tool_call_id,'call_1');assert.equal(follow.messages.at(-2).tool_calls[0].function.name,'headroom_retrieve');assert.equal(follow.tools[0].function.name,'headroom_retrieve');
+});
+
+test('unknown or mixed tools never execute a retrieval or an arbitrary action',async()=>{
+ let reads=0;const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ await assert.rejects(()=>requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',fetcher:async url=>{reads++;return Response.json({model:'claude-test',choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_1',type:'function',function:{name:'send_sms',arguments:'{}'}}]}}]},{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'claude-test'}});}}),e=>sandboxFailureCode(e)==='gateway_shape');assert.equal(reads,1);
+});
+
+test('Headroom retrieval continuation is bounded when a model keeps asking for the same context',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let inference=0,retrievals=0;
+ await assert.rejects(()=>requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',fetcher:async url=>{
+  if(url.endsWith('/v1/retrieve/tool_call')){retrievals++;return Response.json({success:true,data:{hash:'1234567890abcdef12345678',original_content:'Original source facts'}});}
+  inference++;return Response.json({model:'claude-test',choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_'+inference,type:'function',function:{name:'headroom_retrieve',arguments:'{"hash":"1234567890abcdef12345678"}'}}]}}]},{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'claude-test'}});
+ }}),e=>sandboxFailureCode(e)==='gateway_shape');assert.equal(inference,3);assert.equal(retrievals,2);
+});

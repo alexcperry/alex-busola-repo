@@ -1,3 +1,4 @@
+import {sourcedTransportMode} from './ai-plan-selection';
 import {publicTablePrices,type PublicTablePrice} from './public-table-prices';
 import {canonicalCityText} from './travel-city-names';
 import {productEvidenceHtml,publicContactText} from './trip-planner-public-read';
@@ -132,6 +133,14 @@ function declaredHotelCities(page:PublicPage):string[]{
  for(const match of page.html.slice(0,500000).matchAll(/<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi))try{walk(JSON.parse(match[1]));}catch{}
  return [...cities];
 }
+/** A freshly fetched page cannot revive an explicitly expired promotion. */
+export function expiredOfferWindow(text:string,observedAt:string):boolean {
+ const date='(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[./][0-9]{1,2}[./][0-9]{4})';
+ const windows=new RegExp('(?:special\\s+offer|valid(?:ity)?|offer\\s+period|travel\\s+period|rates?\\s+(?:valid|for)|season)\\s*(?:from\\s*|:\\s*)?('+date+')\\s*(?:-|–|—|to|through)\\s*('+date+')','gi');
+ const parse=(value:string)=>{const parts=value.match(/^([0-9]{1,2})[./]([0-9]{1,2})[./]([0-9]{4})$/);const iso=parts?`${parts[3]}-${parts[2].padStart(2,'0')}-${parts[1].padStart(2,'0')}`:value;const ms=Date.parse(iso+'T00:00:00Z');return Number.isFinite(ms)&&new Date(ms).toISOString().slice(0,10)===iso?ms:NaN;};
+ const observed=Date.parse(observedAt);
+ return Number.isFinite(observed)&&[...text.matchAll(windows)].some(match=>{const start=parse(match[1]),end=parse(match[2]);return Number.isFinite(start)&&Number.isFinite(end)&&start<=end&&end+86400000<=observed;});
+}
 function verifiedRow(x:PlannerBatchInput,row:unknown,reader?:{provider?:string;model?:string},boundPrice?:SourcePriceReference):TripSourceOption|null {
  const reject=(reason:string):null=>{if(record(row)&&typeof row.pageRef==='string'){const entry=x.pages[Number(row.pageRef.slice(1))];if(entry&&kinds.includes(row.kind as PlannerKind))x.onRead?.(row.kind as PlannerKind,entry.page.url,'Rejected source evidence: '+reason);}return null;};
  if(!record(row)||typeof row.pageRef!=='string'||!/^p\d+$/.test(row.pageRef))return reject('shape_or_relevance');
@@ -140,6 +149,7 @@ function verifiedRow(x:PlannerBatchInput,row:unknown,reader?:{provider?:string;m
  const basis=row.basis as PlannerBasis;if(!accepted[kind].includes(basis)||typeof row.amount!=='number'||!Number.isFinite(row.amount)||row.amount<=0||typeof row.currency!=='string'||!/^[A-Z]{3}$/.test(row.currency)||typeof row.fromPrice!=='boolean')return reject('shape_or_relevance');
  const docs=(entry.evidenceText??plannerPageEvidence(entry.page,6000,x.input.destination)).split('[OMITTED SOURCE TEXT]').map(compact),quotes=['productQuote','priceQuote','unitQuote','applicabilityQuote'] as const;
  if(quotes.some(k=>typeof row[k]!=='string'||!compact(row[k] as string)||String(row[k]).length>450||!docs.some(d=>d.toLocaleLowerCase().includes(compact(row[k] as string).toLocaleLowerCase()))))return reject('quotation_not_literal');
+ if(expiredOfferWindow([row.priceQuote,row.unitQuote,row.applicabilityQuote].join(' '),entry.page.observedAt))return reject('expired_published_offer');
  const locationQuote=typeof row.locationQuote==='string'?compact(row.locationQuote):'';
  if(locationQuote&&(locationQuote.length>450||!docs.some(doc=>doc.toLowerCase().includes(locationQuote.toLowerCase()))))return reject('location_not_literal');
  let title=typeof row.productTitle==='string'?compact(row.productTitle):'',productQuote=compact(row.productQuote as string),priceQuote=compact(row.priceQuote as string),unitQuote=compact(row.unitQuote as string),applicabilityQuote=compact(row.applicabilityQuote as string);
@@ -277,7 +287,10 @@ export function plannerComponentRequests(x:PlannerBatchInput){
   // Keep each site's product context independent: no cross-page quote assembly
   // and a smaller native inference before combining verified offers locally.
   for(let offset=0;offset<entries.length;){
-  let chosen=entries.slice(offset,offset+(x.input.slot?1:4));
+  // Compare a small set of pages in one model call, rather than paying one
+  // inference round trip per candidate for every city/room. The serialized
+  // context bound below still shrinks a batch when necessary.
+  let chosen=entries.slice(offset,offset+(x.input.slot?3:4));
   let budget=4200;const sourceTrip={...x.input};delete sourceTrip.currency;
   for(;;){
    const pages=chosen.map((entry,index)=>{const evidence=plannerPageEvidence(entry.page,budget,x.input.destination),spans=sourcePassages(evidence,budget),text=spans.map(span=>span.text).join('\n[OMITTED SOURCE TEXT]\n');let used=0;const links=plannerPageLinks(entry.page).filter(link=>{const size=link.url.length+link.label.length+30;if(!text.includes(link.label)||used+size>600)return false;used+=size;return true;});const selectedDisplayCurrency=selectedPriceCurrency(entry.page),tablePrices=publicTablePrices(entry.page.html,selectedDisplayCurrency?.code);
@@ -332,7 +345,8 @@ export async function extractPlannerBatchOffers(x:PlannerBatchInput,runModel?:Pl
    // for failed/unknown-unit reads, but do not pay for the remaining queue
    // after a usable price for this same slot and kind has been verified.
    const taskKind=task.context.pages[0]?.kinds[0];
-   if(x.input.slot&&!(x.input.slot.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((x.input.preferences??[]).join(' ')))&&results.some(rows=>rows.some(row=>row.component===taskKind&&row.estimatedTotal!==null)))continue;
+   const needsRail=x.input.slot?.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((x.input.preferences??[]).join(' '));
+   if(x.input.slot&&results.some(rows=>rows.some(row=>row.component===taskKind&&row.estimatedTotal!==null&&(!needsRail||sourcedTransportMode(row)==='rail'))))continue;
    if(x.signal.aborted){if(results.some(rows=>rows.length))return;x.signal.throwIfAborted();}
    let signal=x.signal;
    const source=task.context.pages[0];

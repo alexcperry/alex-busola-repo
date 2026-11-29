@@ -94,3 +94,16 @@ test('airport rail and intercity bus retain their separate roles in one paragrap
  fails(transportCase({reply:'Continue to Hamburg by train.'}),'transport_mode_mismatch');
  fails(transportCase({reply:'From Berlin, take the train to Hamburg.'}),'transport_mode_mismatch');
 });
+
+test('retaining a plan requires an explicit complete AI choice, a budget-only edit and fresh evidence',()=>{
+ const {retainAISelectedPlan:retain}=load('ai-plan-selection');
+ const now=Date.parse('2026-11-06T12:01:00Z');const prior=pass(run());
+ const input={previousBrief:brief,brief:{...brief,budget:750},previousPlan:prior,offers,keepOfferIds:['f','h','t','a'],reply:'The existing choices still fit {{budget}}.',reason:'Keep the complete itinerary.',pricesReadAt:now-60000,now,priceLifetime:120000};
+ const kept=retain(input);assert.ok(kept);assert.equal(kept.budget,750);assert.equal(kept.subtotal,530);
+ assert.equal(retain({...input,keepOfferIds:['a']}),null,'A protected tour alone is not permission to retain every choice');
+ assert.equal(retain({...input,brief:{...input.brief,budget:500}}),null,'Insufficient cap requires fresh AI selection');
+ assert.equal(retain({...input,brief:{...input.brief,startDate:'2027-05-12'}}),null,'Date change requires replanning');
+ assert.equal(retain({...input,brief:{...input.brief,preferences:['step-free']}}),null,'New needs require replanning');
+ assert.equal(retain({...input,pricesReadAt:now-120001}),null,'Expired evidence cannot be reused');
+ assert.equal(retain({...input,offers:offers.map(o=>({...o,observedAt:'2026-10-01T00:00:00Z'}))}),null,'Old observations cannot be made fresh by a new read timestamp');
+});

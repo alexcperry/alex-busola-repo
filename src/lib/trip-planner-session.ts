@@ -4,8 +4,8 @@ import {store} from './store';
 import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
-import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,type SourceTrace} from './trip-planner-sources';
-import {validateAIPlanSelection,type AISelectedPlan} from './ai-plan-selection';
+import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
+import {validateAIPlanSelection,retainAISelectedPlan,type AISelectedPlan} from './ai-plan-selection';
 import {decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
@@ -18,7 +18,7 @@ export interface PlannerView {
 export interface PlannerState {briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
-const SOURCE_CONTRACT='public-source-semantics-v1';
+const SOURCE_CONTRACT='public-source-validity-v2';
 /** Keep traveler memory and product identities, while retiring old unqualified prices. */
 function refreshLegacyPrices(value:PlannerState):PlannerState {
  if(value.priceContract===SOURCE_CONTRACT)return value;
@@ -128,25 +128,28 @@ export async function plannerTurn(input:{
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';
  if(decision.action==='search'||decision.action==='revise'){
   const cached=resume||(sameScope&&decision.action==='revise'&&old?.key===key&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime);
-  if(!cached){
+  const missingSlots=cached&&!resume?sourceSlots(brief).filter(slot=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
+  if(!cached||missingSlots.length){
    input.onProgress?.('searching_sources');
    const before=performance.now();
-   const slots=sourceSlots(brief);
-   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number])=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search'});
+   const slots=missingSlots.length?missingSlots:sourceSlots(brief);
+   const retainedOffers=missingSlots.length?offers.filter(offer=>!missingSlots.some(slot=>slot.id===offer.sourceSlot)):[];
+   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void)=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search',onPartial});
    if(slots.length){
     const sourcing=AbortSignal.any([input.signal,AbortSignal.timeout(110000)]);
     const completed=await Promise.all(slots.map(async slot=>{
+     let partial:TripSourceReport|undefined;
      try {
-      const report=await read(slotBrief(brief,slot),sourcing,slot);
+      const report=await read(slotBrief(brief,slot),sourcing,slot,report=>{partial=report;});
       return {offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
-     }catch(error){input.signal.throwIfAborted();return {offers:[],traces:[{kind:slot.kind,sourceSlot:slot.id,phase:'read' as const,elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
+     }catch(error){input.signal.throwIfAborted();return {offers:partial?toPlannerOffers(partial).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})):[],traces:[...(partial?.traces??[]).map(t=>({...t,sourceSlot:slot.id})),{kind:slot.kind,sourceSlot:slot.id,phase:'read' as const,elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
     }));
-    offers=completed.flatMap(r=>r.offers);traces=completed.flatMap(r=>r.traces);
+    offers=[...retainedOffers,...completed.flatMap(r=>r.offers)];traces=completed.flatMap(r=>r.traces);
    }else{
     const report=await read(brief,input.signal);
     traces=report.traces;offers=toPlannerOffers(report);
    }
-   sourceMs=Math.round(performance.now()-before);pricesReadAt=Date.now();reused=false;checkpoint();
+   sourceMs=Math.round(performance.now()-before);pricesReadAt=missingSlots.length&&retainedOffers.length?old!.view.pricesReadAt:Date.now();reused=retainedOffers.length>0;checkpoint();
   }
   input.signal.throwIfAborted();
   if(pendingOperation){
@@ -154,7 +157,8 @@ export async function plannerTurn(input:{
    checkpoint();
   }
   input.onProgress?.('building_itinerary');
-  let feedback:unknown=null,selected:AISelectedPlan|null=null;
+  let feedback:unknown=null,selected:AISelectedPlan|null=(!resume&&cached&&old) ? retainAISelectedPlan({previousBrief:old.view.brief,brief,previousPlan:previousPlan??null,offers,keepOfferIds:decision.keepOfferIds,reply:decision.reply,reason:decision.reason,pricesReadAt,now:Date.now(),priceLifetime}) : null;
+  if(selected)console.info(JSON.stringify({event:'busola_ai_plan_retained',requestId:input.requestId,selectedCount:selected.lines.length}));
   let retriedMissingRoute=false, retriedIncompleteReply=false, correctedSelection=false;
   let fixedOfferIds:import('./ai-plan-selection').AIPlanSelection['offerIds']|undefined;
   let fixedOptionalUpgrade:import('./ai-plan-selection').AIPlanSelection['optionalUpgrade'];
@@ -163,7 +167,7 @@ export async function plannerTurn(input:{
   const hasDatedSlots=sourceSlots(brief).length>0;
   // A returned HTTP 404 permits one fresh, read-only itinerary request using
   // the saved prices. Timeouts and uncertain transport failures stay resumable.
-  for(let attempt=0;attempt<3;attempt++){
+  for(let attempt=0;!selected&&attempt<3;attempt++){
    const attemptStart=performance.now();
    try {
     const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,previousBudget:resume?pending?.budgetBefore:old?.view.brief.budget,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots),fixedOfferIds,fixedOptionalUpgrade});

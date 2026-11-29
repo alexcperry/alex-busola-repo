@@ -183,7 +183,7 @@ test('upgrading legacy price memory retains traveler facts and selected identiti
  const before=JSON.stringify(legacy),key='dialogue:legacy-upgrade:web-plan-v1';
  rows.set(key,structuredClone(legacy));
  const recovered=loadPlannerState('legacy-upgrade','legacy-price-token');
- assert.equal(recovered.priceContract,'public-source-semantics-v1');
+ assert.equal(recovered.priceContract,'public-source-validity-v2');
  assert.deepEqual(recovered.view.brief,legacy.view.brief);assert.deepEqual(recovered.view.notes,legacy.view.notes);
  assert.deepEqual(recovered.pendingOperation,legacy.pendingOperation);
  assert.equal(recovered.view.plan,null);assert.equal(recovered.view.pricesReadAt,null);assert.equal(recovered.offers.length,0);
@@ -433,4 +433,25 @@ test('a transport wording correction preserves the original source choice instea
   return {provider,content:JSON.stringify({offerIds:calls===2?originalIds:{...originalIds,[intercity.id]:railId},days,reply:'Enjoy the city views and a relaxed itinerary.',rationale:'Leave room to rest between cities.',optionalUpgrade:null})};
  }}));
  assert.equal(searches,slots.length);assert.equal(calls,3);assert.equal(result.response.planner.plan.complete,true);assert.equal(result.response.planner.plan.selectedOfferIds[slots.find(slot=>slot.mode==='intercity').id],originalIds[slots.find(slot=>slot.mode==='intercity').id]);
+});
+
+test('AI may retain all validated choices on a budget-only increase without another writer or search',async()=>{
+ const report=sourceReport(),calls=[];
+ const initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const text='Increase the budget by €250, keep everything else exactly the same.';
+ const retained=await plannerTurn(baseInput([user(first),user(details),assistant(initial.response.reply),user(text)],{savedState:{...initial.state,token:'retain'},runModel:queueModel([decision('revise',{budgetChange:{kind:'increase_by',amount:250,currency:'EUR',evidence:text},keepOfferIds:initial.response.planner.plan.lines.map(line=>line.offer.id),reply:'Your existing choices still fit {{budget}}, with {{remaining}} left.',reason:'Keep the whole existing itinerary.'})],calls),readSources:async()=>{throw Error('Must not search again');}}));
+ assert.equal(calls.length,1);assert.equal(retained.response.planner.plan.budget,1550);assert.equal(retained.response.planner.plan.subtotal,1132);assert.equal(retained.response.planner.plan.remaining,418);assert.equal(JSON.stringify(retained.response.planner.plan.days),JSON.stringify(initial.response.planner.plan.days));
+});
+
+test('multi-city source failure after verified evidence retains partial prices instead of discarding the whole leg',async()=>{
+ const b={...brief,destination:'Seville, Granada',budget:3000,stops:[{city:'Seville',checkIn:'2027-06-09'},{city:'Granada',checkIn:'2027-06-11'}],categories:['flight','stay','transfer','activity']};
+ const statement='Two adults from Helsinki to Seville and Granada June 9–12 2027, one room, EUR 3000, a food tour and quiet vegetarian preferences. Two nights Seville then one night Granada; plan everything.';
+ const initial=decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,statement]))});let reads=0;
+ const model=async messages=>{
+  const data=JSON.parse(messages[1].content.slice('DATA\n'.length));
+  if(data.executedPublicOffers){const ids=Object.fromEntries(data.requiredSourceSlots.map(slot=>[slot.id,data.executedPublicOffers.find(o=>o.sourceSlot===slot.id&&o.kind===slot.kind).id]));return {content:JSON.stringify({offerIds:ids,days:['2027-06-09','2027-06-10','2027-06-11','2027-06-12'].map(date=>({date,description:'Leave time to explore and rest.'})),rationale:'Keep the traveler priorities.',reply:'Here is the proposed trip with sourced choices.'}),provider};}
+  return {content:JSON.stringify(initial),provider};
+ };
+ const result=await plannerTurn(baseInput([user(statement)],{runModel:model,readSources:async(i,options)=>{reads++;const report=sourceReport();for(const kind of Object.keys(report.components))if(kind!==i.slot.kind)report.components[kind]=[];options.onPartial(report);throw Error('Injected interruption after evidence');}}));
+ assert.ok(reads>4);assert.equal(result.response.planner.plan.complete,true);assert.ok(result.state.offers.every(o=>o.semanticProof));assert.ok(result.traces.some(t=>t.outcome==='Public source unavailable'));
 });

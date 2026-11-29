@@ -51,5 +51,5 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const dayFields={date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800)};
  const day=projectDatedDays?obj(dayFields,['date','description']):obj({...dayFields,offerIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:Math.min(ids.length,12)}},['date','description','offerIds']);
  const optionalUpgrade=ids.length&&!brief.noExtras?nullable(obj({offerId:{type:'string',enum:ids},reason:text(1500)},['offerId','reason'])):{type:'null'};
- return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(1800),reply:text(10000),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);
+ return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(500),reply:text(700),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);
 }

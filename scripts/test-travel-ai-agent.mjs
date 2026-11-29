@@ -553,3 +553,25 @@ test('a verified budget reduction can be acknowledged without treating it as a s
  assert.equal(r.brief.budget,9750);assert.equal(r.reply,'Taking {{budget_cut}} off leaves a {{budget}} budget.');
  await assert.rejects(decideTravelTurn({messages:[msg('Cut our budget by 250 US dollars. No search.')],savedState:{brief:saved},signal:signal(),runModel:model({...value,reply:'Taking 251 US dollars off leaves the budget.'})}),e=>e.code==='model_price_invalid');
 });
+
+test('live conversational extraction requests low task effort without a provider or model override',async()=>{
+ let options;
+ await decideTravelTurn({messages:[msg('Hello')],signal:signal(),runModel:async(_messages,_signal,o)=>{options=o;return {content:JSON.stringify({action:'ask',budgetChange:null,briefPatch:{},notes:[],reply:'Where would you like to go?',reason:'Start listening.',keepOfferIds:[]}),provider:'offline-injected-model'};}});
+ assert.equal(options.reasoningEffort,'low');assert.equal(options.model,undefined);assert.equal(options.provider,undefined);
+});
+
+test('spoken city-before-nights split refines a country-level route without losing the explicit calendar',async()=>{
+ const saved={...brief,origin:'Boston',destination:'Germany and Austria',startDate:'2027-06-01',endDate:'2027-06-08',stops:undefined};
+ const text='Three Munich nights then four Salzburg nights. Remember this, no search yet.';
+ const proposal={action:'answer',briefPatch:{},budgetChange:null,notes:[],keepOfferIds:[],reply:'I have kept the city split.',reason:'Remember the requested nights.',stayAllocation:{stays:[{city:'Munich',nights:3},{city:'Salzburg',nights:4}]}};
+ const result=await decideTravelTurn({messages:[msg(text)],savedState:{brief:saved},signal:signal(),runModel:model(proposal)});
+ assert.equal(result.brief.destination,'Munich, Salzburg');assert.equal(JSON.stringify(result.brief.stops),JSON.stringify([{city:'Munich',checkIn:'2027-06-01'},{city:'Salzburg',checkIn:'2027-06-04'}]));
+});
+
+test('invalid apostrophe escaping in a model contraction does not discard otherwise validated traveler facts',async()=>{
+ const proposal={action:'answer',briefPatch:{},budgetChange:null,notes:[],keepOfferIds:[],reply:"I'll keep your trip details while you think.",reason:'Wait for the traveler.'};
+ const raw=JSON.stringify(proposal).replace("I'll","I\\'ll");
+ const result=await decideTravelTurn({messages:[msg('Please wait, I am thinking.')],savedState:{brief},signal:signal(),runModel:async()=>({content:raw,provider:'offline-injected-model'})});
+ assert.equal(result.reply,proposal.reply);assert.equal(result.brief.budget,brief.budget);
+ await assert.rejects(decideTravelTurn({messages:[msg('Wait')],signal:signal(),runModel:async()=>({content:'{"action":',provider:'offline-injected-model'})}),e=>e.code==='model_output_invalid');
+});

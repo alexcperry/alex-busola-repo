@@ -111,7 +111,7 @@ function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot
 
 type TransportMode='bus'|'rail'|'ferry'|'car'|'flight';
 const modeOf=(word:string):TransportMode=>/^(?:bus|coach)$/i.test(word)?'bus':/^(?:train|rail|railway|metro|subway)$/i.test(word)?'rail':/^ferry$/i.test(word)?'ferry':/^(?:taxi|car)$/i.test(word)?'car':'flight';
-export function sourcedTransportMode(offer:PlannerOffer):TransportMode|null {
+export function sourcedTransportMode(offer:Pick<PlannerOffer,'title'|'semanticProof'>):TransportMode|null {
   // Prefer the product name to a longer source quote that may discuss alternatives.
   // Ambiguous/unmentioned modes remain unknown; a provider name is not a mode.
   for(const text of [offer.title,offer.semanticProof?.productQuote??'']){
@@ -239,4 +239,21 @@ export function aiOfferCatalog(brief:PlannerBrief,offers:readonly PlannerOffer[]
     ...structuredClone(o),componentTotal:plannerLine(brief,o.kind,o).total,
     calculation:plannerLine(brief,o.kind,o).calculation,
   }));
+}
+
+/** An explicit AI decision can retain its existing plan for a budget-only edit.
+ * Tools revalidate every selection and recompute totals; they never choose products. */
+export function retainAISelectedPlan(input:{previousBrief:PlannerBrief;brief:PlannerBrief;previousPlan:TripPlan|null;offers:readonly PlannerOffer[];keepOfferIds:readonly string[];reply:string;reason:string;pricesReadAt:number|null;now:number;priceLifetime:number}):AISelectedPlan|null {
+ const {previousBrief,brief,previousPlan:prior}=input;
+ if(!prior?.complete||!('selectedOfferIds' in prior)||brief.budget===previousBrief.budget||brief.budget===null||input.pricesReadAt===null||input.now-input.pricesReadAt>input.priceLifetime)return null;
+ if(JSON.stringify({...previousBrief,budget:null})!==JSON.stringify({...brief,budget:null}))return null;
+ const ids=prior.lines.flatMap(line=>line.offer?[line.offer.id]:[]);
+ if(!ids.length||new Set(input.keepOfferIds).size!==ids.length||ids.some(id=>!input.keepOfferIds.includes(id)))return null;
+ if(prior.lines.some(line=>!line.offer||!input.offers.some(offer=>offer.id===line.offer!.id&&Number.isFinite(Date.parse(offer.observedAt))&&input.now-Date.parse(offer.observedAt)<=input.priceLifetime)))return null;
+ const checked=validateAIPlanSelection({brief,offers:input.offers,previousPlan:prior,protectedOfferIds:input.keepOfferIds,selection:{offerIds:(prior as AISelectedPlan).selectedOfferIds,days:prior.days,reply:input.reply,rationale:input.reason,optionalUpgrade:null}});
+ if(!checked.ok||!checked.plan.complete||!checked.plan.withinBudget)return null;
+ // The existing AI schedule was already calendar-checked. Do not append its
+ // flight/check-in annotations twice when retaining it.
+ checked.plan.days=structuredClone(prior.days);
+ return checked.plan;
 }

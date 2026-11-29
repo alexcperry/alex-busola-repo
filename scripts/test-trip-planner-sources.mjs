@@ -7,7 +7,7 @@ import ts from 'typescript';
 const native=createRequire(import.meta.url), modules=new Map();
 function load(name){if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
  const file=new URL('../src/lib/'+name+'.ts',import.meta.url);const js=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')||id==='parse5'?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
+ vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,structuredClone,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')||id==='parse5'?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
 const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
 const {verifyPlannerBatchExtraction:verifySemantic}=load('trip-planner-extract');
 const {pageFromPublicHtml}=load('trip-planner-public-read');
@@ -166,5 +166,15 @@ test('a real priced offer link outranks generic navigation when the anchor only 
 
 test('room discovery targets geographically scoped public tariffs without a fixed supplier',()=>{
  const query=buildTripSourceQuery({origin:'Zurich',destination:'Lyon',startDate:'2027-06-08',endDate:'2027-06-11',travelers:2,rooms:1,slot:{id:'stay',kind:'stay',mode:'room',occupancy:2}},{kind:'stay'});
- assert.match(query,/"Lyon"/);assert.match(query,/"double room"/);assert.match(query,/price list/);assert.doesNotMatch(query,/booking\.com|kayak|Prague/i);
+ assert.match(query,/"Lyon"/);assert.match(query,/double room/);assert.match(query,/per room per night/);assert.doesNotMatch(query,/booking\.com|kayak|Prague/i);
+});
+
+test('verified priced page retires only its unqualified discovery stub and publishes partial evidence',async()=>{
+ const url='https://food.example.org/lyon-tour',item={url,title:'Lyon Food Tour',description:'Guided food tour'};
+ const deps={search:async()=>({ok:true,results:[item]}),read:async()=>({ok:true,page:page(item.title,'Lyon Food Tour adult ticket EUR 70 per person',url)}),browser:async()=>({ok:false,code:'unavailable'}),fx:async()=>null,semantic:async batch=>semanticFixture(batch,[{url,kind:'activity',amount:70,currency:'EUR',basis:'per_person'}])};
+ const partials=[];const report=await sourceTripComponents({...trip,categories:['activity']},{onPartial:r=>partials.push(r)},deps);
+ assert.ok(report.components.activity.some(o=>o.unitPrice===70&&o.semanticProof));
+ assert.equal(report.components.activity.filter(o=>o.url===url&&!o.semanticProof).length,0);
+ assert.ok(partials.some(r=>r.components.activity.some(o=>o.semanticProof)));
+ assert.ok(partials[0].components.activity.every(o=>!o.semanticProof),'Earlier snapshot must not be mutated by later semantic reads');
 });

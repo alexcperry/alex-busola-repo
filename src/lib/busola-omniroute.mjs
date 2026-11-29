@@ -171,9 +171,9 @@ export function authorizeGateway({readVault = () => readFileSync(vault, 'utf8')}
   catch { throw new SandboxReplyError('gateway_policy'); }
 }
 
-/** Supported Headroom workflow tags protect factual structured-call user data.
- * This is not passthrough: normal context processing, caching and central model
- * selection remain active. A content-derived collision-free tag is cache stable.
+/** Mark structured-call facts without bypassing Headroom processing.
+ * Normal context processing, caching and central model selection remain active;
+ * any requested retrieval is resolved below. Content-derived tags are cache stable.
  */
 export function protectStructuredUserContent(content){
  if(typeof content!=='string')return content;
@@ -190,7 +190,7 @@ export function coalesceAdjacentMessages(messages){
  const turns=[];
  for(const message of messages){
   const previous=turns.at(-1);
-  if(previous&&previous.role===message.role)previous.content+='\n\n'+message.content;
+  if(previous&&previous.role===message.role&&['user','assistant'].includes(message.role)&&!previous.tool_calls&&!message.tool_calls)previous.content+='\n\n'+message.content;
   else turns.push({...message});
  }
  return turns;
@@ -199,7 +199,7 @@ export function coalesceAdjacentMessages(messages){
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined) } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0 } = {},
 ) {
   if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
     throw new SandboxReplyError('gateway_config');
@@ -236,6 +236,7 @@ export async function requestSandboxLLM(
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
+      ...(headroomDepth?{tools:[{type:'function',function:{name:'headroom_retrieve',description:'Retrieve the original content referenced by Headroom compression.',parameters:{type:'object',properties:{hash:{type:'string'}},required:['hash'],additionalProperties:false}}}]}:{}),
       ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_object' },metadata:{omniroute_quality_contract:'busola-json-'+createHash('sha256').update(JSON.stringify(Object.keys(jsonSchema.properties??{}).sort())).digest('hex').slice(0,24)} }),
       // Task effort is optional; central routing owns provider/model compatibility.
       ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
@@ -294,6 +295,26 @@ export async function requestSandboxLLM(
   }:undefined;
   const validationStart = performance.now();
   const message = result?.choices?.[0]?.message;
+  // Headroom may request a read of its compressed context. Some native
+  // provider SDKs return the tool name in CamelCase. Complete only this known,
+  // read-only tool through Headroom, then let the central stack select again.
+  const retrieveCalls=message?.tool_calls;
+  if(headroomDepth<2&&Array.isArray(retrieveCalls)&&retrieveCalls.length>0&&retrieveCalls.length<=2&&retrieveCalls.every(call=>call?.type==='function'&&['headroom_retrieve','HeadroomRetrieve'].includes(call.function?.name)&&typeof call.id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(call.id))){
+    const normalized=[],results=[];
+    for(const call of retrieveCalls){
+      let args;try{args=JSON.parse(call.function.arguments);}catch{throw new SandboxReplyError('gateway_shape');}
+      if(!args||Object.keys(args).some(key=>key!=='hash')||typeof args.hash!=='string'||!/^[a-f0-9]{16,64}$/i.test(args.hash))throw new SandboxReplyError('gateway_shape');
+      const canonical={...call,function:{...call.function,name:'headroom_retrieve'}};
+      const retrieved=await fetcher('http://127.0.0.1:8791/v1/retrieve/tool_call',{method:'POST',redirect:'error',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({tool_call:canonical,provider:'openai'})});
+      if(!retrieved.ok)throw new SandboxReplyError('gateway_unavailable',{kind:'http',status:retrieved.status});
+      const data=await retrieved.json();
+      if(data?.success!==true||typeof data.data?.original_content!=='string'||data.data.original_content.length>256000||data.data.hash!==args.hash)throw new SandboxReplyError('gateway_shape');
+      normalized.push(canonical);results.push({role:'tool',tool_call_id:call.id,name:'headroom_retrieve',content:JSON.stringify(data.data)});
+    }
+    await reportQuality?.(true);
+    console.info(JSON.stringify({event:'busola_headroom_retrieval',count:results.length,depth:headroomDepth+1}));
+    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,headroomDepth:headroomDepth+1});
+  }
   // Some JSON-mode providers hit their token limit while emitting trailing
   // whitespace after a complete object. Accept only a fully parsed object;
   // each caller still validates every application field and source citation.

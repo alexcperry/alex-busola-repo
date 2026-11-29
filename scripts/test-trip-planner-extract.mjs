@@ -332,11 +332,12 @@ test('a visible footer address remains available beside a room tariff and search
  assert.equal(verify({input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal},JSON.stringify({offers:[row]})).length,1);
 });
 
-test('dated slot interpretation keeps each supplier page in an independent model request',()=>{
+test('dated slot interpretation batches alternatives within the context bound while preserving independent source pages',()=>{
  const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');const input={...c.input,slot:{id:'stay_1',kind:'stay',mode:'room',occupancy:2}};
  const pages=Array.from({length:3},(_,n)=>({page:{...c.page,url:`https://supplier${n}.example.org/rooms`},kinds:['stay']}));
- const requests=componentRequests({input,pages,signal:new AbortController().signal});assert.equal(requests.length,3);
- requests.forEach((request,n)=>{assert.equal(request.context.pages.length,1);assert.equal(request.context.pages[0].page.url,pages[n].page.url);assert.equal(Object.hasOwn(request.options,'model'),false);});
+ const requests=componentRequests({input,pages,signal:new AbortController().signal});assert.ok(requests.length<3);
+ assert.equal(JSON.stringify(requests.flatMap(request=>request.context.pages.map(p=>p.page.url))),JSON.stringify(pages.map(p=>p.page.url)));
+ requests.forEach(request=>{assert.ok(request.context.pages.length<=3);assert.ok(request.estimatedContextTokens<=8000);assert.equal(Object.hasOwn(request.options,'model'),false);});
 });
 
 test('price references bind tool-parsed amounts and currencies to their own page',()=>{
@@ -400,4 +401,21 @@ test('partial useful evidence is retained without rewarding a second forged sour
  const pages=[0,1].map(n=>({page:{...c.page,url:`https://supplier${n}.example.org/rooms`},kinds:['stay']}));
  const rows=await extract({input:c.input,pages,signal:new AbortController().signal},async()=>({provider:'offline-validator-fixture',reportQuality:async(...v)=>verdicts.push(v),content:JSON.stringify({offers:[{...c.injectedSemanticResponse.offers[0],pageRef:'p0',productUrl:pages[0].page.url},{...c.injectedSemanticResponse.offers[0],pageRef:'p1',productUrl:pages[1].page.url,locationRef:'p1:forged'}]})}));
  assert.equal(rows.length,1);assert.equal(verdicts.length,1);assert.equal(verdicts[0][0],false);assert.equal(verdicts[0][1],'source_validation_failed');
+});
+
+test('fresh observation cannot revive a promotion with an explicitly expired source validity period',()=>{
+ const {expiredOfferWindow:expired}=load('trip-planner-extract');const at='2026-11-29T00:00:00Z';
+ assert.equal(expired('Typical price 350 CZK/person/night SPECIAL OFFER 1.10.2011-20.12.2011 350 CZK/person/night',at),true);
+ assert.equal(expired('Rates valid from 2025-06-01 to 2025-08-31 EUR 100 per night',at),true);
+ assert.equal(expired('SPECIAL OFFER 1.5.2027-31.5.2027 EUR 100 per night',at),false);
+ assert.equal(expired('Hotel built in 1911. Double room EUR 100 per room per night.',at),false);
+ assert.equal(expired('Updated 2025-06-01. Room EUR 100 per night.',at),false);
+});
+
+test('the actual semantic verifier rejects an expired cited price rather than treating read time as price validity',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');const wire=structuredClone(c.injectedSemanticResponse.offers[0]);
+ const old=wire.priceQuote;wire.priceQuote=old+' SPECIAL OFFER 1.10.2011-20.12.2011';
+ const page={...c.page,markdown:c.page.markdown+'\n'+wire.priceQuote};const reasons=[];
+ const rows=verify({input:c.input,pages:[{page,kinds:[c.kind]}],signal:new AbortController().signal,onRead:(_kind,_url,reason)=>reasons.push(reason)},JSON.stringify({offers:[wire]}));
+ assert.equal(rows.length,0);assert.ok(reasons.some(reason=>reason.includes('expired_published_offer')));
 });
