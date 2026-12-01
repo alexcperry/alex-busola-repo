@@ -44,7 +44,48 @@ function amount(s:string):number {
   const compact=s.replace(/\s/g,''); const match=/^(.*)([.,])(\d{1,2})$/.exec(compact);
   return Number(match ? match[1].replace(/[.,]/g,'')+'.'+match[3] : compact.replace(/[.,]/g,''));
 }
+/** Normalize spoken amounts only beside an explicit currency, never dates or party counts. */
+export function normalizeSpokenMoney(text:string):string {
+  const small:Record<string,number>={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const words=Object.keys(small).join('|')+'|hundred|thousand|million|point';
+  const expression=new RegExp('\\b((?:'+words+')(?:[ -]+(?:and[ -]+)?(?:'+words+'))*)\\s+(?='+cc+')','gi');
+  const integer=(parts:string[]):number|null=>{
+    let total=0,group=0,previous='',scale=Infinity;
+    for(const word of parts){
+      if(word==='hundred'){
+        if(group<1||group>99||previous==='hundred')return null;
+        group*=100;
+      }else if(word==='thousand'||word==='million'){
+        const unit=word==='thousand'?1000:1000000;
+        if(!group||unit>=scale)return null;
+        total+=group*unit;group=0;scale=unit;
+      }else{
+        const n=small[word];
+        if(n===undefined||previous in small && !(small[previous]>=20&&small[previous]%10===0&&n<10))return null;
+        group+=n;
+      }
+      previous=word;
+    }
+    return parts.length?total+group:null;
+  };
+  return text.replace(expression,(all,phrase:string,offset:number)=>{
+    // Never reinterpret the suffix of an unsupported compound amount.
+    if(/\b(?:point|half|quarter)\s*$/i.test(text.slice(0,offset)))return all;
+    const parts=phrase.toLowerCase().split(/[ -]+/).filter(w=>w!=='and');
+    const point=parts.indexOf('point');let value:number|null;
+    if(point>=0){
+      const left=integer(parts.slice(0,point)),fraction=parts.slice(point+1);
+      const tail=fraction.at(-1),scale=tail==='thousand'?1000:tail==='million'?1000000:1;
+      if(scale!==1)fraction.pop();
+      if(left===null||!fraction.length||fraction.some(w=>small[w]===undefined||small[w]>9))return all;
+      value=(left+Number('0.'+fraction.map(w=>small[w]).join('')))*scale;
+    }else value=integer(parts);
+    return value!==null&&value>0&&value<=10000000?String(Math.round(value*100)/100)+' ':all;
+  });
+}
+
 function updateMoney(b:IntakeBrief,text:string,asked:Field|undefined):string {
+  text=normalizeSpokenMoney(text);
   const matches=[...text.matchAll(money)]; const currencies=text.match(new RegExp(cc,'ig')) ?? [];
   if(!matches.length && b.budget && !b.budget.currency && currencies.length && asked==='currency')
     b.budget={...b.budget,currency:currencyWords[currencies[0]!.toLowerCase()]};

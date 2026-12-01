@@ -2,7 +2,7 @@
 import {canonicalCityText} from './travel-city-names';
 import type {PreferenceSet} from './traveler-memory';
 import {sourceSlots,slotBrief} from './trip-source-slots';
-import {readTripPlannerIntake} from './trip-planner-intake';
+import {readTripPlannerIntake,normalizeSpokenMoney} from './trip-planner-intake';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 import {plannerLine,type TripPlan} from './trip-planner-plan';
 import {sourcedTransportMode,type AIPlanSelection} from './ai-plan-selection';
@@ -225,7 +225,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  if(unsupportedFields.length)throw new TravelAIError('model_evidence_invalid',`evidence must contain exact traveler quote STRINGS for these changed fields: ${unsupportedFields.join(', ')}. Do not copy numeric, array or paraphrased brief values into evidence. Cite the supporting travelerHistory message index beside every updated value, including dates, currency and array fields.`);
  // A budget needs monetary evidence, not merely a valid message index.
  const hasAmount=(quote:unknown,amount:unknown)=>typeof quote==='string'&&typeof amount==='number'&&
-  [...quote.matchAll(/\d[\d,.]*/g)].some(match=>Number(match[0].replace(/,/g,'').replace(/\.$/,''))===amount);
+  [...normalizeSpokenMoney(quote).matchAll(/\d[\d,.]*/g)].some(match=>Number(match[0].replace(/,/g,'').replace(/\.$/,''))===amount);
  // A model may echo the computed cap in briefPatch instead of budgetChange.
  // Accept only the exact independently parsed traveler-history arithmetic;
  // never require the new total to appear literally in a relative edit.
@@ -241,7 +241,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
  const latest=users.at(-1)!.content;
  // The existing intake parser can recover an explicitly named total from
  // traveler text when the model cites the wrong turn or omits the cap.
- const absoluteBudget=(message:AgentMessage)=>/\b(?:budget|cap)\s*(?:(?:is|of|about|around|roughly|approximately|at)\s*)?[:=]?\s*(?:(?:EUR|GBP|USD|CAD|AUD|CHF|JPY)\s*|[€£$]\s*)?\d/i.test(message.content)
+ const absoluteBudget=(message:AgentMessage)=>/\b(?:budget|cap)\s*(?:(?:is|of|about|around|roughly|approximately|at)\s*)?[:=]?\s*(?:(?:EUR|GBP|USD|CAD|AUD|CHF|JPY)\s*|[€£$]\s*)?\d/i.test(normalizeSpokenMoney(message.content))&&!/\b(?:cut|reduce|lower|raise|increase|trim)\b/i.test(message.content)
   ?readTripPlannerIntake([message]).brief.budget:null;
  const statedBudget=absoluteBudget(users.at(-1)!);
  const latestIsEdit=/\b(?:cut|reduce|lower|raise|increase|trim)\b[^.!?]*\bbudget\b/i.test(latest);
@@ -344,7 +344,7 @@ export async function decideTravelTurn(input:{messages:readonly AgentMessage[];s
   const prefix=new RegExp('(?<![\\p{L}\\p{N}])(?:'+currency+')\\s*\\{\\{budget\\}\\}','giu');
   const suffix=new RegExp('\\{\\{budget\\}\\}\\s*(?:'+currency+')(?![\\p{L}\\p{N}])','giu');
   const reduction=prior.currency===brief.currency&&prior.budget!==null?prior.budget-brief.budget:null;
-  const normalize=(copy:string)=>copy.replace(money,(match,leading,trailing)=>{
+  const normalize=(copy:string)=>normalizeSpokenMoney(copy).replace(money,(match,leading,trailing)=>{
    const amount=Number((leading??trailing).replace(/,/g,''));
    return amount===brief.budget?'{{budget}}':reduction!==null&&reduction>0&&amount===reduction?'{{budget_cut}}':match;
   }).replace(prefix,'{{budget}}').replace(suffix,'{{budget}}');

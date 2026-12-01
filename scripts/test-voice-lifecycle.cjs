@@ -143,3 +143,15 @@ test('failed voice turns retain every fragment without automatically replaying t
  }finally{pending.resolve(undefined);await close();}
 });
 test.after(() => dom.window.close());
+
+test('a short endpoint pause preserves one complete spoken budget correction',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined;};const close=await mount();
+ try{
+  await act(async()=>hook.start());
+  const result=(transcript,is_final=true,speech_final=true)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
+  await act(async()=>{result('Wait, I meant fifteen hundred euros, not twelve hundred.');});
+  assert.equal(calls.length,0,'brief endpoint must not launch a partial AI turn');
+  await act(async()=>{result('Keep Copenhagen',false,false);result('Keep Copenhagen and do not search yet.');socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})});});
+  assert.equal(calls.length,1);assert.match(calls[0],/fifteen hundred.*Keep Copenhagen and do not search yet/);
+ }finally{await close();}
+});

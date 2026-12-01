@@ -76,3 +76,18 @@ test('spoken US dollar budgets survive followups without being confused with sup
  assert.deepEqual(b.brief.budget,{amount:9750,currency:'USD'},phrase);
  }
 });
+
+test('spoken currency budgets retain exact values without converting dates or ticket prices',()=>{
+ for(const [amount,words]of [[1200,'twelve hundred euros'],[1500,'one thousand five hundred euros'],[5500,'five thousand five hundred euros'],[10000,'ten thousand US dollars']]){
+  const r=replay(`Two adults from Edinburgh to Copenhagen. Our total budget is ${words}. Please ask before searching.`);
+  assert.equal(r.brief.budget?.amount,amount,words);
+  assert.equal(r.brief.budget?.currency,amount===10000?'USD':'EUR');
+ }
+ assert.equal(replay('A tour costs twelve hundred euros per person.').brief.budget,null);
+ assert.equal(replay('Our budget is twelve hundred euros.','Cut the budget by two hundred and fifty euros.').brief.budget.amount,950);
+});
+
+test('spoken decimal compounds are parsed completely, never as their suffix',()=>{
+ for(const [phrase,amount]of [['one point five thousand euros',1500],['zero point seven five thousand euros',750],['twelve hundred and fifty euros',1250]])assert.equal(replay('Our budget is '+phrase+'.').brief.budget?.amount,amount,phrase);
+ assert.equal(replay('Our budget is one point twenty five thousand euros.').brief.budget,null);
+});

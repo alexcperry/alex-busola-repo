@@ -149,7 +149,7 @@ for (const failure of [false, true]) test(`cutOff keeps STT connected and a fres
   await act(async () => hookValue.start()); assert.equal(hookValue.phase, 'listening');
   await act(async () => hookValue.submit('old turn')); await act(async () => hookValue.cutOff());
   assert.equal(hookValue.phase, 'listening'); assert.equal(hookValue.active, true); assert.equal(tracksStopped, 0);
-  await act(async () => socketInstance.onmessage({ data: JSON.stringify({ type: 'Results', is_final: true, speech_final: true, channel: { alternatives: [{ transcript: 'fresh turn', confidence: 0.99 }] } }) })); assert.equal(count, 2); assert.equal(hookValue.phase, 'thinking');
+  await act(async () => { socketInstance.onmessage({ data: JSON.stringify({ type: 'Results', is_final: true, speech_final: true, channel: { alternatives: [{ transcript: 'fresh turn', confidence: 0.99 }] } }) }); socketInstance.onmessage({data:JSON.stringify({type:'UtteranceEnd'})}); }); assert.equal(count, 2); assert.equal(hookValue.phase, 'thinking');
   await settle(old, failure ? Error('cancelled failure') : { text: 'cancelled answer' }, failure); assert.equal(hookValue.phase, 'thinking'); assert.equal(hookValue.error, ''); assert.equal(speechRequests, 1);
   await settle(fresh, { text: 'fresh answer' });
   await act(async () => new Promise(resolve => setTimeout(resolve, 5)));

@@ -575,3 +575,22 @@ test('invalid apostrophe escaping in a model contraction does not discard otherw
  assert.equal(result.reply,proposal.reply);assert.equal(result.brief.budget,brief.budget);
  await assert.rejects(decideTravelTurn({messages:[msg('Wait')],signal:signal(),runModel:async()=>({content:'{"action":',provider:'offline-injected-model'})}),e=>e.code==='model_output_invalid');
 });
+
+test('spoken budget survives model omission and literal acknowledgment without another call',async()=>{
+ const message='We are two adults planning a relaxed trip from Edinburgh to Copenhagen in May next year. Our total budget is twelve hundred euros. Please ask before searching.';
+ const r=await decideTravelTurn({messages:[msg(message)],signal:signal(),runModel:model({action:'ask',briefPatch:{origin:{value:'Edinburgh',evidence:0},destination:{value:'Copenhagen',evidence:0},adults:{value:2,evidence:0}},notes:[],keepOfferIds:[],reply:'I have noted your twelve hundred euros budget. Which dates work?',reason:'Remember the twelve hundred euros budget.'})});
+ assert.equal(r.brief.budget,1200);assert.equal(r.brief.currency,'EUR');assert.match(r.reply,/\{\{budget\}\}/);
+});
+test('spoken budget corrections validate against traveler words without a price retry',async()=>{
+ const saved={...brief,budget:1200,currency:'EUR'};
+ const r=await decideTravelTurn({messages:[msg('Wait. I meant fifteen hundred euros, not twelve hundred. Keep Copenhagen and do not search yet.')],savedState:{brief:saved},signal:signal(),runModel:model({action:'answer',briefPatch:{budget:{value:1500,evidence:0}},budgetChange:null,notes:[],keepOfferIds:[],reply:'I have corrected the budget to fifteen hundred euros.',reason:'Remember the corrected budget.'})});
+ assert.equal(r.brief.budget,1500);assert.equal(r.reply,'I have corrected the budget to {{budget}}.');
+ await assert.rejects(decideTravelTurn({messages:[msg('Our budget is twelve hundred euros.')],signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],keepOfferIds:[],reply:'The hotel costs thirteen hundred euros.',reason:'Ask dates.'})}),e=>e.code==='model_price_invalid');
+});
+
+test('component totals never overwrite the traveler trip budget during recovery',async()=>{
+ for(const content of ['The hotel total is five hundred euros. Do not search yet.','The food tour total is 100 euros for us; keep my trip budget unchanged.']){
+  const r=await decideTravelTurn({messages:[msg(content)],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:'I have kept your trip budget unchanged.',reason:'Keep the existing trip constraint.'})});
+  assert.equal(r.brief.budget,1800,content);
+ }
+});

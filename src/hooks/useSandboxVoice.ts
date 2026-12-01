@@ -186,7 +186,9 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
       fragments.current+=(fragments.current?' ':'')+text;setInterim(fragments.current);mark('stt_final',{turnId:fragmentTurn.current});
       if(performance.now()<speakingUntil.current)interrupt();
      }
-     if(msg.speech_final)flush();else if(text){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
+     // A provider endpoint can be a short pause inside one correction. Let
+     // resumed speech cancel this grace window before dispatching a new AI turn.
+     if(text||msg.speech_final){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
     }else if(msg.type==='UtteranceEnd')flush();
    };
    ws.onerror=()=>{if(run===epoch.current){setError('Speech recognition connection failed.');void stop();}};
