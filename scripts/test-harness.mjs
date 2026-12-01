@@ -45,9 +45,15 @@ test('config rejects a non-sandbox DEMO_ENV', () => {
   assert.throws(() => parseConfig(baseEnv.replace('DEMO_ENV=sandbox', 'DEMO_ENV=production')), /DEMO_ENV must be sandbox/);
 });
 
-test('config rejects any gateway or route other than the approved zero-cost one', () => {
-  assert.throws(() => parseConfig(baseEnv.replace(SANDBOX_GATEWAY, 'https://api.openai.com/v1/chat')), /loopback/);
-  assert.throws(() => parseConfig(baseEnv.replace(SANDBOX_ROUTE, 'gpt-4o')), /zero-additional-cost/);
+test('config accepts any valid AI gateway but rejects missing or unsafe gateway settings', () => {
+  // Pluggable gateway: a client's own provider is allowed (src/lib/llm-gateway.mjs).
+  assert.doesNotThrow(() => parseConfig(baseEnv.replace(SANDBOX_GATEWAY, 'https://api.example.com/v1/chat/completions').replace(SANDBOX_ROUTE, 'gpt-4o')));
+  assert.doesNotThrow(() => parseConfig('DEMO_ENV=sandbox\nSANDBOX_PORT=3221\nBUSOLA_LLM_URL=https://api.example.com/v1/chat/completions\nBUSOLA_LLM_MODEL=some-model\n'));
+  // Plain http may only reach this machine, so a key never crosses a network unencrypted.
+  assert.throws(() => parseConfig(baseEnv.replace(SANDBOX_GATEWAY, 'http://api.example.com/v1/chat/completions')), /must use https/);
+  assert.throws(() => parseConfig('DEMO_ENV=sandbox\nSANDBOX_PORT=3221\n'), /set BUSOLA_LLM_URL and BUSOLA_LLM_MODEL/);
+  assert.throws(() => parseConfig(baseEnv.replace(`LOCAL_LLM_MODEL=${SANDBOX_ROUTE}`, '')), /MODEL is required/);
+  assert.throws(() => parseConfig(`${baseEnv}\nBUSOLA_LLM_PROFILE=other\n`), /PROFILE must be one of/);
 });
 
 test('config rejects an invalid supplier mode and an invalid voice flag', () => {
@@ -55,11 +61,16 @@ test('config rejects an invalid supplier mode and an invalid voice flag', () => 
   assert.throws(() => parseConfig(`${baseEnv}\nSANDBOX_VOICE_ENABLED=true\n`), /Invalid voice flag/);
 });
 
-test('guard requires the full sandbox environment', () => {
+test('guard requires sandbox mode and a valid AI gateway', () => {
   const env = { DEMO_ENV: 'sandbox', LOCAL_LLM_URL: SANDBOX_GATEWAY, LOCAL_LLM_MODEL: SANDBOX_ROUTE };
   assert.equal(sandboxEnabled(env), true);
   assert.equal(sandboxEnabled({ ...env, DEMO_ENV: 'production' }), false);
-  assert.equal(sandboxEnabled({ ...env, LOCAL_LLM_MODEL: 'gpt-4o' }), false);
+  // Any valid gateway enables the app; a missing or unsafe one does not.
+  assert.equal(sandboxEnabled({ ...env, LOCAL_LLM_MODEL: 'gpt-4o' }), true);
+  assert.equal(sandboxEnabled({ DEMO_ENV: 'sandbox', BUSOLA_LLM_URL: 'https://api.example.com/v1/chat/completions', BUSOLA_LLM_MODEL: 'm' }), true);
+  assert.equal(sandboxEnabled({ DEMO_ENV: 'sandbox' }), false);
+  assert.equal(sandboxEnabled({ ...env, LOCAL_LLM_MODEL: undefined }), false);
+  assert.equal(sandboxEnabled({ DEMO_ENV: 'sandbox', BUSOLA_LLM_URL: 'http://api.example.com/v1', BUSOLA_LLM_MODEL: 'm' }), false);
 });
 
 test('supplier mode defaults to mock unless live is set explicitly', () => {

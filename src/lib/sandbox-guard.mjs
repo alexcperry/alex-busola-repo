@@ -1,8 +1,13 @@
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
-export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
+import { LEGACY_GATEWAY_URL, LEGACY_GATEWAY_ROUTE, gatewayConfigured } from './llm-gateway.mjs';
 
+/** The original Headroom/OmniRoute address and route, kept for compatibility. */
+export const SANDBOX_GATEWAY = LEGACY_GATEWAY_URL;
+export const SANDBOX_ROUTE = LEGACY_GATEWAY_ROUTE;
+
+/** The app serves requests only in sandbox mode with a valid AI gateway configured.
+ * Any valid gateway qualifies (see llm-gateway.mjs); it is no longer pinned to one host. */
 export function sandboxEnabled(env) {
-  return env.DEMO_ENV === 'sandbox' && env.LOCAL_LLM_URL === SANDBOX_GATEWAY && env.LOCAL_LLM_MODEL === SANDBOX_ROUTE;
+  return env.DEMO_ENV === 'sandbox' && gatewayConfigured(env);
 }
 
 export function validConversation(body) {

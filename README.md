@@ -31,3 +31,7 @@ Exact deployment and live source/timing proof is recorded outside the app in `/U
 All secrets and service addresses are read through `src/lib/runtime-config.mjs`. For each secret, an environment variable of the same name wins; otherwise the file named by `BUSOLA_SECRETS_FILE` is read (`CAMMY_SECRET_VAULT_PATH` still works). There is no default secrets path. Service addresses (`BUSOLA_BRAIN_URL`, `BUSOLA_SMS_URL`, etc.) default to the original single-host loopback ports.
 
 See `.env.example` for every setting, and run `npm run config:check` to see what is configured (values are never printed). For the local sandbox, put `BUSOLA_SECRETS_FILE` and any service URLs in `.env.sandbox`; keep secret values in the secrets file, outside the repository.
+
+### AI gateway
+
+The AI endpoint is configurable (`src/lib/llm-gateway.mjs`): set `BUSOLA_LLM_URL`, `BUSOLA_LLM_MODEL` and the secret `BUSOLA_LLM_API_KEY` to use any OpenAI-compatible provider, with an optional `BUSOLA_LLM_FALLBACK_*` gateway. The original Headroom/OmniRoute address and route are still supported and automatically use the `omniroute` profile, which keeps its provider-identity checks and Headroom tags. The app serves requests whenever any valid gateway is configured.

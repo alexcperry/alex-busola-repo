@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { readSecret } from './runtime-config.mjs';
+import { resolveGateways, LEGACY_GATEWAY_URL, LEGACY_GATEWAY_ROUTE } from './llm-gateway.mjs';
 import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { sandboxRequestId, recordSandboxPhase } from './sandbox-request-context.mjs';
@@ -29,10 +30,11 @@ function resolveAllowlistFile() {
 }
 const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { return `${sourceRoot}/config/omniroute-build-allowlist.json`; } })();
 
-export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
-export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
+export const SANDBOX_GATEWAY = LEGACY_GATEWAY_URL;
+export const SANDBOX_ROUTE = LEGACY_GATEWAY_ROUTE;
 export const COMBO_ID = '036cbaa6-7746-4fc8-853c-8fcbf392aa53';
-export const SANDBOX_RUNTIME_PROFILE = `Internal routing profile: ${SANDBOX_ROUTE}; central automatic task-fit model selection. Do not include this profile in your reply.`;
+const runtimeProfile = route => `Internal routing profile: ${route}; central automatic task-fit model selection. Do not include this profile in your reply.`;
+export const SANDBOX_RUNTIME_PROFILE = runtimeProfile(SANDBOX_ROUTE);
 
 const failureCodes = new Set([
   'gateway_config',
@@ -153,12 +155,14 @@ export function readPolicySnapshot() {
  * not to a client-side build stamp or a duplicate selection-policy allowlist.
  * The actual response identity and structured output are still validated below.
  */
-export function authorizeGateway({readVault} = {}) {
+export function authorizeGateway({readVault, keyNames = ['BUSOLA_LLM_API_KEY', 'OMNIROUTE_ENDPOINT_TOKEN']} = {}) {
   try {
     if (readVault) return parseGatewayToken(readVault());
-    const token = readSecret('OMNIROUTE_ENDPOINT_TOKEN');
-    if (!token) throw Error('Sandbox gateway credential unavailable');
-    return token;
+    for (const name of keyNames) {
+      const token = readSecret(name);
+      if (token) return token;
+    }
+    throw Error('Gateway credential unavailable');
   }
   catch { throw new SandboxReplyError('gateway_policy'); }
 }
@@ -175,18 +179,46 @@ export function protectStructuredUserContent(content){
  return `<${tag}>\n${content}\n</${tag}>`;
 }
 
+/** Failures after which the next configured gateway is tried: the gateway could not
+ * be reached, answered with an HTTP error, or its credential is missing. Integrity
+ * failures (wrong shape, untrusted identity) are never retried elsewhere. */
+const FALLBACK_CODES = new Set(['gateway_unavailable', 'gateway_policy']);
+
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined) } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, authorizeFallback = undefined, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined) } = {},
 ) {
-  if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
-    throw new SandboxReplyError('gateway_config');
-  }
+  if (env.DEMO_ENV !== 'sandbox') throw new SandboxReplyError('gateway_config');
+  let gateways;
+  try { gateways = resolveGateways(env); } catch { throw new SandboxReplyError('gateway_config'); }
+  if (!gateways.length) throw new SandboxReplyError('gateway_config');
   if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
   if (jsonSchema !== undefined && (!jsonSchema || typeof jsonSchema !== 'object' || Array.isArray(jsonSchema))) throw new SandboxReplyError('gateway_config');
   if (reasoningEffort !== undefined && reasoningEffort !== 'low' && reasoningEffort !== 'none') throw new SandboxReplyError('gateway_config');
 
+  for (let index = 0; index < gateways.length; index++) {
+    const gateway = gateways[index];
+    const auth = index === 0 ? authorize : (authorizeFallback ?? (() => authorizeGateway({ keyNames: gateway.keyNames })));
+    try {
+      return await requestGateway(gateway, messages, signal, { fetcher, authorize: auth, maxTokens, jsonSchema, reasoningEffort });
+    } catch (error) {
+      const retry = error instanceof SandboxReplyError && FALLBACK_CODES.has(error.code) && !signal?.aborted && index < gateways.length - 1;
+      if (!retry) throw error;
+      console.warn(JSON.stringify({ event: 'busola_gateway_fallback', from: gateway.providerName, code: error.code, appRequestId: sandboxRequestId() }));
+    }
+  }
+  throw new SandboxReplyError('gateway_config');
+}
+
+function responseFormat(jsonMode, jsonSchema) {
+  if (jsonSchema === undefined || jsonMode === 'none') return {};
+  if (jsonMode === 'json_object') return { response_format: { type: 'json_object' } };
+  return { response_format: { type: 'json_schema', json_schema: { name: 'busola_reply', schema: jsonSchema } } };
+}
+
+async function requestGateway(gateway, messages, signal, { fetcher, authorize, maxTokens, jsonSchema, reasoningEffort }) {
+  const omniroute = gateway.profile === 'omniroute';
   const policyStart = performance.now();
   let token;
   try {
@@ -197,8 +229,36 @@ export async function requestSandboxLLM(
     recordSandboxPhase('policyMs', policyStart);
   }
 
+  const systemContent = messages.filter(m => m.role === 'system').map(m => m.content);
+  const conversation = messages.filter(m => m.role !== 'system');
+  const body = omniroute
+    ? {
+      model: gateway.model,
+      stream: false,
+      max_tokens: maxTokens,
+      temperature: 0.3,
+      ...responseFormat(gateway.jsonMode, jsonSchema),
+      // Task effort is optional; central routing owns provider/model compatibility.
+      ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
+      // System content also records the exact central model/connection profile.
+      // Headroom workflow tags protect factual bytes in structured calls.
+      messages: [
+        { role: 'system', content: [...systemContent, runtimeProfile(gateway.model)].join('\n\n') },
+        ...conversation.map(m => jsonSchema !== undefined && m.role === 'user' ? { ...m, content: protectStructuredUserContent(m.content) } : m),
+      ],
+    }
+    : {
+      // Standard OpenAI-compatible request: no router-specific fields or tags.
+      model: gateway.model,
+      stream: false,
+      max_tokens: maxTokens,
+      temperature: 0.3,
+      ...responseFormat(gateway.jsonMode, jsonSchema),
+      messages: [...(systemContent.length ? [{ role: 'system', content: systemContent.join('\n\n') }] : []), ...conversation],
+    };
+
   const headersStart = performance.now();
-  const response = await fetcher(SANDBOX_GATEWAY, {
+  const response = await fetcher(gateway.url, {
     method: 'POST',
     redirect: 'error',
     cache: 'no-store',
@@ -206,25 +266,8 @@ export async function requestSandboxLLM(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
-      // Headroom owns context processing. Do not force passthrough merely
-      // because the requested answer uses a JSON schema. Preserve that schema
-      // and let the central stack process and select the model normally.
     },
-    body: JSON.stringify({
-      model: SANDBOX_ROUTE,
-      stream: false,
-      max_tokens: maxTokens,
-      temperature: 0.3,
-      ...(jsonSchema === undefined ? {} : { response_format: { type: 'json_schema', json_schema: { name: 'busola_reply', schema: jsonSchema } } }),
-      // Task effort is optional; central routing owns provider/model compatibility.
-      ...(reasoningEffort === undefined ? {} : { reasoning_effort: reasoningEffort }),
-      // JSON schema is a decoder constraint, not an API tool or thinking request.
-      // System content also records the exact central model/connection profile.
-      messages: [
-        { role: 'system', content: [...messages.filter(m => m.role === 'system').map(m => m.content), SANDBOX_RUNTIME_PROFILE].join('\n\n') },
-        ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
-      ],
-    }),
+    body: JSON.stringify(body),
   })
     .catch(() => {
       throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
@@ -236,8 +279,9 @@ export async function requestSandboxLLM(
     throw new SandboxReplyError('gateway_unavailable', { kind: 'http', status: response.status });
   }
   // Defense in depth only: a response check cannot prevent an upstream charge.
-  const provider = response.headers.get('x-omniroute-provider') || '';
-  // Identity is supplied by the authenticated central router, not an app provider list.
+  const provider = omniroute ? response.headers.get('x-omniroute-provider') || '' : gateway.providerName;
+  // OmniRoute: identity is supplied by the authenticated central router.
+  // Other gateways: identity is the configured provider label.
   if (!/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(provider)) {
     throw new SandboxReplyError('gateway_provider');
   }
@@ -257,8 +301,8 @@ export async function requestSandboxLLM(
     !Array.isArray(result?.choices) || result.choices.length !== 1 ||
     result.choices[0]?.finish_reason !== 'stop' ||
     message?.role !== 'assistant' || typeof message.content !== 'string' ||
-    (message.tool_calls !== undefined && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
-    message.function_call !== undefined
+    (message.tool_calls !== undefined && message.tool_calls !== null && (!Array.isArray(message.tool_calls) || message.tool_calls.length > 0)) ||
+    (message.function_call !== undefined && message.function_call !== null)
   ) {
     throw new SandboxReplyError('gateway_shape');
   }
@@ -266,43 +310,53 @@ export async function requestSandboxLLM(
   const content = message.content.trim();
   if (!content) throw new SandboxReplyError('gateway_shape');
 
-  const upstreamId = response.headers.get('x-omniroute-request-id');
-  const headerModel = response.headers.get('x-omniroute-model');
-  const providerAlias = { 'ollama-local': 'ollama', gh: 'github', cc: 'claude', cx: 'codex' };
-  const canonicalProvider = providerAlias[provider] || provider;
-  const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
-  const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(value) ? value : undefined;
-  const headerIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
-  const bodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
-  if ((headerModel !== null && !headerIdentity) || (result.model !== undefined && !bodyIdentity) ||
-      (!headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
-  let model = headerIdentity || bodyIdentity;
-  if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
-    const withoutTransportPrefix = value => {
-      const slash = value.indexOf('/');
-      return slash > 0 && providerPrefixes.has(value.slice(0, slash)) ? value.slice(slash + 1) || undefined : undefined;
-    };
-    const headerSuffix = withoutTransportPrefix(headerIdentity);
-    const bodySuffix = withoutTransportPrefix(bodyIdentity);
-    // Preserve native namespaces (for example nvidia/nemotron). Only reconcile
-    // an extra known transport prefix when the two supplied identities differ.
-    if (headerSuffix === bodyIdentity) model = bodyIdentity;
-    else if (bodySuffix === headerIdentity) model = headerIdentity;
-    else if (headerSuffix && bodySuffix && headerSuffix === bodySuffix) model = headerSuffix;
-    else throw new SandboxReplyError('gateway_model');
+  const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/@-]{0,199}$/i.test(value) ? value : undefined;
+  let model, upstreamId, canonicalProvider;
+  if (omniroute) {
+    upstreamId = response.headers.get('x-omniroute-request-id');
+    const headerModel = response.headers.get('x-omniroute-model');
+    const providerAlias = { 'ollama-local': 'ollama', gh: 'github', cc: 'claude', cx: 'codex' };
+    canonicalProvider = providerAlias[provider] || provider;
+    const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
+    const headerIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
+    const bodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
+    if ((headerModel !== null && !headerIdentity) || (result.model !== undefined && !bodyIdentity) ||
+        (!headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
+    model = headerIdentity || bodyIdentity;
+    if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
+      const withoutTransportPrefix = value => {
+        const slash = value.indexOf('/');
+        return slash > 0 && providerPrefixes.has(value.slice(0, slash)) ? value.slice(slash + 1) || undefined : undefined;
+      };
+      const headerSuffix = withoutTransportPrefix(headerIdentity);
+      const bodySuffix = withoutTransportPrefix(bodyIdentity);
+      // Preserve native namespaces (for example nvidia/nemotron). Only reconcile
+      // an extra known transport prefix when the two supplied identities differ.
+      if (headerSuffix === bodyIdentity) model = bodyIdentity;
+      else if (bodySuffix === headerIdentity) model = headerIdentity;
+      else if (headerSuffix && bodySuffix && headerSuffix === bodySuffix) model = headerSuffix;
+      else throw new SandboxReplyError('gateway_model');
+    }
+  } else {
+    canonicalProvider = provider;
+    // A provider that names the answering model must name it validly; otherwise the configured model stands.
+    if (result.model !== undefined && result.model !== null && !validModelIdentity(result.model)) throw new SandboxReplyError('gateway_model');
+    model = validModelIdentity(result.model) || gateway.model;
+    upstreamId = typeof result.id === 'string' && /^[A-Za-z0-9_.:-]{1,100}$/.test(result.id) ? result.id : null;
   }
   recordSandboxPhase('gatewayValidationMs', validationStart);
   console.info(
     JSON.stringify({
       event: 'busola_gateway_reply',
-      route: SANDBOX_ROUTE,
+      gateway: gateway.which,
+      route: gateway.model,
       provider: canonicalProvider,
-      model: typeof model === 'string' && /^[a-z0-9._:/-]{1,100}$/i.test(model) ? model : undefined,
-      requestId: upstreamId && /^[0-9a-f-]{36}$/i.test(upstreamId) ? upstreamId : undefined,
+      model: typeof model === 'string' && /^[a-z0-9._:/@-]{1,100}$/i.test(model) ? model : undefined,
+      requestId: upstreamId && (omniroute ? /^[0-9a-f-]{36}$/i.test(upstreamId) : true) ? upstreamId : undefined,
       appRequestId: sandboxRequestId(),
     }),
   );
-  return { content, provider: canonicalProvider, model, route: SANDBOX_ROUTE, requestId: upstreamId || undefined };
+  return { content, provider: canonicalProvider, model, route: gateway.model, requestId: upstreamId || undefined, gateway: gateway.which };
 }
 
 /** Accept the two observed serialization styles, never extract JSON from prose. */

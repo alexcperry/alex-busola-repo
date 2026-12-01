@@ -1,4 +1,5 @@
 import { SPEECH_MODELS } from '../src/lib/sandbox-speech-profile.mjs';
+import { resolveGateways } from '../src/lib/llm-gateway.mjs';
 
 /**
  * Busola sandbox configuration parser, ported from the proven Pressed harness.
@@ -33,6 +34,17 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_PHONE_URL',
   'BUSOLA_STT_URL',
   'BUSOLA_TTS_URL',
+  // AI gateway (src/lib/llm-gateway.mjs). API keys go in the secrets file, not here.
+  'BUSOLA_LLM_URL',
+  'BUSOLA_LLM_MODEL',
+  'BUSOLA_LLM_PROFILE',
+  'BUSOLA_LLM_JSON_MODE',
+  'BUSOLA_LLM_PROVIDER_NAME',
+  'BUSOLA_LLM_FALLBACK_URL',
+  'BUSOLA_LLM_FALLBACK_MODEL',
+  'BUSOLA_LLM_FALLBACK_PROFILE',
+  'BUSOLA_LLM_FALLBACK_JSON_MODE',
+  'BUSOLA_LLM_FALLBACK_PROVIDER_NAME',
 ]);
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
@@ -55,8 +67,11 @@ export function parseConfig(text) {
   if (!/^\d+$/.test(config.SANDBOX_PORT || '') || port < PORT_MIN || port > PORT_MAX) {
     throw Error(`Sandbox port must be ${PORT_MIN}-${PORT_MAX}; Pressed ports 3100 and 3113-3199 are prohibited.`);
   }
-  if (config.LOCAL_LLM_URL !== SANDBOX_GATEWAY) throw Error('Only the existing loopback OmniRoute endpoint is permitted.');
-  if (config.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) throw Error('Only the approved zero-additional-cost gateway route is permitted.');
+  // Any valid AI gateway is accepted; the original Headroom/OmniRoute address
+  // and route remain the 'omniroute' profile. See src/lib/llm-gateway.mjs.
+  let gateways;
+  try { gateways = resolveGateways(config); } catch (error) { throw Error(`AI gateway: ${error.message}`); }
+  if (!gateways.length) throw Error('AI gateway: set BUSOLA_LLM_URL and BUSOLA_LLM_MODEL (or the legacy LOCAL_LLM_URL and LOCAL_LLM_MODEL).');
   if (config.SANDBOX_VOICE_ENABLED && !['0', '1'].includes(config.SANDBOX_VOICE_ENABLED)) throw Error('Invalid voice flag');
   if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW)) throw Error('Invalid public preview flag');
   if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE !== undefined && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE)) throw Error('Invalid public voice flag');

@@ -15,7 +15,9 @@ import { readFileSync } from 'node:fs';
 
 /** Every secret the application and its adapters may read, by feature. */
 export const SECRET_NAMES = Object.freeze({
-  OMNIROUTE_ENDPOINT_TOKEN: 'AI gateway bearer token',
+  BUSOLA_LLM_API_KEY: 'AI gateway API key (primary)',
+  BUSOLA_LLM_FALLBACK_API_KEY: 'AI gateway API key (fallback, optional)',
+  OMNIROUTE_ENDPOINT_TOKEN: 'Legacy name for the primary AI gateway key (Headroom/OmniRoute)',
   FIRECRAWL_API_KEY: 'Public web search and page reading',
   BROWSERBASE_API_KEY: 'Hosted browser page reading',
   BROWSERBASE_PROJECT_ID: 'Hosted browser page reading',
