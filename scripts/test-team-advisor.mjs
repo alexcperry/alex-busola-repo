@@ -64,3 +64,13 @@ test('job completion while check-in model is pending prevents obsolete interject
  const f=fixture(),started=deferred(),finish=deferred();f.setCompose(async()=>{started.resolve();await finish.promise;return 'Would an easy afternoon suit you?';});const pending=f.POST(f.request());await started.promise;f.rows.delete('advisor-research-lease:general');f.setTeam({...team(),stage:'complete'});finish.resolve();const out=await(await pending).json();assert.equal(out.status,'superseded');assert.equal(f.saved.length,0);assert.equal(f.append.length,0);
 });
 for(const text of ['Would you prefer quieter days?','Are you flexible on timing?','Would you like time for 3 museums?'])test(`natural optional question remains allowed: ${text}`,async()=>{const compose=composer(),input=composeInput();input.runModel=async()=>({content:JSON.stringify({action:'say',text,offerIds:['alfama']}),provider:'test'});assert.equal(await compose(input),text);});
+
+
+test('optional advisor check-in requests foreground SLA without naming a model or changing trip memory',async()=>{
+ const compose=composer(),input=composeInput(),before=structuredClone(input.brief);let opts;
+ input.runModel=async(_messages,_signal,options)=>{opts=options;return {content:JSON.stringify({action:'wait',text:'',offerIds:[]}),provider:'test'};};
+ assert.equal(await compose(input),null);
+ assert.equal(opts.taskPurpose,'foreground');assert.equal(opts.reasoningEffort,'low');
+ assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
+ assert.deepEqual(input.brief,before);
+});

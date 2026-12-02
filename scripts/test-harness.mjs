@@ -14,6 +14,7 @@ import {
   protectStructuredUserContent,
   COMBO_ID,
   SANDBOX_RUNTIME_PROFILE,
+  FOREGROUND_ROUTE,
 } from '../src/lib/busola-omniroute.mjs';
 
 const FIXTURE_MODEL = 'ollama-local/qwen2.5vl:7b';
@@ -483,4 +484,52 @@ test('Headroom retrieval continuation is bounded when a model keeps asking for t
   if(url.endsWith('/v1/retrieve/tool_call')){retrievals++;return Response.json({success:true,data:{hash:'1234567890abcdef12345678',original_content:'Original source facts'}});}
   inference++;return Response.json({model:'claude-test',choices:[{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'call_'+inference,type:'function',function:{name:'headroom_retrieve',arguments:'{"hash":"1234567890abcdef12345678"}'}}]}}]},{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'claude-test'}});
  }}),e=>sandboxFailureCode(e)==='gateway_shape');assert.equal(inference,3);assert.equal(retrievals,2);
+});
+
+
+test('internal task purpose selects only its central combo through the same Headroom path',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const taskPurpose of [undefined,'background','foreground']){
+  let wire,headers;const route=taskPurpose==='foreground'?FOREGROUND_ROUTE:SANDBOX_ROUTE;
+  const result=await requestSandboxLLM([{role:'user',content:'Two adults, budget EUR5500.'}],undefined,{env,taskPurpose,jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{
+   assert.equal(url,SANDBOX_GATEWAY);wire=JSON.parse(options.body);headers=options.headers;
+   return Response.json({model:'selected-model-test',choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]},{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'selected-model-test'}});
+  }});
+  assert.equal(wire.model,route);assert.equal(result.route,route);assert.equal(result.model,'selected-model-test');
+  assert.ok(wire.messages[0].content.includes(`Internal routing profile: ${route};`));
+  assert.match(wire.messages[1].content,/^<busola-facts-[a-f0-9]+>\nTwo adults, budget EUR5500\./);
+  assert.equal(headers.Authorization,'Bearer fixture-only');assert.equal(headers['X-Headroom-Mode'],undefined);assert.equal(headers['X-Headroom-Bypass'],undefined);
+  for(const key of ['provider','connectionId','modelOverride'])assert.equal(Object.hasOwn(wire,key),false);
+ }
+});
+
+test('unknown task purposes and foreground configured as the base alias fail before authorization or inference',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let auth=0,calls=0;
+ for(const taskPurpose of ['quick','claude/model',null,{},1])await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,taskPurpose,authorize:()=>{auth++;return 'fixture-only'},fetcher:async()=>{calls++;throw Error('must not run')}}),e=>sandboxFailureCode(e)==='gateway_config');
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env:{...env,LOCAL_LLM_MODEL:FOREGROUND_ROUTE},taskPurpose:'foreground',authorize:()=>{auth++;return 'fixture-only'},fetcher:async()=>{calls++;throw Error('must not run')}}),e=>sandboxFailureCode(e)==='gateway_config');
+ assert.equal(auth,0);assert.equal(calls,0);
+});
+
+test('foreground context retrieval preserves its central combo and quality feedback without bypass headers',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},calls=[];let inference=0;const receipt='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const result=await requestSandboxLLM([{role:'user',content:'Use my saved trip.'}],undefined,{env,taskPurpose:'foreground',jsonSchema:{type:'object'},authorize:()=> 'fixture-only',fetcher:async(url,options)=>{
+  const body=JSON.parse(options.body);calls.push({url,body,headers:options.headers});
+  if(url.endsWith('/v1/retrieve/tool_call'))return Response.json({success:true,data:{hash:'1234567890abcdef12345678',original_content:'Real cached evidence.'}});
+  if(url.endsWith('/routing/feedback'))return Response.json({status:'recorded'});
+  inference++;return Response.json({model:FOREGROUND_ROUTE,choices:[inference===1?{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'ctx_1',type:'function',function:{name:'HeadroomRetrieve',arguments:'{"hash":"1234567890abcdef12345678"}'}}]}}:{finish_reason:'stop',message:{role:'assistant',content:'{"reply":"Retrieved facts used."}'}}]},{headers:{'x-omniroute-provider':'claude','x-omniroute-model':'selected-model-test','x-omniroute-quality-receipt':receipt}});
+ }});
+ const llm=calls.filter(c=>c.url===SANDBOX_GATEWAY);assert.equal(llm.length,2);assert.ok(llm.every(c=>c.body.model===FOREGROUND_ROUTE));
+ assert.ok(llm.every(c=>c.headers['X-Headroom-Mode']===undefined&&c.headers['X-Headroom-Bypass']===undefined));
+ assert.ok(llm.every(c=>c.body.messages[0].content.includes(`Internal routing profile: ${FOREGROUND_ROUTE};`)));
+ assert.equal(llm[1].body.messages.at(-1).role,'tool');assert.equal(result.route,FOREGROUND_ROUTE);assert.equal(result.model,'selected-model-test');
+ await result.reportQuality(true);assert.equal(calls.filter(c=>c.url.endsWith('/routing/feedback')).length,2);
+});
+
+test('both combo aliases are placeholders requiring an actual selected-model identity',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const alias of [SANDBOX_ROUTE,FOREGROUND_ROUTE])for(const taskPurpose of ['foreground','background']){
+  const response=(header,body)=>Response.json({model:body,choices:[{finish_reason:'stop',message:{role:'assistant',content:'Actual reply'}}]},{headers:{'x-omniroute-provider':'claude',...(header?{'x-omniroute-model':header}:{})}});
+  for(const [header,body]of [[undefined,alias],[alias,alias]])await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,taskPurpose,authorize:()=> 'fixture-only',fetcher:async()=>response(header,body)}),e=>sandboxFailureCode(e)==='gateway_model');
+  for(const [header,body]of [['selected-model-test',alias],[alias,'selected-model-test']]){const r=await requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,taskPurpose,authorize:()=> 'fixture-only',fetcher:async()=>response(header,body)});assert.equal(r.model,'selected-model-test');}
+ }
 });

@@ -10,7 +10,7 @@ import {sourcedTransportMode,type AIPlanSelection} from './ai-plan-selection';
 import {travelDecisionSchema,travelRecommendationSchema,TRAVEL_BRIEF_FIELDS} from './travel-ai-schema';
 export interface AgentMessage {role:'user'|'assistant';content:string}
 export interface AITravelMemory {brief:PlannerBrief;notes?:string[];plan?:TripPlan|null;pendingQuestion?:string|null;offersMetadata?:unknown;pricesReadAt?:number|null;pendingOperation?:{userText:string;budgetBefore:number|null;currencyBefore?:string|null;budgetAfter:number|null}}
-export type TravelAIModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema?:Record<string,unknown>;reasoningEffort?:'low'})=>Promise<{content:string;provider?:string}>;
+export type TravelAIModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema?:Record<string,unknown>;reasoningEffort?:'low';taskPurpose?:'foreground'|'background'})=>Promise<{content:string;provider?:string}>;
 export interface TravelDecision {
  action:'ask'|'search'|'revise'|'answer';brief:PlannerBrief;notes:string[];profileFacts?:ProfileDisclosure[];reply:string;reason:string;
  researchAllowed?:boolean;keepOfferIds:string[];provider:string;modelCallMs:number;reportQuality?:QualityReport;
@@ -39,9 +39,9 @@ function json(raw:string):Record<string,unknown>{
  }
  if(!object(value))throw new TravelAIError('model_output_invalid','The travel model did not return an action object.');return value;
 }
-async function modelCall(run:TravelAIModel|undefined,messages:{role:string;content:string}[],signal:AbortSignal,maxTokens:number,jsonSchema:Record<string,unknown>,reasoningEffort?:'low'){
+async function modelCall(run:TravelAIModel|undefined,messages:{role:string;content:string}[],signal:AbortSignal,maxTokens:number,jsonSchema:Record<string,unknown>,reasoningEffort?:'low',taskPurpose:'foreground'|'background'='background'){
  signal.throwIfAborted();const began=performance.now();let result:{content:string;provider?:string;reportQuality?:QualityReport};
- try{const caller=run??(await import('./busola-omniroute.mjs')).requestSandboxLLM;result=await caller(messages,signal,{maxTokens,jsonSchema,...(reasoningEffort?{reasoningEffort}:{})});}
+ try{const caller=run??(await import('./busola-omniroute.mjs')).requestSandboxLLM;result=await caller(messages,signal,{maxTokens,jsonSchema,taskPurpose,...(reasoningEffort?{reasoningEffort}:{})});}
  catch(error){
   signal.throwIfAborted();
   const failure=error as {code?:unknown;diagnostic?:{kind?:unknown;status?:unknown}}|null;
@@ -198,7 +198,7 @@ export async function decideTravelTurn(input:{backgroundResearch?:boolean;messag
  }
  const previousAssistant=input.backgroundResearch?input.messages.filter(message=>message.role==='assistant').at(-1):undefined;
  const modelMessages=[{role:'system',content:intakePolicy},{role:'user',content:'DATA\n'+JSON.stringify(data)},...(previousAssistant?[{role:'assistant',content:previousAssistant.content}]:[]),{role:'user',content:users.at(-1)!.content}];
- const r=await modelCall(input.runModel,modelMessages,input.signal,input.backgroundResearch?1600:2400,decisionSchema,'low');
+ const r=await modelCall(input.runModel,modelMessages,input.signal,input.backgroundResearch?1600:2400,decisionSchema,'low','foreground');
  try {
  const v=r.value;
  // An absent empty retention list cannot select or discard any product when
@@ -486,7 +486,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   outputContract.required=(outputContract.required as string[]).filter(key=>key!=='offerIds'&&key!=='optionalUpgrade');
   modelMessages[0].content+='\nThis is a narrative-only correction. Product choices in fixedSelections are already selected: do not choose or change products. Describe only their actual sourcedMode and retain the dates. Omit offerIds from the output; the server retains those exact prior AI choices.';
  }
- const r=await modelCall(input.runModel,modelMessages,input.signal,input.compactRequest?3000:2400,outputContract,'low');
+ const r=await modelCall(input.runModel,modelMessages,input.signal,input.compactRequest?3000:2400,outputContract,'low','background');
  try {
  const v=input.fixedOfferIds?{...r.value,offerIds:structuredClone(input.fixedOfferIds),optionalUpgrade:input.fixedOptionalUpgrade??null}:r.value;if(!object(v.offerIds)||Object.keys(v.offerIds).some(k=>!(slots.length?slots.some(s=>s.id===k):kinds.includes(k as PlannerKind)))||Object.values(v.offerIds).some(x=>x!==null&&!text(x,200))||!Array.isArray(v.days)||v.days.length>366||v.days.some(d=>!object(d)||!date(d.date)||!text(d.description,1800)||(d.offerIds!==undefined&&!array(d.offerIds,12))))throw new TravelAIError('model_output_invalid','The AI did not supply a usable sourced itinerary selection.');
  if(v.optionalUpgrade!==undefined&&v.optionalUpgrade!==null&&(!object(v.optionalUpgrade)||!text(v.optionalUpgrade.offerId,200)||!text(v.optionalUpgrade.reason,1500)))throw new TravelAIError('model_output_invalid','The optional recommendation lacks a real candidate or benefit.');

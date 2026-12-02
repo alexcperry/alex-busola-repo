@@ -611,7 +611,7 @@ test('compact live consultation reduces model output budget while preserving bud
  const saved={...brief,budget:5500,pinnedInterests:['Alfama food tour']};let opts,prompt;
  const decision={action:'revise',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},briefPatch:{},notes:[],profileFacts:[],reply:'I’ll adjust the plan to {{budget}}, keeping your food tour.',reason:'Apply the requested budget change.',keepOfferIds:[]};
  const result=await decideTravelTurn({messages:[msg('Cut my budget by EUR 250 and keep the Alfama food tour.')],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:async(m,_s,o)=>{opts=o;prompt=m[0].content;return model(decision)();}});
- assert.equal(opts.maxTokens,1600);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
+ assert.equal(opts.taskPurpose,'foreground');assert.equal(opts.maxTokens,1600);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
  assert.equal(result.brief.budget,5250);assert.equal(result.brief.origin,'Zurich');assert.equal(result.brief.startDate,brief.startDate);assert.equal(result.brief.endDate,brief.endDate);assert.deepEqual(Array.from(result.brief.pinnedInterests),['Alfama food tour']);
  assert.match(prompt,/never interrogate|never.*profile checklist/i);assert.match(prompt,/do not re-ask known/i);
  const unsupported=await decideTravelTurn({messages:[msg('I like photography.')],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model({...decision,action:'answer',budgetChange:{kind:'set',amount:900,currency:'EUR',evidence:0},reply:'Your budget is {{budget}}.'})});
@@ -620,7 +620,7 @@ test('compact live consultation reduces model output budget while preserving bud
 test('foreground compact policy does not reduce the background itinerary model budget or pricing validation',async()=>{
  let opts;
  const result=await recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:async(_m,_s,o)=>{opts=o;return model(selection)();}});
- assert.equal(opts.maxTokens,2400);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);assert.ok(result.selection.days.length>=4);
+ assert.equal(opts.taskPurpose,'background');assert.equal(opts.maxTokens,2400);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);assert.ok(result.selection.days.length>=4);
  await assert.rejects(recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:model({...selection,reply:'These are guaranteed live prices with confirmed availability.'})}),e=>e.code==='model_evidence_invalid');
 });
 

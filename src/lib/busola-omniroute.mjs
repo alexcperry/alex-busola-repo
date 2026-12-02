@@ -30,6 +30,8 @@ const allowlistFile = (() => { try { return resolveAllowlistFile(); } catch { re
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
 export const SANDBOX_ROUTE = 'busola-ai-local-zero-cost';
+// Both are central automatic combos, not application-selected models.
+export const FOREGROUND_ROUTE = 'busola-ai-foreground-zero-cost';
 export const COMBO_ID = '036cbaa6-7746-4fc8-853c-8fcbf392aa53';
 export const SANDBOX_RUNTIME_PROFILE = `Internal routing profile: ${SANDBOX_ROUTE}; central automatic task-fit model selection. Do not include this profile in your reply.`;
 
@@ -199,11 +201,14 @@ export function coalesceAdjacentMessages(messages){
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0 } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0, taskPurpose = /** @type {'foreground' | 'background'} */ ('background') } = {},
 ) {
   if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
     throw new SandboxReplyError('gateway_config');
   }
+  if (taskPurpose !== 'foreground' && taskPurpose !== 'background') throw new SandboxReplyError('gateway_config');
+  const route = taskPurpose === 'foreground' ? FOREGROUND_ROUTE : SANDBOX_ROUTE;
+  const runtimeProfile = `Internal routing profile: ${route}; central automatic task-fit model selection. Do not include this profile in your reply.`;
   if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
   if (jsonSchema !== undefined && (!jsonSchema || typeof jsonSchema !== 'object' || Array.isArray(jsonSchema))) throw new SandboxReplyError('gateway_config');
   if (reasoningEffort !== undefined && reasoningEffort !== 'low' && reasoningEffort !== 'none') throw new SandboxReplyError('gateway_config');
@@ -232,7 +237,7 @@ export async function requestSandboxLLM(
       // and let the central stack process and select the model normally.
     },
     body: JSON.stringify({
-      model: SANDBOX_ROUTE,
+      model: route,
       stream: false,
       max_tokens: maxTokens,
       temperature: 0.3,
@@ -247,7 +252,7 @@ export async function requestSandboxLLM(
           ...messages.filter(m => m.role === 'system').map(m => m.content),
           ...(jsonSchema !== undefined && !messages.some(m => m.role === 'system' && m.content.includes(JSON.stringify(jsonSchema)))
             ? ['Return one JSON object conforming to this exact output contract. Do not emit prose outside the object.\nOutput schema: ' + JSON.stringify(jsonSchema) + '\nEND OUTPUT SCHEMA'] : []),
-          SANDBOX_RUNTIME_PROFILE,
+          runtimeProfile,
         ].join('\n\n')) },
         ...messages.filter(m => m.role !== 'system').map(m=>jsonSchema!==undefined&&m.role==='user'?{...m,content:protectStructuredUserContent(m.content)}:m),
       ]).map((message,index,turns)=>jsonSchema!==undefined&&message.role==='user'&&index===turns.length-1
@@ -313,7 +318,7 @@ export async function requestSandboxLLM(
     }
     await reportQuality?.(true);
     console.info(JSON.stringify({event:'busola_headroom_retrieval',count:results.length,depth:headroomDepth+1}));
-    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,headroomDepth:headroomDepth+1});
+    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,taskPurpose,headroomDepth:headroomDepth+1});
   }
   // Some JSON-mode providers hit their token limit while emitting trailing
   // whitespace after a complete object. Accept only a fully parsed object;
@@ -342,9 +347,15 @@ export async function requestSandboxLLM(
   const canonicalProvider = providerAlias[provider] || provider;
   const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
   const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(value) ? value : undefined;
-  const headerIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
-  const bodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
-  if ((headerModel !== null && !headerIdentity) || (result.model !== undefined && !bodyIdentity) ||
+  const parsedHeaderIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
+  const parsedBodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
+  // A central combo alias is a request placeholder, not the actual selected
+  // model. Accept the other, genuine identity if supplied; never treat either
+  // reserved combo alias by itself as proof that inference selected a model.
+  const placeholders = new Set([SANDBOX_ROUTE, FOREGROUND_ROUTE]);
+  const headerIdentity = parsedHeaderIdentity && !placeholders.has(parsedHeaderIdentity) ? parsedHeaderIdentity : undefined;
+  const bodyIdentity = parsedBodyIdentity && !placeholders.has(parsedBodyIdentity) ? parsedBodyIdentity : undefined;
+  if ((headerModel !== null && !parsedHeaderIdentity) || (result.model !== undefined && !parsedBodyIdentity) ||
       (!headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
   let model = headerIdentity || bodyIdentity;
   if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
@@ -365,14 +376,14 @@ export async function requestSandboxLLM(
   console.info(
     JSON.stringify({
       event: 'busola_gateway_reply',
-      route: SANDBOX_ROUTE,
+      route,
       provider: canonicalProvider,
       model: typeof model === 'string' && /^[a-z0-9._:/-]{1,100}$/i.test(model) ? model : undefined,
       requestId: upstreamId && /^[0-9a-f-]{36}$/i.test(upstreamId) ? upstreamId : undefined,
       appRequestId: sandboxRequestId(),
     }),
   );
-  return { content, provider: canonicalProvider, model, route: SANDBOX_ROUTE, requestId: upstreamId || undefined,...(reportQuality?{reportQuality}:{}) };
+  return { content, provider: canonicalProvider, model, route, requestId: upstreamId || undefined,...(reportQuality?{reportQuality}:{}) };
 }
 
 /** Accept the two observed serialization styles, never extract JSON from prose. */
