@@ -15,7 +15,7 @@ const selection={offerIds:{flight:'flight-a',stay:'quiet-hotel',transfer:'metro-
 test('the model chooses the question and updates only traveler-evidenced fields',async()=>{
  let sent;const reply='Would you like a lively base or somewhere peaceful to return to?';
  const r=await decideTravelTurn({messages:[msg('We would love to go to Porto.')],signal:signal(),runModel:async m=>{sent=m;return {content:JSON.stringify({action:'ask',budgetChange:null,briefPatch:{destination:'Porto'},evidence:{destination:'go to Porto'},notes:['Destination: Porto'],reply,reason:'Understanding the atmosphere you want will help shape the trip.',keepOfferIds:[]}),provider:'offline-injected-model'};}});
- assert.equal(r.action,'ask');assert.equal(r.reply,reply);assert.equal(r.brief.destination,'Porto');assert.equal(r.brief.origin,null);assert.equal(r.provider,'offline-injected-model');assert.ok(sent[0].content.includes('Ask only for a missing required fact'));assert.ok(sent[1].content.includes('travelerHistory'));
+ assert.equal(r.action,'ask');assert.equal(r.reply,reply);assert.equal(r.brief.destination,'Porto');assert.equal(r.brief.origin,null);assert.equal(r.provider,'offline-injected-model');assert.ok(sent[0].content.includes('Ask at most ONE useful question'));assert.ok(sent[1].content.includes('travelerHistory'));
 });
 test('relative budget arithmetic is executed once over saved memory; unchanged fields remain',async()=>{
  const previous={brief,notes:['Quiet room'],plan:{lines:[{kind:'activity',offer:offers[4]}]}};
@@ -294,7 +294,7 @@ test('omitted budget action recovers a literal traveler cut without applying it 
  const saved={brief:{...brief,budget:5500},plan:null};
  const proposal={action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'I will preserve your tour.',reason:'Keep the requested experience.',keepOfferIds:[]};
  const r=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:saved,signal:signal(),runModel:model(proposal)});
- assert.equal(r.brief.budget,5250);assert.equal(r.action,'revise');assert.ok(r.brief.pinnedInterests.includes('Alfama food tour'));
+ assert.equal(r.brief.budget,5250);assert.equal(r.action,'answer','without an existing plan, the AI consultation stays conversational');assert.ok(r.brief.pinnedInterests.includes('Alfama food tour'));
  const retry=await decideTravelTurn({messages:[msg(first),msg(cut)],savedState:{brief:r.brief},signal:signal(),runModel:model(proposal)});assert.equal(retry.brief.budget,5250);
 });
 
@@ -372,7 +372,7 @@ test('relative budget edits accept only the independently calculated cap when mo
  const messages=[msg('Our total budget is EUR 2600.'),msg('Cut our total budget by EUR 250 but keep the food tour.')];
  const value={action:'answer',briefPatch:{budget:2350},evidence:{budget:messages[1].content},budgetChange:null,notes:[],keepOfferIds:[],reply:'I will use {{budget}}.',reason:'Keep the food tour.'};
  const r=await decideTravelTurn({messages,savedState:{brief:{...brief,budget:2600}},signal:signal(),runModel:model(value)});
- assert.equal(r.brief.budget,2350);assert.equal(r.action,'revise');
+ assert.equal(r.brief.budget,2350);assert.equal(r.action,'answer','no existing plan needs tool revision');
  await assert.rejects(decideTravelTurn({messages,savedState:{brief:{...brief,budget:2600}},signal:signal(),runModel:model({...value,briefPatch:{budget:2300}})}),e=>e.code==='tool_arguments_invalid');
 });
 
@@ -592,5 +592,60 @@ test('component totals never overwrite the traveler trip budget during recovery'
  for(const content of ['The hotel total is five hundred euros. Do not search yet.','The food tour total is 100 euros for us; keep my trip budget unchanged.']){
   const r=await decideTravelTurn({messages:[msg(content)],savedState:{brief},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:'I have kept your trip budget unchanged.',reason:'Keep the existing trip constraint.'})});
   assert.equal(r.brief.budget,1800,content);
+ }
+});
+
+test('background advisor requires profileFacts but permits an empty opportunistic profile',async()=>{
+ const value={action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'Happy to help.',reason:'Acknowledge the traveler.',keepOfferIds:[]};
+ await assert.rejects(()=>decideTravelTurn({messages:[msg('Hello')],signal:signal(),backgroundResearch:true,runModel:model(value)}),/every declared decision field/);
+ const result=await decideTravelTurn({messages:[msg('Hello')],signal:signal(),backgroundResearch:true,runModel:model({...value,profileFacts:[]})});
+ assert.equal(result.profileFacts.length,0);assert.equal(result.reply,'Happy to help.');
+});
+test('invalid optional profile facts do not reject the conversation or valid neighboring facts',async()=>{
+ const value={action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'Photography sounds lovely.',reason:'Acknowledge the traveler.',keepOfferIds:[],profileFacts:[{quote:'Invented hobby',evidence:0,value:'hobby'},{quote:'I love photography',evidence:0,value:'skiing'},{quote:'I love photography',evidence:0,value:'photography',subject:'traveler',category:'interest',attribute:'interest.photography',scope:'lasting'}]};
+ const result=await decideTravelTurn({messages:[msg('I love photography')],signal:signal(),backgroundResearch:true,runModel:model(value)});
+ assert.equal(result.reply,value.reply);assert.equal(result.profileFacts.length,1);assert.equal(result.profileFacts[0].value,'photography');
+});
+
+test('compact live consultation reduces model output budget while preserving budget evidence and saved trip facts',async()=>{
+ const saved={...brief,budget:5500,pinnedInterests:['Alfama food tour']};let opts,prompt;
+ const decision={action:'revise',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},briefPatch:{},notes:[],profileFacts:[],reply:'I’ll adjust the plan to {{budget}}, keeping your food tour.',reason:'Apply the requested budget change.',keepOfferIds:[]};
+ const result=await decideTravelTurn({messages:[msg('Cut my budget by EUR 250 and keep the Alfama food tour.')],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:async(m,_s,o)=>{opts=o;prompt=m[0].content;return model(decision)();}});
+ assert.equal(opts.maxTokens,1600);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
+ assert.equal(result.brief.budget,5250);assert.equal(result.brief.origin,'Zurich');assert.equal(result.brief.startDate,brief.startDate);assert.equal(result.brief.endDate,brief.endDate);assert.deepEqual(Array.from(result.brief.pinnedInterests),['Alfama food tour']);
+ assert.match(prompt,/never interrogate|never.*profile checklist/i);assert.match(prompt,/do not re-ask known/i);
+ const unsupported=await decideTravelTurn({messages:[msg('I like photography.')],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model({...decision,action:'answer',budgetChange:{kind:'set',amount:900,currency:'EUR',evidence:0},reply:'Your budget is {{budget}}.'})});
+ assert.equal(unsupported.brief.budget,5500,'unsupported model budget cannot overwrite the saved traveler budget');
+});
+test('foreground compact policy does not reduce the background itinerary model budget or pricing validation',async()=>{
+ let opts;
+ const result=await recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:async(_m,_s,o)=>{opts=o;return model(selection)();}});
+ assert.equal(opts.maxTokens,2400);assert.ok(result.selection.days.length>=4);
+ await assert.rejects(recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:model({...selection,reply:'These are guaranteed live prices with confirmed availability.'})}),e=>e.code==='model_evidence_invalid');
+});
+
+test('foreground conversation separates literal DATA from latest ask with only a real recorded assistant turn',async()=>{
+ const first='Plan Porto from Zurich, May 14–17, 2027, two adults, EUR 1800.';
+ const previous='I’ll research those options while we talk.';
+ const latest='I love photography; please remember that.';
+ let captured;
+ const result=await decideTravelTurn({messages:[msg(first),{role:'assistant',content:previous},msg(latest)],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:async(m)=>{captured=m;return model({action:'answer',budgetChange:null,briefPatch:{},notes:[],profileFacts:[],reply:'Photography can shape the quieter moments in your trip.',reason:'Acknowledge the traveler’s interest.',keepOfferIds:[]})();}});
+ assert.deepEqual(Array.from(captured,m=>m.role),['system','user','assistant','user']);
+ assert.equal(captured[2].content,previous);assert.equal(captured[3].content,latest);
+ const data=JSON.parse(captured[1].content.slice('DATA\n'.length));
+ assert.deepEqual(data.travelerHistory.map(m=>m.content),[first,latest]);assert.deepEqual(data.serverRecordedAssistantReplies,[{role:'assistant',content:previous}]);
+ assert.equal(data.savedBrief.budget,1800);assert.equal(data.latestTravelerHistoryIndex,1);assert.equal(result.brief.budget,1800);
+ let initial;
+ await decideTravelTurn({messages:[msg('Hello')],backgroundResearch:true,signal:signal(),runModel:async(m)=>{initial=m;return model({action:'ask',budgetChange:null,briefPatch:{},notes:[],profileFacts:[],reply:'What sort of trip do you have in mind?',reason:'Start listening.',keepOfferIds:[]})();}});
+ assert.deepEqual(Array.from(initial,m=>m.role),['system','user','user']);assert.equal(initial.at(-1).content,'Hello');assert.equal(initial.filter(m=>m.role==='assistant').length,0,'never invent an assistant separator');
+});
+
+test('a model cannot relabel an explicit US-dollar traveler budget as euros',async()=>{
+ await assert.rejects(decideTravelTurn({messages:[msg('My budget is USD 900.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',budgetChange:{kind:'set',amount:900,currency:'EUR',evidence:0},briefPatch:{},notes:[],profileFacts:[],reply:'I understand your budget.',reason:'Retain the traveler’s budget.',keepOfferIds:[]})}),e=>e.code==='tool_arguments_invalid');
+});
+test('a budget amount without a new currency inherits the saved currency rather than a model guess',async()=>{
+ for(const currency of [null,'JPY']){
+  const result=await decideTravelTurn({messages:[msg('Set the budget to 900.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',budgetChange:{kind:'set',amount:900,currency,evidence:0},briefPatch:{},notes:[],profileFacts:[],reply:'I understand your budget.',reason:'Apply the traveler’s new amount.',keepOfferIds:[]})});
+  assert.equal(result.brief.budget,900);assert.equal(result.brief.currency,'EUR');
  }
 });

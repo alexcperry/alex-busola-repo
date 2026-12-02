@@ -33,6 +33,9 @@ async function readJsonResponse(response:Response,action:string):Promise<Record<
 export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAction,turnId?:string)=>Promise<VoiceTurnResult|undefined>,onGreeting:()=>string,onStop:()=>void,diagnostics=true){
  const callbacks=useRef({onTurn,onGreeting,onStop});callbacks.current={onTurn,onGreeting,onStop};
  const [phase,setPhase]=useState<Phase>('off'),[error,setError]=useState(''),[interim,setInterim]=useState(''),[muted,setMuted]=useState(false);
+ const [noiseProtection,setNoiseProtection]=useState<'off'|'browser'|'isolated'>('off');
+ const noiseInput=useRef<{close:()=>Promise<void>}|null>(null);
+ const [audioProcessing,setAudioProcessing]=useState<{echoCancellation?:boolean;noiseSuppression?:boolean;autoGainControl?:boolean}>({});
  const [device,setDevice]=useState(''),[soundBlocked,setSoundBlocked]=useState(false);
  const [micLevel,setMicLevel]=useState(0),[framesReady,setFramesReady]=useState(false);
  const meterAt=useRef(0);
@@ -49,21 +52,28 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const diagnosticFlag=useRef(diagnostics);diagnosticFlag.current=diagnostics;
  const idleTimer=useRef<ReturnType<typeof setTimeout>>();
  const ownsLease=useRef(false);
+ const announcement=useRef<string|null>(null);
+ const userSpeaking=useRef(false);
+ const pumpRef=useRef<()=>Promise<void>>(async()=>{});
  const mark=(stage:string,correlation:Correlation={})=>{if(diagnosticFlag.current)events.current=[...events.current.slice(-199),{stage,at:performance.now(),...correlation}];};
  useEffect(()=>{if(!diagnostics)events.current=[];},[diagnostics]);
 
  const stop=useCallback(async()=>{
+  announcement.current=null;userSpeaking.current=false;
   ++epoch.current;++replyEpoch.current;connected.current=false;startAbort.current?.abort();speechAbort.current?.abort();
   clearTimeout(endTimer.current);clearTimeout(turnTimer.current);clearTimeout(idleTimer.current);queue.current=[];fragments.current='';fragmentTurn.current='';playbackTurn.current={};processing.current=false;spoken.current='';speakingUntil.current=0;lastSubmitted.current={text:'',at:0};
+  const isolated=noiseInput.current;noiseInput.current=null;
+  const noiseClose=isolated?.close().catch(()=>setError('Voice is stopped. Connection cleanup is pending; Start again will retry it.'));
   const ws=socket.current;socket.current=null;if(ws){ws.onclose=null;ws.onerror=null;ws.onmessage=null;ws.close();}
   worklet.current?.disconnect();worklet.current=null;
   stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;
   const ac=context.current;context.current=null;if(ac)void ac.close().catch(()=>{});
   const renderer=client.current;client.current=null;audio.current=null;
-  setPhase('off');setInterim('');setMuted(false);isMuted.current=false;setDevice('');setSoundBlocked(false);setMicLevel(0);setFramesReady(false);
+  setNoiseProtection('off');setAudioProcessing({});setPhase('off');setInterim('');setMuted(false);isMuted.current=false;setDevice('');setSoundBlocked(false);setMicLevel(0);setFramesReady(false);
   callbacks.current.onStop();mark('stopped');
   if(ownsLease.current){ownsLease.current=false;void fetch('/api/voice/session',{method:'DELETE',headers,keepalive:true,signal:AbortSignal.timeout(2000)}).catch(()=>{});}
   if(renderer){try{renderer.ClearBuffer();}catch{}await Promise.race([renderer.stop().catch(()=>{}),new Promise(r=>setTimeout(r,4000))]);renderer.videoElement.remove();renderer.audioElement.remove();}
+  await noiseClose;
  },[]);
  const interrupt=useCallback(()=>{speechAbort.current?.abort();spoken.current='';speakingUntil.current=0;try{client.current?.ClearBuffer();}catch{}mark('interrupted');},[]);
 
@@ -95,6 +105,16 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   }catch(e){if(!abort.signal.aborted&&run===epoch.current)throw e;}
  },[]);
 
+ const announce=useCallback((text:string)=>{if(connected.current&&text.trim())announcement.current=text.trim();},[]);
+ useEffect(()=>{
+  const timer=setInterval(()=>{
+   if(!announcement.current||!connected.current||userSpeaking.current||processing.current||fragments.current||queue.current.length||spoken.current)return;
+   const text=announcement.current;announcement.current=null;processing.current=true;const run=epoch.current;
+   void speak(text,run).catch(e=>{if(run===epoch.current)setError(e instanceof Error?e.message:'Research audio failed.');}).finally(()=>{if(run===epoch.current){processing.current=false;setPhase('listening');void pumpRef.current();}});
+  },300);
+  return()=>clearInterval(timer);
+ },[speak]);
+
  const pump=useCallback(async()=>{
   if(processing.current||!connected.current)return;processing.current=true;const run=epoch.current,replyRun=replyEpoch.current;
   const current=()=>run===epoch.current&&replyRun===replyEpoch.current;
@@ -112,6 +132,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   }}catch(e){if(current()){retain();interrupt();setError(e instanceof Error?e.message:'Voice reply failed.');}}
   finally{if(current()){processing.current=false;setPhase('listening');clearTimeout(idleTimer.current);idleTimer.current=setTimeout(()=>{setError('Voice stopped after thirty minutes without a new turn.');void stop();},1800000);}}
  },[speak,interrupt,stop]);
+ pumpRef.current=pump;
  const submit=useCallback((text:string,action?:UIAction,retry=false,turnId=crypto.randomUUID())=>{
   if(!connected.current||!text.trim()||retry&&processing.current)return;
   const clean=text.trim().replace(/\s+/g,' ');
@@ -126,7 +147,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   appendPending(queue.current,{text:clean,action,retry,turnId});
   setInterim('');void pump();
  },[interrupt,pump]);
- const cutOff=useCallback(()=>{++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
+ const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
 
  const start=useCallback(async()=>{
   await stop();setError('');const run=epoch.current;setPhase('connecting');events.current=[];mark('start_clicked');
@@ -134,13 +155,14 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   const ensure=()=>{if(run!==epoch.current||abort.signal.aborted)throw Error('Voice startup canceled.');};
   const request=async(action:string,body:unknown)=>{const response=await fetch(`/api/voice/${action}`,{method:'POST',headers,body:JSON.stringify(body),signal:abort.signal});const data=await readJsonResponse(response,`Voice ${action}`);if(!response.ok)throw Error(data.error+(data.missing?.length?` Missing: ${data.missing.join(', ')}.`:''));if(action==='session')ownsLease.current=true;ensure();return data;};
   try{
-   if(!navigator.mediaDevices?.getUserMedia)throw Error('This browser cannot access a microphone here. Open the Dell’s own Chrome or Edge on the loopback link.');
+   if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access is unavailable. Open the HTTPS sandbox in your device’s browser and allow microphone access.');
    const status=await fetch('/api/voice/status',{signal:abort.signal}).then(r=>r.json());ensure();
    if(!status.configured)throw Error(`Voice setup incomplete: ${(status.missing||[]).join(', ')||status.error}. No media session was opened.`);
    // Capture consent/device validation precedes any metered renderer session.
    const media=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
    if(run!==epoch.current){media.getTracks().forEach(t=>t.stop());return;}stream.current=media;
    const track=media.getAudioTracks()[0];if(!track||track.readyState!=='live')throw Error('No live microphone input is available.');
+   const settings=track.getSettings?.()??{};setAudioProcessing({echoCancellation:settings.echoCancellation,noiseSuppression:settings.noiseSuppression,autoGainControl:settings.autoGainControl});
    media.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});
    setDevice(track.label||'Selected microphone');track.onended=()=>{if(run===epoch.current){setError('Microphone disconnected. Start again after selecting a working input.');void stop();}};
    const ac=new AudioContext({sampleRate:16000});context.current=ac;await ac.resume();ensure();
@@ -165,20 +187,16 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    if(run!==epoch.current||abort.signal.aborted){void renderer.stop().catch(()=>{});video.remove();player.remove();return;}
    ensure();if(!avatarRef.current)throw Error('Avatar display is unavailable.');avatarRef.current.replaceChildren(video,player);mark('renderer_connected');
    void player.play().catch(()=>{if(run===epoch.current)setSoundBlocked(true);});
-   const token=await request('transcription-token',{});
-   const params=new URLSearchParams({model:'nova-3',language:'en-US',encoding:'linear16',sample_rate:String(ac.sampleRate),channels:'1',smart_format:'true',interim_results:'true',endpointing:'350',utterance_end_ms:'1000',vad_events:'true'});
-   const ws=new WebSocket(`wss://api.deepgram.com/v1/listen?${params}`,['bearer',token.access_token]);socket.current=ws;
-   await new Promise<void>((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Speech recognition connection timed out.')),10000);ws.onopen=()=>{clearTimeout(timeout);resolve();};ws.onerror=()=>{clearTimeout(timeout);reject(Error('Speech recognition connection failed.'));};ws.onclose=()=>{clearTimeout(timeout);reject(Error('Speech recognition closed during startup.'));};});
-   ensure();connected.current=true;mark('stt_connected');
-   const flush=()=>{clearTimeout(turnTimer.current);const text=fragments.current.trim(),turnId=fragmentTurn.current||crypto.randomUUID();fragments.current='';fragmentTurn.current='';if(text&&!isMuted.current){mark('stt_submitted',{turnId});submit(text,undefined,false,turnId);}};
-   ws.onmessage=event=>{
+   const flush=()=>{userSpeaking.current=false;clearTimeout(turnTimer.current);const text=fragments.current.trim(),turnId=fragmentTurn.current||crypto.randomUUID();fragments.current='';fragmentTurn.current='';if(text&&!isMuted.current){mark('stt_submitted',{turnId});submit(text,undefined,false,turnId);}};
+   const receiveTranscript=(event:{data:string})=>{
     if(run!==epoch.current||isMuted.current)return;
     let msg;try{msg=JSON.parse(event.data);}catch{return;}
+    if(msg.type==='SpeechStarted'){userSpeaking.current=true;clearTimeout(turnTimer.current);return;}
     if(msg.type==='Error'){setError('Speech recognition reported an error. Stop and reconnect manually.');void stop();return;}
     if(msg.type==='Results'){
      const alternative=msg.channel?.alternatives?.[0];const text=String(alternative?.transcript||'').trim();
      if(text&&spoken.current&&isLikelyEcho(text,spoken.current))return;
-     if(!msg.is_final){if(text){setInterim(text);clearTimeout(turnTimer.current);
+     if(!msg.is_final){if(text){userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);
       if(shouldInterruptSpeech(text,spoken.current,alternative?.confidence)){mark('interim_barge_in',playbackTurn.current);interrupt();}
      }return;}
      if(text){if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){setInterim('Speech was unclear. Please repeat that.');return;}
@@ -191,11 +209,26 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
      if(text||msg.speech_final){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
     }else if(msg.type==='UtteranceEnd')flush();
    };
+   let sendPcm:((data:ArrayBuffer)=>void)=()=>{};
+   if(status.inputTransport==='livekit-noise'){
+    const {openNoiseInput}=await import('@/lib/noise-input-client');
+    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
+    setNoiseProtection('isolated');
+   }else{
+   const token=await request('transcription-token',{});
+   const params=new URLSearchParams({model:'nova-3',language:'en-US',encoding:'linear16',sample_rate:String(ac.sampleRate),channels:'1',smart_format:'true',interim_results:'true',endpointing:'350',utterance_end_ms:'1000',vad_events:'true'});
+   const ws=new WebSocket(`wss://api.deepgram.com/v1/listen?${params}`,['bearer',token.access_token]);socket.current=ws;
+   await new Promise<void>((resolve,reject)=>{const timeout=setTimeout(()=>reject(Error('Speech recognition connection timed out.')),10000);ws.onopen=()=>{clearTimeout(timeout);resolve();};ws.onerror=()=>{clearTimeout(timeout);reject(Error('Speech recognition connection failed.'));};ws.onclose=()=>{clearTimeout(timeout);reject(Error('Speech recognition closed during startup.'));};});
+   ws.onmessage=receiveTranscript;
    ws.onerror=()=>{if(run===epoch.current){setError('Speech recognition connection failed.');void stop();}};
    ws.onclose=()=>{if(run===epoch.current){setError('Speech recognition disconnected. No automatic reconnect was started.');void stop();}};
+   sendPcm=data=>{if(ws.readyState===WebSocket.OPEN)ws.send(data);};
+   setNoiseProtection('browser');
+   }
+   ensure();connected.current=true;mark('stt_connected');
    const source=ac.createMediaStreamSource(media),processor=new AudioWorkletNode(ac,'sandbox-microphone'),silent=ac.createGain();silent.gain.value=0;worklet.current=processor;
-   processor.port.onmessage=event=>{if(run===epoch.current&&ws.readyState===WebSocket.OPEN){
-    if(!isMuted.current)ws.send(event.data);
+   processor.port.onmessage=event=>{if(run===epoch.current){
+    if(!isMuted.current)sendPcm(event.data);
     if(performance.now()-meterAt.current>120){meterAt.current=performance.now();const samples=new Int16Array(event.data);let sum=0;for(let n=0;n<samples.length;n++)sum+=(samples[n]/32768)**2;setMicLevel(isMuted.current?0:Math.min(1,Math.sqrt(sum/Math.max(1,samples.length))*4));}
    }};
    source.connect(processor);processor.connect(silent);silent.connect(ac.destination);
@@ -207,5 +240,5 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const toggleMute=useCallback(()=>{isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);setInterim('');},[]);
  const enableSound=useCallback(async()=>{try{await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
  useEffect(()=>{const leave=()=>{void stop();};window.addEventListener('pagehide',leave);return()=>{window.removeEventListener('pagehide',leave);void stop();};},[stop]);
- return {phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
+ return {noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
 }

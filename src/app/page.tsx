@@ -21,9 +21,10 @@ import CompareDrawer from '@/components/CompareDrawer';
 import TripPlannerPanel from '@/components/TripPlannerPanel';
 import type {PlannerView} from '@/lib/trip-planner-session';
 import ConversationPanel, { type ChatMessage } from '@/components/ConversationPanel';
-import DiscoveryView from '@/components/DiscoveryView';
-import ExecutiveDecisionView from '@/components/ExecutiveDecisionView';
+import TravelOptionsView from '@/components/TravelOptionsView';
 import MemoryCenter from '@/components/MemoryCenter';
+import DestinationExperience from '@/components/DestinationExperience';
+import TripDetailsPanel from '@/components/TripDetailsPanel';
 import TripWorkspacePanel from '@/components/TripWorkspacePanel';
 import LivingTripControls from '@/components/LivingTripControls';
 import ConciergeSuggestions from '@/components/ConciergeSuggestions';
@@ -31,15 +32,13 @@ import VoiceAvatarPanel from '@/components/VoiceAvatarPanel';
 import CammyDemoChannels from '@/components/CammyDemoChannels';
 import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
 
-type TabKey = 'search' | 'trip' | 'memory' | 'alerts' | 'admin';
+type TabKey = 'search' | 'alerts' | 'admin';
 
 const PUBLIC_PREVIEW = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1';
 const PUBLIC_VOICE = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE === '1';
 
 const TABS: { key: TabKey; label: string }[] = [
-  { key: 'search', label: 'Search' },
-  { key: 'trip', label: 'Living Trip' },
-  { key: 'memory', label: 'Preferences' },
+  { key: 'search', label: 'Plan your trip' },
   ...(PUBLIC_PREVIEW ? [] : [
     { key: 'alerts' as const, label: 'Alerts' },
     { key: 'admin' as const, label: 'Admin' },
@@ -92,7 +91,6 @@ async function waitForConversation(promise: Promise<unknown>, signal: AbortSigna
 
 export default function Page() {
   const [tab, setTab] = useState<TabKey>('search');
-  const [resultMode, setResultMode] = useState<'executive' | 'discovery'>('executive');
 
   const [plannerView, setPlannerView]=useState<PlannerView|null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -130,6 +128,12 @@ export default function Page() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [busyOptionId, setBusyOptionId] = useState<string | null>(null);
 
+  const researchRequest = useRef<AbortController | null>(null);
+  const researchAttempt = useRef<string | undefined>();
+  const [researchTick, setResearchTick] = useState(0);
+  const [researchStage,setResearchStage]=useState<string|null>(null);
+  const [researchError,setResearchError]=useState<string|null>(null);
+  const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string}|null>(null);
   const lastRequestRef = useRef<string>('');
   const conversationRevision = useRef(0);
   const conversationScope = useRef<string | undefined>(undefined);
@@ -196,6 +200,7 @@ export default function Page() {
           const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onProgress:stage=>{
             const labels:Record<string,string>={understanding_request:'Understanding your trip and preferences',searching_sources:'Finding and checking real public prices',building_itinerary:'Putting your itinerary and budget together',answering:'Preparing your reply'};
             if(endpoint==='/api/chat'&&labels[stage])setStatusLine(labels[stage]);
+            if(endpoint==='/api/research'&&labels[stage])setResearchStage(labels[stage]);
           }});
           if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
           recordHealth(endpoint,{status:'ok',detail:'Last call succeeded.',checkedAt:new Date().toISOString(),latencyMs:performance.now()-started});
@@ -349,6 +354,7 @@ export default function Page() {
 
   const chooseTrip = useCallback((next: TripWorkspace | null) => {
     if (!next || next.tripId !== conversationScope.current) {
+      researchRequest.current?.abort();researchAttempt.current=undefined;setResearchAnnouncement(null);
       cancelChat(); conversationRevision.current += 1;
       conversationScope.current = next?.tripId;
       conversationTransition.current = null;
@@ -403,6 +409,7 @@ export default function Page() {
           signal: pending.controller.signal,
           body: JSON.stringify({
             plannerMode: 'guided',
+            channel:options.source??'typed',
             ...(options.retryItinerary ? { retryItinerary: true } : {}),
             messages: requestMessages.map((message) => ({ role: message.role, content: message.content })),
             ...(accepted.token ? { conversationToken: accepted.token } : {}),
@@ -417,6 +424,7 @@ export default function Page() {
           messages: [...requestMessages, { role: 'assistant', content: data.reply }],
         };
         setResponse(data);
+        if ((data as OrchestratorResponse & {profileLearning?:unknown}).profileLearning) void loadProfile();
         setPlannerView(data.planner??null);
         publishMessages([...outgoing, { role: 'assistant', content: data.reply }]);
         if (data.trip) setTrip(data.trip);
@@ -436,8 +444,29 @@ export default function Page() {
         }
       }
     },
-    [call, cancelChat, loadConversation, publishMessages],
+    [call, cancelChat, loadConversation, loadProfile, publishMessages],
   );
+
+  // Background research owns a separate request; a new traveler turn must not
+  // cancel it or lock the microphone/input while public sources are being read.
+  useEffect(() => {
+    const token=acceptedConversation.current.token;
+    if(chatLoading||!plannerView?.researchPending||!token||researchRequest.current||researchAttempt.current===token)return;
+    const controller=new AbortController(),scope=conversationScope.current;
+    researchRequest.current=controller;researchAttempt.current=token;setResearchError(null);setResearchStage('Research delegated to the travel team');
+    void call<OrchestratorResponse>('/api/research',{method:'POST',signal:controller.signal,
+      body:JSON.stringify({conversationToken:token,...(scope?{tripId:scope}:{})})}).then(data=>{
+      if(controller.signal.aborted||chatRequest.current||conversationScope.current!==scope||acceptedConversation.current.token!==token)return;
+      acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:token,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+      setResponse(data);setPlannerView(data.planner??null);
+      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+      setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+    }).catch(error=>{
+      if(!controller.signal.aborted&&conversationScope.current===scope&&acceptedConversation.current.token===token)
+        setResearchError(error instanceof Error?error.message:'Research could not finish. Your conversation is preserved.');
+    }).finally(()=>{if(researchRequest.current===controller){researchRequest.current=null;setResearchStage(null);setResearchTick(t=>t+1);}});
+  },[chatLoading,plannerView,researchTick,call,publishMessages]);
+  useEffect(()=>()=>{researchRequest.current?.abort();},[]);
 
   const submitTyped = useCallback(() => {
     const text = input.trim();
@@ -448,6 +477,7 @@ export default function Page() {
   }, [input, runChat]);
 
   const retryLast = useCallback(() => {
+    if(plannerView?.researchPending){researchAttempt.current=undefined;setResearchError(null);setResearchTick(t=>t+1);return;}
     const resume = plannerView?.canResumeItinerary === true;
     const text = resume ? acceptedConversation.current.messages.filter(m=>m.role==='user').at(-1)?.content : lastRequestRef.current;
     if (!text) return;
@@ -463,6 +493,7 @@ export default function Page() {
   );
 
   const handleVoiceStop = useCallback(() => {
+    researchRequest.current?.abort();setResearchAnnouncement(null);
     setVoiceInterim(null);
     if (cancelChat(true)) {
       setChatLoading(false);
@@ -569,7 +600,7 @@ export default function Page() {
         setTripError(
           'The option was not found in the trip after it was added, so no handoff was recorded.',
         );
-        setTab('trip');
+        setTab('search');
         return;
       }
       setTripBusy(true);
@@ -588,7 +619,8 @@ export default function Page() {
             }),
           }),
         );
-        setTab('trip');
+        setTab('search');
+        requestAnimationFrame(()=>{const panel=document.getElementById('saved-trip') as HTMLDetailsElement|null;if(panel){panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'nearest'});}});
       } catch (error) {
         setTripError(error instanceof Error ? error.message : 'The supplier handoff could not be recorded.');
       } finally {
@@ -835,12 +867,6 @@ export default function Page() {
             onClick={() => setTab(item.key)}
           >
             {item.label}
-            {item.key === 'trip' && trip ? (
-              <span className="bu-tab-count">{trip.components.length}</span>
-            ) : null}
-            {item.key === 'memory' && profile?.pendingConsent.length ? (
-              <span className="bu-tab-count">{profile.pendingConsent.length}</span>
-            ) : null}
             {item.key === 'alerts' && monitors.length ? (
               <span className="bu-tab-count">{monitors.length}</span>
             ) : null}
@@ -853,20 +879,23 @@ export default function Page() {
 
       {tab === 'search' ? (
         <div role="tabpanel" id="panel-search" aria-labelledby="tab-search">
+          <DestinationExperience brief={plannerView?.brief} />
           <div className="bu-grid-main">
             <div className="bu-stack">
+              {researchStage?<p role="status" className="bu-note bu-note-info">{researchStage} · You can keep talking.</p>:null}
+              <TripDetailsPanel brief={plannerView?.brief} onCorrect={setInput} />
               <ConversationPanel
                 messages={messages}
                 input={input}
                 onInputChange={setInput}
                 onSubmit={submitTyped}
                 loading={chatLoading}
-                error={chatError}
+                error={chatError??researchError}
                 clarifyingQuestions={response?.clarifyingQuestions ?? []}
                 suggestions={STARTERS}
                 onUseSuggestion={(text) => setInput(text)}
                 onRetry={lastRequestRef.current || plannerView?.canResumeItinerary ? retryLast : undefined}
-                canResumeItinerary={plannerView?.canResumeItinerary && !chatLoading}
+                canResumeItinerary={(plannerView?.canResumeItinerary||Boolean(plannerView?.researchPending&&researchError))&&!chatLoading}
                 onClear={() => {
                   cancelChat();
                   conversationRevision.current += 1;
@@ -895,94 +924,16 @@ export default function Page() {
               <AgentStrip
                 agents={response?.activeAgents ?? []}
                 pending={chatLoading ? pendingAgents : []}
-                loading={chatLoading}
-                activityLabel={statusLine}
+                loading={chatLoading||Boolean(researchStage)}
+                activityLabel={researchStage||statusLine}
                 totalMs={response?.timing.totalMs ?? null}
                 phases={response?.timing.phases ?? null}
                 dataModeSummary={response?.dataModeSummary ?? null}
               />
 
               {!plannerView && <>
-              <section className="bu-card" aria-label="Result view mode">
-                <div className="bu-card-head">
-                  <h2 className="bu-h">Result view</h2>
-                  <div className="bu-toggle-bar" role="tablist" aria-label="Result view mode">
-                    <button
-                      type="button"
-                      role="tab"
-                      className="bu-tab"
-                      aria-selected={resultMode === 'executive'}
-                      onClick={() => setResultMode('executive')}
-                    >
-                      Executive
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      className="bu-tab"
-                      aria-selected={resultMode === 'discovery'}
-                      onClick={() => setResultMode('discovery')}
-                    >
-                      Discovery
-                    </button>
-                  </div>
-                </div>
-                <p className="bu-xs bu-muted">
-                  {resultMode === 'executive'
-                    ? 'Executive shows one recommendation, two alternatives and the decision facts.'
-                    : 'Discovery shows photos, nearby places, neighbourhood context and day suggestions.'}
-                </p>
-                {compareIds.length ? (
-                  <div className="bu-btn-row bu-mt-md">
-                    <button
-                      type="button"
-                      className="bu-btn bu-btn-sm"
-                      onClick={() => setCompareOpen(true)}
-                    >
-                      {`Open comparison, ${compareIds.length} selected`}
-                    </button>
-                    <button
-                      type="button"
-                      className="bu-btn bu-btn-sm bu-btn-quiet"
-                      onClick={() => setCompareIds([])}
-                    >
-                      Clear selection
-                    </button>
-                  </div>
-                ) : null}
-              </section>
-
-              {resultMode === 'executive' ? (
-                <ExecutiveDecisionView
-                  options={options}
-                  byCategory={response?.byCategory ?? {}}
-                  memoryUsed={response?.memoryUsed ?? []}
-                  compareIds={compareIds}
-                  onToggleCompare={toggleCompare}
-                  onAddToTrip={addToTrip}
-                  onHandoff={handleHandoff}
-                  onOpenCompare={() => setCompareOpen(true)}
-                  tripComponentKeys={tripComponentKeys}
-                  busyId={busyOptionId}
-                  loading={chatLoading}
-                  partialFailure={partialFailure}
-                />
-              ) : (
-                <DiscoveryView
-                  options={options}
-                  byCategory={response?.byCategory ?? {}}
-                  intent={response?.intent ?? null}
-                  trip={trip}
-                  compareIds={compareIds}
-                  onToggleCompare={toggleCompare}
-                  onAddToTrip={addToTrip}
-                  onHandoff={handleHandoff}
-                  tripComponentKeys={tripComponentKeys}
-                  busyId={busyOptionId}
-                  loading={chatLoading}
-                  partialFailure={partialFailure}
-                />
-              )}
+               {compareIds.length?<div className="bu-btn-row"><button type="button" className="bu-btn bu-btn-sm" onClick={()=>setCompareOpen(true)}>Compare {compareIds.length} selected</button><button type="button" className="bu-btn bu-btn-sm bu-btn-quiet" onClick={()=>setCompareIds([])}>Clear selection</button></div>:null}
+               <TravelOptionsView options={options} compareIds={compareIds} onToggleCompare={toggleCompare} onAddToTrip={addToTrip} onHandoff={handleHandoff} tripComponentKeys={tripComponentKeys} busyId={busyOptionId} loading={chatLoading} partialFailure={partialFailure}/>
               </>}
             </div>
 
@@ -1012,7 +963,7 @@ export default function Page() {
                   </p>
                 </section>
               ) : (
-                <VoiceAvatarPanel
+                <VoiceAvatarPanel announcement={researchAnnouncement}
                   onVoiceTurn={handleVoiceTurn}
                   greeting="Busola sandbox is listening. Describe the trip you have in mind."
                   onVoiceStop={handleVoiceStop}
@@ -1028,7 +979,7 @@ export default function Page() {
                   <li>Published online prices carry a source and conditions. Confirm final rates and availability with the supplier.</li>
                   <li>Tripadvisor and Foursquare signals are shown apart, never averaged.</li>
                   <li>Complete checkout with the supplier. Busola keeps your trip and can retrieve confirmation from connected suppliers.</li>
-                  <li>No remote image, font or analytics script is loaded.</li>
+                  <li>Destination photos are sourced from Wikimedia with credits. No remote fonts or analytics scripts are loaded.</li>
                 </ul>
               </section>
 
@@ -1074,8 +1025,10 @@ export default function Page() {
         </div>
       ) : null}
 
-      {tab === 'trip' ? (
-        <div role="tabpanel" id="panel-trip" aria-labelledby="tab-trip" className="bu-stack">
+      {tab === 'search' ? (
+        <details id="saved-trip" className="bu-card bu-mt-md">
+          <summary className="bu-h">Your saved trip{trip?.components.length ? ` · ${trip.components.length} choices` : ''}</summary>
+          <div className="bu-stack bu-mt-md">
           <LivingTripControls trip={trip} request={call} onChange={chooseTrip} disabled={tripBusy || tripLoading} />
           <TripWorkspacePanel
             trip={trip}
@@ -1087,11 +1040,13 @@ export default function Page() {
             onRefresh={() => void loadTrip().then(next => { if (next !== undefined) chooseTrip(next); })}
             busy={tripBusy}
           />
-        </div>
+          </div>
+        </details>
       ) : null}
 
-      {tab === 'memory' ? (
-        <div role="tabpanel" id="panel-memory" aria-labelledby="tab-memory">
+      {tab === 'search' ? (
+        <details className="bu-card bu-mt-md">
+          <summary className="bu-h">What Busola remembers about you</summary>
           <MemoryCenter
             profile={profile}
             loading={profileLoading}
@@ -1105,7 +1060,7 @@ export default function Page() {
             onRefresh={() => void loadProfile()}
             busy={profileBusy}
           />
-        </div>
+        </details>
       ) : null}
 
       {!PUBLIC_PREVIEW && tab === 'alerts' ? (

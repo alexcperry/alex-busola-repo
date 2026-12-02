@@ -223,27 +223,10 @@ export default function MemoryCenter({
           <button type="button" className="bu-btn bu-btn-sm" onClick={onExport} disabled={busy}>
             Export profile
           </button>
-          <button
-            type="button"
-            className="bu-btn bu-btn-sm"
-            onClick={() => onPatch({ memoryEnabled: !profile.memoryEnabled })}
-            disabled={busy}
-          >
-            {profile.memoryEnabled ? 'Pause memory use' : 'Resume memory use'}
-          </button>
-          <button
-            type="button"
-            className="bu-btn bu-btn-sm bu-btn-danger"
-            onClick={onDisable}
-            disabled={busy}
-          >
-            Disable memory
-          </button>
           {onErase ? <button type="button" className="bu-btn bu-btn-sm bu-btn-danger" disabled={busy} onClick={onErase}>Erase preferences and conversation history</button> : null}
         </div>
         <p className="bu-xs bu-muted" style={{ marginBlockStart: 8 }}>
-          Disable asks the server to turn memory off. Export downloads the stored profile to this
-          machine only.
+          Review and correct what Busola remembers. Export downloads your profile to this machine.
         </p>
       </section>
 

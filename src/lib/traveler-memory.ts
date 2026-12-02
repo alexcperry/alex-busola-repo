@@ -30,7 +30,7 @@ import { emptyProfile, type Category, type TravelerProfile, type TripIntent } fr
 import { prepareProfileReplacement } from './profile-replacement';
 
 /** Field names the traveler may propose. Meta fields are managed by this file. */
-export type EditableProfileField = Exclude<keyof TravelerProfile, 'version' | 'storageVersion' | 'updatedAt' | 'pendingConsent'>;
+export type EditableProfileField = Exclude<keyof TravelerProfile, 'version' | 'storageVersion' | 'updatedAt' | 'pendingConsent' | 'clientProfile'>;
 
 export type ProfilePatch = Partial<Pick<TravelerProfile, EditableProfileField>>;
 
@@ -184,6 +184,8 @@ export function redact(value: string, valueClass: SensitiveValueClass | null = n
 export function redactProfileForLog(profile: TravelerProfile): Record<string, string | number | boolean> {
   return {
     version: profile.version,
+    advisorNotes:profile.advisorNotes?.length??0,
+    clientProfileFacts:profile.clientProfile?.facts.length??0,
     updatedAt: profile.updatedAt,
     memoryEnabled: profile.memoryEnabled,
     preferredAirlines: profile.preferredAirlines.length,
@@ -223,6 +225,8 @@ function cloneBudget(source: TravelerProfile['budgetByCategory']): TravelerProfi
 
 function cloneProfile(profile: TravelerProfile): TravelerProfile {
   return {
+    ...(profile.advisorNotes?{advisorNotes:[...profile.advisorNotes]}:{}),
+    ...(profile.clientProfile?{clientProfile:structuredClone(profile.clientProfile)}:{}),
     version: profile.version,
     updatedAt: profile.updatedAt,
     memoryEnabled: profile.memoryEnabled,

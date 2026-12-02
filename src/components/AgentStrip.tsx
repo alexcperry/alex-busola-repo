@@ -78,7 +78,7 @@ export default function AgentStrip({
 
         {!agents.length && !waiting.length ? (
           <p className="bu-empty">
-            I’ll gather your trip details before checking public travel sources.
+            {loading ? activityLabel || 'Your travel team is working.' : 'Tell Busola about your trip to begin.'}
           </p>
         ) : (
           <ul className="bu-agents">

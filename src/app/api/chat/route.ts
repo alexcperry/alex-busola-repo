@@ -196,25 +196,29 @@ async function respond(request: Request) {
   if (!validConversation(body)) return json({ error: 'Send a conversation ending with a user message.' }, 400);
 
   const assistantPersona=request.headers.has('x-busola-persona')?(await import('@/lib/trusted-assistant-persona.mjs')).verifiedAssistantPersona(request.headers,rawBody):'Busola';
-  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean;channelPurpose?:unknown };
+  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean;channel?:unknown;channelPurpose?:unknown };
   const channelPurpose=assistantPersona==='Cammy Busola Travel Agent'&&typeof parsed.channelPurpose==='string'&&parsed.channelPurpose.trim().length>0&&parsed.channelPurpose.length<=600&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(parsed.channelPurpose)?parsed.channelPurpose.trim():undefined;
   if (parsed.tripId && (typeof parsed.tripId !== 'string' || !store.getTrip(parsed.tripId))) return json({ error: 'This saved trip could not be found.' }, 404);
   const conversationContextStore = conversationForTrip(parsed.tripId);
   const userTexts = parsed.messages.filter(message => message.role === 'user').map(message => message.content);
   const prior = conversationContextStore.load(parsed.conversationToken, userTexts);
+  const effectivePriorToken=conversationContextStore.tokenFor(prior)??parsed.conversationToken;
   const generation = conversationContextStore.captureGeneration();
   const requestId = crypto.randomUUID();
   const started = performance.now();
   const sharedMemoryTurnAt = Date.now();
+  const endTurn=conversationContextStore.beginTurn();
+  let streamedTurn=false;
+  try{
   const profileMemory=process.env.NODE_ENV==='test'?{profile:store.getProfile(),sharedMemory:{status:'local_only'}}:await (await import('@/lib/shared-traveler-profile')).reconcileTravelerProfile(request.signal);
   const profile=profileMemory.profile;
   const preferences = profile.memoryEnabled ? readPreferences(profile) : null;
   const effectiveProfile = profile.memoryEnabled ? profile : { ...profile, memoryEnabled: false };
 
-  try {
     request.signal.throwIfAborted();
     if (process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1' || process.env.BUSOLA_SUPPLIER_MODE === 'live') {
       const execute = async (workSignal:AbortSignal,emitProgress:(stage:string)=>void):Promise<Response> => {
+       try{
         const {plannerTurn,savePlannerState,loadPlannerState}=await import('@/lib/trip-planner-session');
         // Retain every traveler fact, and only assistant replies recorded by this server.
         const recorded=prior?.exchanges??[],offset=userTexts.length-1-recorded.length;
@@ -230,6 +234,8 @@ async function respond(request: Request) {
         // SQLite owns working checkpoints and prices; One Brain is read each turn
         // for newer shared facts. It never supplies quotes or itinerary selections.
         const shared=brain&&memoryScope?await brain.readSharedBrief(memoryScope,memoryOptions):null;
+        const {activeClientProfileNotes,currentClientProfileSnapshot}=await import('@/lib/client-profile-repository.mjs');
+        const advisorNotes=activeClientProfileNotes(profile.clientProfile);
         const memoryClearKey=`shared-memory-clear:${parsed.tripId??'general'}:v1`;
         const clearFloor=memoryScope?Math.max(store.getConversation<{at:number}>(memoryClearKey)?.at??0,store.getConversation<{at:number}>('shared-memory-erased-at:v1')?.at??0):0;
         let sharedMemory:import('@/lib/travel-ai-agent').AITravelMemory|null=shared?.status==='found'&&shared.memory.updatedAt>clearFloor?{brief:shared.memory.brief,notes:shared.memory.notes,plan:null,pricesReadAt:null}:null;
@@ -247,7 +253,7 @@ async function respond(request: Request) {
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({advisorNotes,deferResearch:process.env.BUSOLA_CONCURRENT_ADVISOR==='1',userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? effectivePriorToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
@@ -262,30 +268,53 @@ async function respond(request: Request) {
                 ? 'I couldn’t verify the price wording in that answer. Your message is saved.'
                 : 'I couldn’t finish that request. Your message is saved. Please try again.';
           const intent=parseIntentFromMessages(messages);
-          const old=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
+          const old=loadPlannerState(parsed.tripId,prior?effectivePriorToken:undefined);
           const token=conversationContextStore.save({userTexts,reply,prior,generation,options:[],intent,searchStatus:'unavailable'},workSignal);
           if(!token)return json({error:'The conversation changed. Reopen it and try again.'},409);
           const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)await persistShared(retained.view);
-          console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
+          console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,validationMessage:error instanceof Error?error.message:undefined,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
           return json({profileSharedMemory:profileMemory.sharedMemory,requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
         }
         workSignal.throwIfAborted();
         if(planned){
           const r=planned.response;
+          let profileLearning:unknown=null;
+          if(planned.profileFacts?.length&&store.getProfile().memoryEnabled){
+           try{
+            const context=travelerContext();
+            const disclosures=(planned.profileFacts as import('@/lib/client-profile-types').ProfileDisclosure[]).filter(f=>f.scope!=='trip'||Boolean(parsed.tripId));
+            // Keep the relational projection and profile CAS atomic. Publish only after
+            // the local commit, so a failed CAS cannot leave learned facts behind.
+            const learnAndStore=()=>{
+              const current=store.getProfile();
+              if(!current.memoryEnabled||!disclosures.length)return null;
+              const clientProfile=context?context.repository.clientProfiles().learn(context.scope,{interactionId:requestId,channel:parsed.channel==='voice'?'voice':'text',tripId:parsed.tripId,disclosures,history:userTexts}):undefined;
+              const notes=activeClientProfileNotes(clientProfile??current.clientProfile);
+              return store.setProfile({...current,advisorNotes:notes,...(clientProfile?{clientProfile:currentClientProfileSnapshot(clientProfile)}:{}),updatedAt:new Date().toISOString()},current.storageVersion);
+            };
+            const updated=context?context.repository.transaction(learnAndStore):learnAndStore();
+            if(updated){
+              const {publishTravelerProfile}=await import('@/lib/shared-traveler-profile');
+              profileLearning={...(await publishTravelerProfile(updated,workSignal)),factCount:disclosures.length};
+            }
+           }catch{workSignal.throwIfAborted();profileLearning={status:'unavailable',factCount:0};console.warn(JSON.stringify({event:'busola_profile_learning_failed',requestId}));}
+          }
           const token=conversationContextStore.save({userTexts,reply:r.reply,prior,generation,options:[],intent:r.intent,searchStatus:r.searchStatus!},workSignal);
           if(!token)return json({error:'The conversation changed before this plan could be saved. Reopen the conversation and try again.'},409);
           if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
           console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
           const sharedMemoryReceipt=await persistShared(planned.state.view);
-          return json({...r,profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{}),...('diagnostic' in shared?{diagnostic:shared.diagnostic}:{})}:null,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
+          return json({...r,profileLearning,profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{}),...('diagnostic' in shared?{diagnostic:shared.diagnostic}:{})}:null,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
         }
         return json({error:'The travel request did not produce a response.'},503);
+       }finally{endTurn();}
       };
-      return request.headers.get('accept')?.includes('text/event-stream')
-        ? createChatEventStream(request.signal,execute)
-        : await execute(request.signal,()=>{});
+      if(request.headers.get('accept')?.includes('text/event-stream')){
+       const stream=createChatEventStream(request.signal,execute);streamedTurn=true;return stream;
+      }
+      return await execute(request.signal,()=>{});
     }
     // Step 1: deterministic orchestrator — intent, structured options, scores.
     const response = await orchestrate(parsed.messages, effectiveProfile, store.getConfig(), {
@@ -402,7 +431,7 @@ async function respond(request: Request) {
       },
       503,
     );
-  }
+  }finally{if(!streamedTurn)endTurn();}
 }
 
 /** Restore only the server-recorded conversation for this browser. */
@@ -427,6 +456,7 @@ export async function DELETE(request: Request) {
   return withTravelerSession(request, async () => {
     const tripId = new URL(request.url).searchParams.get('tripId') || undefined;
     if (tripId && !store.getTrip(tripId)) return json({ error: 'This saved trip could not be found.' }, 404);
+    for(const row of store.listConversations())if(row.id.startsWith('advisor-research-cache:'))store.removeConversation(row.id);
     conversationForTrip(tripId).clear(); store.removeConversation(`dialogue:${tripId?encodeURIComponent(tripId):'general'}:web-plan-v1`);
     const scope=process.env.NODE_ENV==='test'?undefined:travelerContext?.()?.scope;
     if(scope)store.saveConversation(`shared-memory-clear:${tripId??'general'}:v1`,{at:Date.now()});

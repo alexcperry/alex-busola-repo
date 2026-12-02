@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSandboxVoice } from '@/hooks/useSandboxVoice';
 
 export interface VoiceAvatarPanelProps {
+  announcement?:{id:string;text:string}|null;
   /**
    * Runs one orchestrator turn for spoken input and returns the sentence the
    * avatar should speak. Throwing surfaces as a voice error rather than
@@ -55,6 +56,7 @@ const PHASE_TEXT: Record<string, string> = {
  */
 export default function VoiceAvatarPanel({
   onVoiceTurn,
+  announcement,
   greeting,
   onVoiceStop,
   onInterim,
@@ -125,6 +127,7 @@ export default function VoiceAvatarPanel({
   }, []);
 
   const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true);
+  useEffect(()=>{if(announcement)voice.announce(announcement.text);},[announcement,voice.announce]);
 
   // Readiness is checked only on an explicit click. This check does not grant
   // microphone consent or open a session; start() rechecks readiness separately.
@@ -357,6 +360,7 @@ export default function VoiceAvatarPanel({
             <p className="bu-eyebrow">Microphone</p>
             <p className="bu-sm bu-mt-xs">
               {voice.device || 'No input device is selected.'}
+              {voice.noiseProtection==='isolated'?' · Voice isolation active':voice.noiseProtection==='browser'?' · Browser audio cleanup':''}
             </p>
             <div className="bu-meter bu-mt-sm" aria-hidden="true">
               {Array.from({ length: meterSegments }, (_, index) => (

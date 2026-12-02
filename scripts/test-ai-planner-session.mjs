@@ -12,6 +12,7 @@ const memoryStore={
  getConversation:key=>structuredClone(rows.get(key)??null),
  saveConversation:(key,value)=>rows.set(key,structuredClone(value)),
  removeConversation:key=>rows.delete(key),
+ listConversations:()=>[...rows].map(([id,value])=>({id,value})),
 };
 function load(name){
  if(name.startsWith('node:')||name==='parse5')return native(name);
@@ -25,7 +26,7 @@ function load(name){
  vm.runInNewContext(code,{module:{exports},exports,require:load,URL,URLSearchParams,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout,process,Buffer,console},{filename:short+'.ts'});
  return exports;
 }
-const {plannerTurn,savePlannerState,loadPlannerState,clearPlannerState}=load('./trip-planner-session');
+const {plannerTurn,savePlannerState,loadPlannerState,clearPlannerState,cacheAdvisorResearch,mapSourceSlots}=load('./trip-planner-session');
 const {toPlannerOffers}=load('./trip-planner-sources');
 const signal=()=>new AbortController().signal;
 const user=content=>({role:'user',content});
@@ -68,6 +69,7 @@ function setBriefDecision(){return decision('search',{briefPatch:brief,evidence:
 function queueModel(values,observed=[]){return async messages=>{
  observed.push(messages);const value=values.shift();assert.ok(value,'Unexpected extra inference request');
  if(value instanceof Error)throw value;
+ if(value&&typeof value==='object'&&'action' in value&&messages[0].content.includes('profileFacts'))value.profileFacts??=[];
  return {content:typeof value==='string'?value:JSON.stringify(value),provider};
  };}
 const baseInput=(messages,extra={})=>({messages,userTexts:messages.filter(m=>m.role==='user').map(m=>m.content),priorToken:null,requestId:'offline-ai-session',signal:signal(),savedState:null,...extra});
@@ -138,12 +140,12 @@ test('changing the trip scope clears the old displayed itinerary while retaining
  assert.equal(result.response.reply,reply);assert.equal(result.response.planner.brief.destination,'Vienna');assert.equal(result.response.planner.brief.startDate,brief.startDate);assert.equal(result.response.planner.plan,null);assert.equal(result.response.planner.pricesReadAt,null);assert.equal(result.state.offers.length,0);assert.equal(sources,0);
 });
 
-test('a budget change cannot bypass rechecking its selected plan by choosing answer; model feedback requests a revision',async()=>{
+test('a validated budget answer revises selected prices without a redundant intake call',async()=>{
  const report=sourceReport(),calls=[];const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
  const edit={budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[catalog(report)['Seville vegetarian food tour']]};
- const verdicts=[],queued=queueModel([decision('answer',edit),decision('revise',edit),selection(report,'Seville simpler quiet room')],calls);
+ const verdicts=[],queued=queueModel([decision('answer',edit),selection(report,'Seville simpler quiet room')],calls);
  const result=await plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...baseline.state,token:'edit'},runModel:async(...args)=>({...await queued(...args),reportQuality:async(...v)=>verdicts.push(v)}),readSources:async()=>{throw Error('A budget-only revision should reuse fresh evidence.');}}));
- assert.deepEqual(verdicts.map(v=>v[0]),[false,true,true]); assert.equal(calls.length,3);assert.match(JSON.parse(calls[1][1].content.slice('DATA\n'.length)).toolValidationFeedback,/requires revise or search/);assert.equal(result.response.planner.ai.action,'revise');assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.plan.subtotal,952);
+ assert.deepEqual(verdicts.map(v=>v[0]),[true,true]); assert.equal(calls.length,2);assert.equal(result.response.planner.ai.action,'revise');assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.plan.subtotal,952);
 });
 
 test('a saved decision checkpoint preserves cumulative budget changes when recommendation inference fails',async()=>{
@@ -397,11 +399,11 @@ test('a retained action correction cannot carry old-city prices or itinerary int
  assert.equal(checkpoint.view.brief.destination,'Vienna');assert.equal(checkpoint.offers.length,0);assert.equal(checkpoint.previousPlan,null);assert.equal(checkpoint.view.pricesReadAt,null);
 });
 
-test('intake correction checkpoints an applied budget delta so it cannot be applied twice',async()=>{
+test('normalized budget answer checkpoints its applied delta before recommendation failure',async()=>{
  const report=sourceReport();const initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
  const calls=[];let checkpoint;
  await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(cut)],{savedState:{...initial.state,token:'budget-correction'},runModel:queueModel([decision('answer',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:cut},reply:'Your total is EUR 999.'}),new Error('Synthetic correction failure')],calls),onCheckpoint:s=>{checkpoint=s;}})),e=>e.code==='model_unavailable');
- const data=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.equal(data.savedBrief.budget,1050);assert.equal(data.pendingOperation.budgetBefore,1300);assert.equal(data.pendingOperation.budgetAfter,1050);assert.equal(checkpoint.pendingOperation.budgetAfter,1050);
+ const data=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.equal(data.brief.budget,1050);assert.equal(checkpoint.pendingOperation.budgetBefore,1300);assert.equal(checkpoint.pendingOperation.budgetAfter,1050);
 });
 
 test('one incomplete itinerary completion is repaired without repeating the source search',async()=>{
@@ -454,4 +456,106 @@ test('multi-city source failure after verified evidence retains partial prices i
  };
  const result=await plannerTurn(baseInput([user(statement)],{runModel:model,readSources:async(i,options)=>{reads++;const report=sourceReport();for(const kind of Object.keys(report.components))if(kind!==i.slot.kind)report.components[kind]=[];options.onPartial(report);throw Error('Injected interruption after evidence');}}));
  assert.ok(reads>4);assert.equal(result.response.planner.plan.complete,true);assert.ok(result.state.offers.every(o=>o.semanticProof));assert.ok(result.traces.some(t=>t.outcome==='Public source unavailable'));
+});
+
+
+test('advisor delegates research without making the traveler wait for any source or itinerary writer',async()=>{
+ const calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details)],{
+  deferResearch:true,runModel:queueModel([setBriefDecision()],calls),
+  readSources:async()=>{throw Error('Foreground advisor must never wait for research');}
+ }));
+ assert.equal(calls.length,1);assert.equal(result.response.planner.researchPending,true);
+ assert.equal(result.response.planner.plan,null);assert.equal(result.state.delegatedDecision.action,'search');
+ assert.equal(result.state.view.brief.budget,1300);
+});
+
+test('research resumes its delegated AI decision without another intake call',async()=>{
+ const report=sourceReport();
+ const advisor=await plannerTurn(baseInput([user(first),user(details)],{deferResearch:true,runModel:queueModel([setBriefDecision()]),readSources:async()=>{throw Error('No foreground source reads');}}));
+ const calls=[];
+ const researched=await plannerTurn(baseInput([user(first),user(details)],{
+  resumeResearch:true,savedState:{...advisor.state,token:'delegation'},runModel:queueModel([selection(report)],calls),readSources:async()=>report
+ }));
+ assert.equal(calls.length,1);assert.equal(researched.response.planner.plan.complete,true);
+ assert.equal(researched.state.delegatedDecision,undefined);assert.equal(researched.response.planner.researchPending,false);
+});
+
+test('advisor can answer while its delegated research remains pending, retaining notes and budget',async()=>{
+ const advisor=await plannerTurn(baseInput([user(first),user(details)],{deferResearch:true,runModel:queueModel([setBriefDecision()])}));
+ const text='I also love photography.';
+ const response=await plannerTurn(baseInput([user(first),user(details),assistant(advisor.response.reply),user(text)],{
+  deferResearch:true,savedState:{...advisor.state,token:'delegation'},
+  runModel:queueModel([decision('answer',{notes:['vegetarian food','quiet room','Loves photography'],reply:'What do you most enjoy photographing?',reason:'Learn the traveler interests.'})]),
+  readSources:async()=>{throw Error('The traveler must remain free to converse');}
+ }));
+ assert.equal(response.response.planner.brief.budget,1300);
+ assert.equal(response.response.planner.researchPending,true);
+ assert.ok(response.state.view.notes.includes('Loves photography'));assert.ok(response.state.delegatedDecision);
+});
+
+
+test('advisor learns only verbatim traveler profile disclosures',async()=>{
+ const text='I love photography and my partner prefers an unhurried pace.';
+ const result=await plannerTurn(baseInput([user(text)],{deferResearch:true,
+  runModel:queueModel([decision('answer',{profileFacts:[{quote:'I love photography',evidence:0},{quote:'my partner prefers an unhurried pace',evidence:0}],reply:'What do you most enjoy photographing?',reason:'Understand the traveler.'})])}));
+ assert.deepEqual(Array.from(result.profileFacts,f=>f.quote),['I love photography','my partner prefers an unhurried pace']);
+});
+test('an assistant-authored or invented preference cannot enter the lasting profile',async()=>{
+ const response=decision('answer',{profileFacts:[{quote:'My mother cannot use stairs',evidence:0}],reply:'I understand.',reason:'Learn the traveler.'});
+ const result=await plannerTurn(baseInput([user('Hello')],{deferResearch:true,runModel:queueModel([response])}));
+ assert.equal(result.profileFacts.length,0);assert.equal(result.response.reply,'I understand.');
+});
+test('a fresh trip receives lasting traveler profile notes without assuming its dates or budget',async()=>{
+ const calls=[];
+ await plannerTurn(baseInput([user('Help me choose a new destination')],{deferResearch:true,advisorNotes:['I love photography'],runModel:queueModel([decision('ask',{reply:'What time of year would you like to travel?',reason:'Learn the new trip.'})],calls)}));
+ const data=JSON.parse(calls[0][1].content.slice('DATA\n'.length));
+ assert.ok(data.savedNotes.includes('I love photography'));assert.equal(data.savedBrief.budget,null);assert.equal(data.savedBrief.startDate,null);
+});
+
+
+test('research cache carries matching source evidence but never a stale selected plan or budget',()=>{
+ rows.clear();const at=Date.now();
+ const current={priceContract:'public-source-validity-v2',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
+ savePlannerState(undefined,'current',current);
+ cacheAdvisorResearch({...current,offers:[{id:'source-evidence'}],view:{...current.view,brief:{...brief,budget:9999},plan:{budget:9999},pricesReadAt:at}});
+ const loaded=loadPlannerState(undefined,'current');assert.equal(loaded.view.brief.budget,1050);assert.equal(loaded.view.plan,null);assert.equal(loaded.previousPlan,undefined);assert.equal(loaded.offers[0].id,'source-evidence');
+});
+test('source worker queue bounds simultaneous retrieval and stops dispatching after abort',async()=>{
+ const abort=new AbortController();let active=0,maximum=0,started=0;
+ await assert.rejects(()=>mapSourceSlots([1,2,3,4,5,6],abort.signal,async item=>{started++;active++;maximum=Math.max(maximum,active);await new Promise(r=>setTimeout(r,5));active--;if(item===1)abort.abort();return item;}));
+ assert.equal(maximum,3);assert.equal(started,3);
+});
+
+test('deferred budget revision preserves the original cap through research and renders the real reduction',async()=>{
+ const report=sourceReport(),initialText=details.replace('€1300','€5500');
+ const initial=await plannerTurn(baseInput([user(first),user(initialText)],{runModel:queueModel([decision('search',{briefPatch:{...brief,budget:5500},evidence:{...setBriefDecision().evidence,budget:'€5500',currency:'€5500'}}),selection(report)]),readSources:async()=>report}));
+ const messages=[user(first),user(initialText),assistant(initial.response.reply),user(cut)];
+ const deferred=await plannerTurn(baseInput(messages,{deferResearch:true,savedState:{...initial.state,token:'initial'},runModel:queueModel([decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[catalog(report)['Seville vegetarian food tour']],reply:'I will preserve your tour while adjusting the plan.'})]),readSources:async()=>{throw Error('No foreground searches');}}));
+ assert.equal(deferred.state.pendingOperation.budgetBefore,5500);assert.equal(deferred.state.pendingOperation.budgetAfter,5250);
+ const resumed=await plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...deferred.state,token:'deferred'},runModel:queueModel([selection(report,undefined,'After the {{budget_cut}} cut, your cap is {{budget}}. I kept your exact food tour.')]),readSources:async()=>{throw Error('Reuse fresh sources');}}));
+ assert.equal(resumed.response.planner.brief.budget,5250);assert.match(resumed.response.reply,/€250\.00 cut/);assert.match(resumed.response.reply,/€5,250\.00/);assert.ok(!resumed.response.reply.includes('€0.00'));assert.equal(resumed.response.planner.plan.selectedOfferIds.activity,initial.response.planner.plan.selectedOfferIds.activity);
+});
+
+test('explicit no-search budget edit updates memory conversationally without research or correction inference',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const calls=[],text='Cut our budget by €250, keep the exact same food tour, but do not replan yet.';
+ const result=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:{...initial.state,token:'hold'},deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:text},reply:'I understand the new cap is {{budget}}; I will wait before adjusting your itinerary.'})],calls),readSources:async()=>{throw Error('Explicitly held');}}));
+ assert.equal(calls.length,1);assert.equal(result.response.planner.brief.budget,1050);assert.equal(result.response.planner.researchPending,false);assert.equal(result.state.delegatedDecision,undefined);assert.match(result.response.reply,/€1,050\.00/);
+});
+test('repeating the existing budget is an answer rather than a spurious research revision',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const calls=[],text='Our budget is still €1300.';
+ const result=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:{...initial.state,token:'same'},deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:1300,currency:'EUR',evidence:text},reply:'Yes, the cap remains {{budget}}.'})],calls),readSources:async()=>{throw Error('No edit');}}));
+ assert.equal(calls.length,1);assert.equal(result.response.planner.brief.budget,1300);assert.equal(result.response.planner.researchPending,false);
+});
+
+test('same-amount currency edit invalidates the old currency prices and delegates a fresh revision',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const calls=[],text='Set our budget to USD 1300 instead of euros.';
+ const changed=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:{...initial.state,token:'currency'},deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:1300,currency:'USD',evidence:text},reply:'I will check the trip against {{budget}}.'})],calls),readSources:async()=>{throw Error('Foreground must delegate');}}));
+ assert.equal(calls.length,1);assert.equal(changed.response.planner.brief.budget,1300);assert.equal(changed.response.planner.brief.currency,'USD');assert.equal(changed.response.planner.plan,null);assert.equal(changed.state.offers.length,0);assert.notEqual(changed.state.key,initial.state.key);assert.equal(changed.state.delegatedDecision.action,'revise');assert.equal(changed.response.planner.researchPending,true);
+ const heldText=text+' Do not replan yet.';
+ const held=await plannerTurn(baseInput([user(first),user(details),user(heldText)],{savedState:{...initial.state,token:'currency-held'},deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:1300,currency:'USD',evidence:heldText},reply:'Your new cap is {{budget}}. I will wait before revising.'})]),readSources:async()=>{throw Error('Held');}}));
+ assert.equal(held.response.planner.brief.currency,'USD');assert.equal(held.response.planner.plan,null);assert.equal(held.state.offers.length,0);assert.equal(held.response.planner.researchPending,false);
 });

@@ -1,4 +1,5 @@
 /** Single-host SQLite foundation. Not a PostgreSQL/enterprise tenancy claim. */
+import {ClientProfileRepository} from './client-profile-repository.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { mkdirSync, chmodSync } from 'node:fs';
@@ -44,11 +45,14 @@ export class TravelerRepository {
         snapshot TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked_at TEXT,
         FOREIGN KEY(tenant_id,traveler_id,kind,record_id) REFERENCES traveler_documents ON DELETE CASCADE);`);
   }
+  clientProfiles() { return this.clientProfileProjection ??= new ClientProfileRepository(this.db,{now:this.now}); }
   close() { this.db.close(); }
   transaction(fn) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try { const value = fn(); this.db.exec('COMMIT'); return value; }
-    catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    const depth=this.transactionDepth??0,name='traveler_write_'+depth;
+    this.db.exec(depth?'SAVEPOINT '+name:'BEGIN IMMEDIATE');this.transactionDepth=depth+1;
+    try { const value=fn();this.db.exec(depth?'RELEASE '+name:'COMMIT');return value; }
+    catch(error){if(depth){this.db.exec('ROLLBACK TO '+name);this.db.exec('RELEASE '+name);}else this.db.exec('ROLLBACK');throw error;}
+    finally{this.transactionDepth=depth;}
   }
   session(token, tenantId = 'busola-sandbox') {
     checkScope({ tenantId, travelerId: 'validation' });
@@ -104,6 +108,7 @@ export class TravelerRepository {
       const timestamp = new Date(this.now()).toISOString(), version = expectedVersion + 1;
       if (current) this.db.prepare("UPDATE traveler_documents SET payload=?,version=?,updated_at=? WHERE tenant_id=? AND traveler_id=? AND kind='profile' AND record_id='profile'").run(payload, version, timestamp, scope.tenantId, scope.travelerId);
       else this.db.prepare('INSERT INTO traveler_documents VALUES(?,?,?,?,?,?,?,?)').run(scope.tenantId, scope.travelerId, 'profile', 'profile', version, payload, timestamp, timestamp);
+      this.clientProfiles().erase(scope);
       this.db.prepare("DELETE FROM traveler_documents WHERE tenant_id=? AND traveler_id=? AND kind='conversation'").run(scope.tenantId, scope.travelerId);
       this.db.prepare("DELETE FROM traveler_versions WHERE tenant_id=? AND traveler_id=? AND kind='profile'").run(scope.tenantId, scope.travelerId);
       return { value: JSON.parse(payload), version };

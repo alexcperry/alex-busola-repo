@@ -1,0 +1,13 @@
+{
+  "Busola-Client-Profile-Schema-v1.sql": "8406becaa0f1cb44332a2db6a5683ef91217146f568f3faf8e61e16d128c1dbc",
+  "Busola-Client-Profile-Template-v1.xlsx": "5a1dff3c5788b52edb8472355f1231c6eb7180787c7ff92e1e0cadd40a12dfad",
+  "README.md": "6e40fe56c40cc280d3423c5379e724fa97051d1a6a8f069d9e12b0e92e7c3d34",
+  "UPDATED-TARGET-WORKFLOW.md": "2a406c6edcf00dcce2eb180d12d457467aef1574ed4a533118035be60c19214d",
+  "client_contacts.csv": "cdf55f333722d9628c5668880f052f297802644684f8074fbc4acb95a06ad798",
+  "client_interactions.csv": "509d0a7df69c593d8a5102671a53f1ef6e6461a19d0ffb221e6214cbba7624e3",
+  "client_people.csv": "8d57fea548fc5c18209e1dc52faf0f71f1ff3d06a02fda460e9ca3651d63e01b",
+  "client_profile_facts.csv": "c84e1789917d7211ab6591e046b0dc4e7e5f55c427e37f1c1671a9a55c0b2b3e",
+  "client_profiles.csv": "c306346c4c49e4f223bb78fdcfe09980c40be8bc018a802c998cde7970ffc682",
+  "client_trip_links.csv": "2faed073c87ef9579681369d8d05af00c898dda5fa03bc6bfc09dc8faa424a41",
+  "schema.json": "a2d7a617aefc9e343bdf1646cadb625e74373e56917fdd4718f090443ed66633"
+}

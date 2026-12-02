@@ -15,7 +15,7 @@ const cookie=(id,age)=>`${cookieName}=${id}; Path=/api/voice; HttpOnly; SameSite
 
 // One private sandbox process, no LiveKit keys/room/worker and no transactions.
 // Dependency injection keeps all guard and provider tests completely offline.
-export function createVoiceService({env,secrets,fetcher=fetch,now=Date.now,id=randomUUID,normalizeSpeech=text=>text}){
+export function createVoiceService({env,secrets,fetcher=fetch,now=Date.now,id=randomUUID,normalizeSpeech=text=>text,noiseConfig=()=>/** @type {unknown} */(null)}){
  let lease=null;
  let starts=[];
  function close(expected=lease){if(lease!==expected)return;lease?.speechAbort?.abort();lease=null;}
@@ -37,7 +37,7 @@ export function createVoiceService({env,secrets,fetcher=fetch,now=Date.now,id=ra
   if(req.method==='GET'&&action==='status'){
    const {missing}=configured();
    let profile;try{profile=speechProfile(env);}catch{return json({error:'Unsupported sandbox speech configuration.'},503);}
-   return json({sandbox:true,configured:missing.length===0,missing,transport:'browser-direct',speechModel:profile.model,sampleRate:profile.sampleRate,limits:VOICE_LIMITS,providerAccessVerified:false});
+   return json({sandbox:true,inputTransport:env.SANDBOX_NOISE_INPUT==='1'?'livekit-noise':'deepgram',configured:missing.length===0,missing,transport:'browser-direct',speechModel:profile.model,sampleRate:profile.sampleRate,limits:VOICE_LIMITS,providerAccessVerified:false});
   }
   if(req.headers.get('origin')!==origin||req.headers.get('x-sandbox-voice')!=='1')return json({error:'Same-origin sandbox request required.'},403);
   if(req.method==='DELETE'&&action==='session'){

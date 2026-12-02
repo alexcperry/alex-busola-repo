@@ -23,6 +23,9 @@ export const ALLOWED_KEYS = new Set([
   'SANDBOX_TTS_MODEL',
   'CAMMY_SECRET_VAULT_PATH',
   'BUSOLA_SUPPLIER_MODE',
+  'BUSOLA_CONCURRENT_ADVISOR',
+  'SANDBOX_NOISE_INPUT',
+  'SANDBOX_NOISE_CONFIG_PATH',
 ]);
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
@@ -52,6 +55,8 @@ export function parseConfig(text) {
   if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE !== undefined && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE)) throw Error('Invalid public voice flag');
   if (config.SANDBOX_VOICE_ID && config.SANDBOX_VOICE_ID !== 'EST9Ui6982FZPSi7gCHi') throw Error('Unapproved sandbox voice ID');
   if (config.SANDBOX_TTS_MODEL && !SPEECH_MODELS.includes(config.SANDBOX_TTS_MODEL)) throw Error('Unsupported sandbox speech model');
+  if (config.SANDBOX_NOISE_INPUT!==undefined&&!['0','1'].includes(config.SANDBOX_NOISE_INPUT)) throw Error('Invalid noise input flag');
+  if (config.BUSOLA_CONCURRENT_ADVISOR !== undefined && !['0','1'].includes(config.BUSOLA_CONCURRENT_ADVISOR)) throw Error('Invalid concurrent advisor flag');
   if (config.BUSOLA_SUPPLIER_MODE && !['mock', 'live'].includes(config.BUSOLA_SUPPLIER_MODE)) throw Error('BUSOLA_SUPPLIER_MODE must be mock or live');
   return config;
 }

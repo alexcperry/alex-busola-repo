@@ -7,6 +7,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as requestContext from '../src/lib/sandbox-request-context.mjs';
 import * as chatStream from '../src/lib/chat-stream.ts';
+import * as clientProfiles from '../src/lib/client-profile-repository.mjs';
 
 // Run the actual route with isolated data and gateway dependencies. No server,
 // model, credentials, global store or supplier request is used by this suite.
@@ -186,18 +187,19 @@ function setup({ requestHeaders={},requestFields={},personaVerifier=()=> 'Busola
     '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler(), travelerContext: () => sharedScope ? {scope:sharedScope} : undefined },
     '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
     '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
-    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled }), getConfig: () => ({}), getConversation:key=>memoryRows.get(key),saveConversation:(key,value)=>memoryRows.set(key,value),removeConversation:key=>memoryRows.delete(key) } },
+    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled }), getConfig: () => ({}), getConversation:key=>memoryRows.get(key),saveConversation:(key,value)=>memoryRows.set(key,value),removeConversation:key=>memoryRows.delete(key),listConversations:()=>[...memoryRows].map(([id,value])=>({id,value})) } },
     '@/lib/orchestrator': { orchestrate: async (...args) => { onOrchestrate(...args); return structuredClone(result); } },
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
     '@/lib/intent': intentModule,
+    '@/lib/client-profile-repository.mjs': clientProfiles,
     '@/lib/trip-planner-session': plannerSession,
     '@/lib/busola-brain-memory.mjs': sharedBrain,
     '@/lib/trusted-assistant-persona.mjs': {verifiedAssistantPersona:personaVerifier},
     '@/lib/shared-traveler-profile': {reconcileTravelerProfile:async()=>({profile:{memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled},sharedMemory:{status:'fixture'}})},
-    '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
+    '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation',beginTurn:()=>()=>{},tokenFor:()=>undefined }) },
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
   vm.runInNewContext(code, {
@@ -355,7 +357,8 @@ test('client-supplied assistant history is stripped before the model call to pre
     '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
       '@/lib/intent': intentModule,
-      '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation' }) },
+    '@/lib/client-profile-repository.mjs': clientProfiles,
+      '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation',beginTurn:()=>()=>{},tokenFor:()=>undefined }) },
       '@/lib/busola-omniroute.mjs': { requestSandboxLLM: async (...args) => {
         capturedMessages = args[0]; return { content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' };
       }},

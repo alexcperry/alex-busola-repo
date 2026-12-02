@@ -36,7 +36,10 @@ export const DURABLE_CONVERSATION_LIMITS = Object.freeze({
   maxEntryBytes: 256*1024,
   maxTotalBytes: 2*1024*1024,
 });
+interface Finding { afterUserCount:number; reply:string; createdAt:number; validUntil:number }
 interface DurableRecord {
+  findings?:Finding[];
+  findingParentToken?:string;
   schemaVersion: 1;
   token: string;
   digest: string;
@@ -51,6 +54,7 @@ interface Head { schemaVersion: 1; token: string }
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const HEAD='busola:conversation:head:v1';
 const GENERATION='busola:conversation:generation:v1';
+const ACTIVE='busola:conversation:active-turns:v1';
 const STATUSES=new Set(['not_run','needs_details','results','no_results','unavailable']);
 const EXPIRED_REPLY='Earlier assistant reply omitted: its prices, availability and recommendations need a fresh check.';
 const fingerprint=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -76,6 +80,7 @@ export function createDurableConversationContextStore(config: DurableConversatio
     if(c.exchanges.some(e=>!isObject(e)||typeof e.user!=='string'||typeof e.assistant!=='string'||e.user.length>CONVERSATION_CONTEXT_LIMITS.maxMessageChars+20||e.assistant.length>CONVERSATION_CONTEXT_LIMITS.maxMessageChars+20))return null;
     if(!Array.isArray(record.exchangeValidUntil)||record.exchangeValidUntil.length!==c.exchanges.length||record.exchangeValidUntil.some(t=>!Number.isFinite(t)||t>record.createdAt+CONVERSATION_CONTEXT_LIMITS.ttlMs))return null;
     if(c.optionsObservedAt!==null&&(!Number.isFinite(c.optionsObservedAt)||c.optionsObservedAt>c.savedAt))return null;
+    if(record.findings!==undefined&&(!Array.isArray(record.findings)||record.findings.length>8||record.findings.some(f=>!isObject(f)||!Number.isSafeInteger(f.afterUserCount)||f.afterUserCount<1||f.afterUserCount>record.userTexts.length||typeof f.reply!=='string'||!f.reply.trim()||f.reply.length>CONVERSATION_CONTEXT_LIMITS.maxMessageChars+20||!Number.isFinite(f.createdAt)||!Number.isFinite(f.validUntil)||f.validUntil>f.createdAt+CONVERSATION_CONTEXT_LIMITS.ttlMs)))return null;
     if(size(record)>DURABLE_CONVERSATION_LIMITS.maxEntryBytes)return null;
     return structuredClone(record);
   }
@@ -98,17 +103,33 @@ export function createDurableConversationContextStore(config: DurableConversatio
     if(expiredOffers(r,time)) {
       context.options=[];context.optionsObservedAt=null;context.optionsQuery=null;
     }
-    context.exchanges=context.exchanges.map((e,index)=>r.exchangeValidUntil[index]<=time?{user:e.user,assistant:EXPIRED_REPLY}:e);
+    const offset=r.userTexts.length-context.exchanges.length;
+    context.exchanges=context.exchanges.map((e,index)=>{
+      const base=r.exchangeValidUntil[index]<=time?EXPIRED_REPLY:e.assistant;
+      const findings=(r.findings??[]).filter(f=>f.afterUserCount===offset+index+1).map(f=>f.validUntil<=time?EXPIRED_REPLY:f.reply);
+      return {...e,assistant:[base,...findings].join('\n\n')};
+    });
     return context;
   }
   function load(token:unknown,userTexts:readonly string[]):TrustedConversationContext|null {
     if(!Array.isArray(userTexts)||userTexts.length<2||!conversationHistoryDigest(userTexts))return null;
-    const time=now(),record=getRecord(token,time);
-    if(!record||record.digest!==conversationHistoryDigest(userTexts.slice(0,-1)))return null;
+    const time=now(),original=getRecord(token,time);
+    if(!original||original.digest!==conversationHistoryDigest(userTexts.slice(0,-1)))return null;
+    let record=original;
+    const head=getRecord(headToken(),time);
+    if(head&&head.digest===original.digest){
+      let successor:DurableRecord|null=head;
+      for(let depth=0;successor&&depth<9;depth++){
+        if(successor.token===original.token){record=head;break;}
+        successor=successor.findingParentToken?getRecord(successor.findingParentToken,time):null;
+        if(successor&&successor.digest!==original.digest)break;
+      }
+    }
     const context=forModel(record,time);
     issued.set(context,{token:record.token,fingerprint:fingerprint(record)});
     return context;
   }
+  function tokenFor(context:TrustedConversationContext|null|undefined):string|undefined {return context?issued.get(context)?.token:undefined;}
   function captureGeneration():string {
     const prior=persistence.get(GENERATION);
     if(typeof prior==='string'&&TOKEN.test(prior))return prior;
@@ -137,9 +158,13 @@ export function createDurableConversationContextStore(config: DurableConversatio
     if(typeof token!=='string'||!TOKEN.test(token)||persistence.get(token)!==null||signal?.aborted)return null;
     const replyUntil=Math.min(time+CONVERSATION_CONTEXT_LIMITS.ttlMs,(context.optionsObservedAt??time)+CONVERSATION_CONTEXT_LIMITS.ttlMs);
     const exchangeValidUntil=[...(previous?prior!.exchangeValidUntil:[]),replyUntil].slice(-CONVERSATION_CONTEXT_LIMITS.maxExchanges);
-    const record:DurableRecord={schemaVersion:1,token,digest,userTexts:[...input.userTexts],createdAt:time,expiresAt:time+retention,context,exchangeValidUntil};
+    const record:DurableRecord={findings:previous?(prior!.findings??[]).filter(f=>f.afterUserCount>input.userTexts.length-exchanges.length).slice(-8):[],schemaVersion:1,token,digest,userTexts:[...input.userTexts],createdAt:time,expiresAt:time+retention,context,exchangeValidUntil};
     if(size(record)>DURABLE_CONVERSATION_LIMITS.maxEntryBytes)return null;
-    const head=headToken();
+    return commitRecord(record,signal,previous?prior!.token:undefined);
+  }
+  function commitRecord(record:DurableRecord,signal?:AbortSignal,parentToken?:string,requireHead=false):string|null {
+    const time=record.createdAt,token=record.token,head=headToken();
+    if(requireHead&&head!==parentToken)return null;
     const headRecord=getRecord(head,time);
     const entries=persistence.list().filter(row=>TOKEN.test(row.id)).map(row=>({id:row.id,record:decode(row.id,row.value)}));
     const current=entries.filter((row):row is {id:string;record:DurableRecord}=>Boolean(row.record&&row.record.expiresAt>time));
@@ -147,28 +172,51 @@ export function createDurableConversationContextStore(config: DurableConversatio
     let bytes=current.reduce((sum,row)=>sum+size(row.record),0);
     const removals=entries.filter(row=>!row.record||row.record.expiresAt<=time).map(row=>row.id);
     while(current.length>=DURABLE_CONVERSATION_LIMITS.maxEntries||bytes+size(record)>DURABLE_CONVERSATION_LIMITS.maxTotalBytes) {
-      const index=current.findIndex(row=>row.id!==head);
-      if(index<0)return null;
+      const index=current.findIndex(row=>row.id!==head);if(index<0)return null;
       const [oldest]=current.splice(index,1);bytes-=size(oldest.record);removals.push(oldest.id);
     }
     if(signal?.aborted)return null;
     persistence.set(token,record);
-    if(signal?.aborted){persistence.remove(token);return null;}
-    // Immutable branches remain addressable; a late sibling cannot replace the selected head.
-    if(!headRecord||(previous&&head===prior!.token))persistence.set(HEAD,{schemaVersion:1,token} satisfies Head);
+    if(signal?.aborted||requireHead&&headToken()!==parentToken){persistence.remove(token);return null;}
+    if(!headRecord||head===parentToken)persistence.set(HEAD,{schemaVersion:1,token} satisfies Head);
     for(const id of removals)persistence.remove(id);
     return token;
+  }
+  /** Foreground activity prevents an asynchronous finding from branching an in-flight reply. */
+  function beginTurn():()=>void {
+    const generation=captureGeneration(),id=randomBytes(16).toString('hex'),time=now();
+    const active=persistence.get(ACTIVE);
+    const turns=isObject(active)&&active.generation===generation&&isObject(active.turns)?Object.fromEntries(Object.entries(active.turns).filter(([,at])=>typeof at==='number'&&time-at<300000)):{};
+    persistence.set(ACTIVE,{generation,turns:{...turns,[id]:time}});
+    return ()=>{
+      const current=persistence.get(ACTIVE);if(!isObject(current)||current.generation!==generation||!isObject(current.turns))return;
+      const next={...current.turns};delete next[id];
+      if(Object.keys(next).length)persistence.set(ACTIVE,{generation,turns:next});else persistence.remove(ACTIVE);
+    };
+  }
+  function appendFinding(input:{expectedToken:string;generation:string;reply:string;searchStatus:SaveConversationContext['searchStatus'];options:SaveConversationContext['options'];intent:SaveConversationContext['intent']},signal?:AbortSignal):string|null {
+    const time=now(),current=getRecord(input.expectedToken,time),active=persistence.get(ACTIVE);
+    if(signal?.aborted||!current||headToken()!==input.expectedToken||input.generation!==persistence.get(GENERATION)||typeof input.reply!=='string'||!input.reply.trim()||input.reply.length>16000||!STATUSES.has(input.searchStatus))return null;
+    if(isObject(active)&&active.generation===input.generation&&isObject(active.turns)&&Object.values(active.turns).some(at=>typeof at==='number'&&time-at<300000))return null;
+    const token=randomToken();if(!TOKEN.test(token)||persistence.get(token)!==null)return null;
+    const record:DurableRecord={...current,findingParentToken:current.token,token,createdAt:time,expiresAt:time+retention,
+      context:{...current.context,savedAt:time,searchStatus:input.searchStatus,options:input.searchStatus==='results'?snapshotConversationOptions(input.options,CONVERSATION_CONTEXT_LIMITS.maxOptions):[],optionsObservedAt:time,optionsQuery:snapshotConversationQuery(input.intent)},
+      findings:[...(current.findings??[]),{afterUserCount:current.userTexts.length,reply:excerpt(input.reply),createdAt:time,validUntil:time+CONVERSATION_CONTEXT_LIMITS.ttlMs}].slice(-8)};
+    if(size(record)>DURABLE_CONVERSATION_LIMITS.maxEntryBytes)return null;
+    return commitRecord(record,signal,input.expectedToken,true);
   }
   function resume(token?:unknown):ResumedConversation|null {
     const time=now();
     const selected=token===undefined?headToken():token;
     const record=getRecord(selected,time);
     if(!record)return null;
-    const stale=expiredOffers(record,time)||record.exchangeValidUntil.some(t=>t<=time);
+    const stale=expiredOffers(record,time)||record.exchangeValidUntil.some(t=>t<=time)||(record.findings??[]).some(f=>f.validUntil<=time);
+    const offset=record.userTexts.length-record.context.exchanges.length;
     const messages:ResumedConversation['messages']=[];
     for(const [index,e] of record.context.exchanges.entries()) {
       messages.push({role:'user',content:e.user});
       messages.push({role:'assistant',content:record.exchangeValidUntil[index]<=time?`Historical reply — time-sensitive prices and availability have expired and need checking again.\n${e.assistant}`:e.assistant});
+      for(const finding of record.findings??[])if(finding.afterUserCount===offset+index+1)messages.push({role:'assistant',content:finding.validUntil<=time?`Historical reply — time-sensitive prices and availability have expired and need checking again.\n${finding.reply}`:finding.reply});
     }
     return {conversationToken:record.token,messages,acceptedMessages:record.userTexts.map(content=>({role:'user',content})),savedAt:record.context.savedAt,offersExpired:stale};
   }
@@ -179,7 +227,8 @@ export function createDurableConversationContextStore(config: DurableConversatio
     }
     // Rotate before deletion so another tab's first-turn completion cannot recreate cleared history.
     persistence.set(GENERATION,randomBytes(32).toString('base64url'));
+    persistence.remove(ACTIVE);
     for(const row of persistence.list())if(TOKEN.test(row.id)||row.id===HEAD)persistence.remove(row.id);
   }
-  return Object.freeze({load,save,resume,clear,captureGeneration});
+  return Object.freeze({load,save,resume,clear,captureGeneration,beginTurn,appendFinding,tokenFor});
 }

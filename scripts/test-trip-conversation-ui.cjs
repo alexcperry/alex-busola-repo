@@ -11,7 +11,7 @@ compiled.require=name=>{
  if(name==='@/lib/chat-stream')return native('../lib/chat-stream.ts');
  if(name==='@/lib/contract')return{SANDBOX_NOTICE:'Offline test'};
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{hotel:'Hotel'},optionId:o=>o.result.supplierProductId};
- const capture={'@/components/ConversationPanel':p=>conversation=p,'@/components/VoiceAvatarPanel':p=>voice=p,'@/components/LivingTripControls':p=>controls=p,'@/components/ExecutiveDecisionView':p=>results=p,'@/components/TripWorkspacePanel':p=>tripPanel=p};
+ const capture={'@/components/ConversationPanel':p=>conversation=p,'@/components/VoiceAvatarPanel':p=>voice=p,'@/components/LivingTripControls':p=>controls=p,'@/components/TravelOptionsView':p=>results=p,'@/components/TripWorkspacePanel':p=>tripPanel=p};
  if(capture[name])return{__esModule:true,default:p=>{capture[name](p);return null;}};
  if(name.startsWith('@/components/'))return{__esModule:true,default:()=>null};
  return native(name);
@@ -27,7 +27,7 @@ globalThis.fetch=(url,init={})=>url==='/api/memory'&&!init.method?Promise.resolv
 async function mount(){const element=document.createElement('div');document.body.appendChild(element);const renderer=createRoot(element);await act(async()=>renderer.render(React.createElement(Page)));return async()=>{await act(async()=>renderer.unmount());element.remove()};}
 async function typed(text){await act(async()=>conversation.onInputChange(text));await act(async()=>conversation.onSubmit());}
 async function settle(d,value){await act(async()=>{d.resolve(value);await Promise.resolve()});}
-async function select(value){await act(async()=>document.querySelector('#tab-trip').click());await act(async()=>controls.onChange(value));await act(async()=>document.querySelector('#tab-search').click());}
+async function select(value){await act(async()=>controls.onChange(value));await act(async()=>document.querySelector('#tab-search').click());}
 function posted(init){return JSON.parse(init.body)}
 
 test('typed turn waits for initial saved-trip recovery and sends its exact accepted prefix',async()=>{
@@ -70,7 +70,7 @@ test('Reload after deleting the selected trip adopts the remaining trip and its 
   if(init.method==='POST'){posts.push(posted(init));return Promise.resolve(response(payload('B next','b-next')));}
   throw Error(url);
  };
- const close=await mount();try{await select(null);await act(async()=>document.querySelector('#tab-trip').click());await act(async()=>tripPanel.onRefresh());await act(async()=>document.querySelector('#tab-search').click());await typed('Continue remaining trip');assert.equal(posts[0].tripId,'b');assert.equal(posts[0].conversationToken,'b-token');assert.equal(posts[0].messages[0].content,'B question');}finally{await close()}
+ const close=await mount();try{await select(null);await act(async()=>tripPanel.onRefresh());await act(async()=>document.querySelector('#tab-search').click());await typed('Continue remaining trip');assert.equal(posts[0].tripId,'b');assert.equal(posts[0].conversationToken,'b-token');assert.equal(posts[0].messages[0].content,'B question');}finally{await close()}
 });
 test('a failed Reload preserves the selected trip and accepted conversation',async()=>{
  const posts=[];
@@ -81,7 +81,7 @@ test('a failed Reload preserves the selected trip and accepted conversation',asy
   if(init.method==='POST'){posts.push(posted(init));return Promise.resolve(response(payload('A next','a-next')));}
   throw Error(url);
  };
- const close=await mount();try{await act(async()=>document.querySelector('#tab-trip').click());await act(async()=>tripPanel.onRefresh());assert.equal(tripPanel.trip.tripId,'a');assert.match(tripPanel.error,/Temporary read failure/);await act(async()=>document.querySelector('#tab-search').click());await typed('Continue A');assert.equal(posts[0].tripId,'a');assert.equal(posts[0].conversationToken,'a-token');}finally{await close()}
+ const close=await mount();try{await act(async()=>tripPanel.onRefresh());assert.equal(tripPanel.trip.tripId,'a');assert.match(tripPanel.error,/Temporary read failure/);await act(async()=>document.querySelector('#tab-search').click());await typed('Continue A');assert.equal(posts[0].tripId,'a');assert.equal(posts[0].conversationToken,'a-token');}finally{await close()}
 });
 
 test.after(()=>dom.window.close());

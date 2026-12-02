@@ -27,7 +27,7 @@ const pageResolver = name => {
   if (name === '@/components/VoiceAvatarPanel') return { default: props => { voiceProps = props; return null; }, __esModule: true };
   if (name === '@/components/AdminPanel') return { default: props => { adminProps = props; return null; }, __esModule: true };
   if (name === '@/components/TripWorkspacePanel') return { default: props => { tripProps = props; return null; }, __esModule: true };
-  if (name === '@/components/ExecutiveDecisionView') return { default: props => { resultProps = props; return null; }, __esModule: true };
+  if (name === '@/components/TravelOptionsView') return { default: props => { resultProps = props; return null; }, __esModule: true };
   if (name.startsWith('@/components/')) return { default: stub, __esModule: true };
 };
 const Page = compile('src/app/page.tsx', pageResolver).default;
@@ -193,7 +193,7 @@ for (const lateFailure of [false, true]) test(`cancelled response body does not 
   await settle(body, JSON.stringify(lateFailure ? { error: 'late backend failure' } : { ...(await chatReply('late response').json()), trip: { tripId: 'stale', components: [], events: [] } })); await pending;
   assert.equal(conversation.error, null); assert.deepEqual(resultProps.options, []);
   assert.equal(conversation.messages.some(row => row.role === 'assistant'), false);
-  await act(async () => document.querySelector('#tab-trip').click()); assert.equal(tripProps.trip.tripId, 'original');
+  assert.equal(tripProps.trip.tripId, 'original');
   await act(async () => document.querySelector('#tab-admin').click());
   assert.deepEqual(adminProps.errorLog, []); assert.equal(adminProps.health.find(row => row.name === '/api/chat').status, 'unknown'); assert.equal(signal?.aborted, true);
  } finally { await close(); }

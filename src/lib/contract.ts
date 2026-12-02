@@ -112,6 +112,9 @@ export interface PlaceIntelligence {
 
 /** Spec 3.1 — traveler profile. Consent-gated (spec 5.2, 15.1). */
 export interface TravelerProfile {
+  /** Verbatim traveler disclosures used by the advisor across trips. */
+  advisorNotes?: string[];
+  clientProfile?: import('./client-profile-types').ClientProfileSnapshot;
   /** Storage revision for compare-and-swap; distinct from profile schema version. */
   storageVersion?: number;
   version: number;

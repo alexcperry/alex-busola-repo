@@ -149,7 +149,7 @@ test('actual trip API preserves revisions and rejects missing/stale versions and
 });
 test('private profiles persist per cookie with CAS, consent screening, export and erasure', async () => {
   const first = await memory.GET(req('/api/memory')), a = cookieOf(first);
-  assert.equal((await first.json()).memoryEnabled, false);
+  assert.equal((await first.json()).memoryEnabled, true);
   const second = await memory.GET(req('/api/memory')), b = cookieOf(second);
   let response = await memory.POST(req('/api/memory', a, { expectedVersion: 0, enable: true }));
   assert.equal(response.status, 200); assert.equal((await response.json()).storageVersion, 1);

@@ -155,3 +155,21 @@ test('a short endpoint pause preserves one complete spoken budget correction',as
   assert.equal(calls.length,1);assert.match(calls[0],/fifteen hundred.*Keep Copenhagen and do not search yet/);
  }finally{await close();}
 });
+
+test('a research announcement waits for the foreground answer and does not overlap it',async()=>{
+ setup();const pending=deferred(),spoken=[];turnHandler=()=>pending.promise;
+ const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init);};
+ const close=await mount();
+ try{
+  await act(async()=>hook.start());spoken.length=0;
+  await act(async()=>{hook.submit('I prefer quiet hotels');hook.announce('The sourced choices are ready.');await new Promise(r=>setTimeout(r,350));});
+  assert.equal(spoken.length,0,'research must not speak over a pending conversational answer');
+  await act(async()=>{pending.resolve({text:'Do you prefer a central neighborhood?'});await new Promise(r=>setTimeout(r,700));});
+  assert.deepEqual(spoken,['Do you prefer a central neighborhood?','The sourced choices are ready.']);
+ }finally{pending.resolve({text:'Done'});await close();}
+});
+test('Stop discards a queued research announcement',async()=>{
+ setup();const spoken=[];const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init);};
+ const close=await mount();
+ try{await act(async()=>hook.start());spoken.length=0;await act(async()=>{hook.announce('Stale findings');hook.cutOff();await new Promise(r=>setTimeout(r,400));});assert.equal(spoken.length,0);}finally{await close();}
+});
