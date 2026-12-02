@@ -236,6 +236,7 @@ async function respond(request: Request) {
         const shared=brain&&memoryScope?await brain.readSharedBrief(memoryScope,memoryOptions):null;
         const {activeClientProfileNotes,currentClientProfileSnapshot}=await import('@/lib/client-profile-repository.mjs');
         const advisorNotes=activeClientProfileNotes(profile.clientProfile);
+        if(process.env.BUSOLA_SPECIALIST_TEAM==='1')advisorNotes.push(...(await import('@/lib/travel-team-state')).teamAdvisorNotes(parsed.tripId,loadPlannerState(parsed.tripId,effectivePriorToken)?.view.brief));
         const memoryClearKey=`shared-memory-clear:${parsed.tripId??'general'}:v1`;
         const clearFloor=memoryScope?Math.max(store.getConversation<{at:number}>(memoryClearKey)?.at??0,store.getConversation<{at:number}>('shared-memory-erased-at:v1')?.at??0):0;
         let sharedMemory:import('@/lib/travel-ai-agent').AITravelMemory|null=shared?.status==='found'&&shared.memory.updatedAt>clearFloor?{brief:shared.memory.brief,notes:shared.memory.notes,plan:null,pricesReadAt:null}:null;

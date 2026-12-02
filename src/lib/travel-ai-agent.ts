@@ -130,7 +130,12 @@ function checkEstimateHonesty(prose:string,selected:readonly PlannerOffer[]){
   // such as 'estimates, we promise ...' or 'estimates offer ...'.
   const comparisonModifiers=comparison?.[1].trim().split(/[\s,]+/).filter(Boolean)??[];
   const comparisonNegates=!!comparison&&comparisonModifiers.length<=12&&comparisonModifiers.every(word=>/^(?:a|an|the|your|our|supplier|exact|confirmed|verified|final|dated|specific|requested|current|guaranteed|travel|trip|party|group|and)$/i.test(word)||/^(?:[a-z]+-)+[a-z]*$/i.test(word));
-  const unresolved=/^\s*(?:for\s+(?:(?!\b(?:is|are|was|were|has|have|will|guaranteed|confirmed|verified|so|but)\b)[^.!?;\n]){0,70}?)?\s*(?:still\s+)?(?:needs?|requires?|awaits?)\s+(?:checking|confirming|verification|confirmation|to\s+be\s+(?:checked|confirmed|verified))\b/i.test(after);
+  // A coordinated subject remains one uncertainty disclaimer: e.g. exact-date
+  // availability AND party pricing still need confirmation. Never consume an
+  // intervening assertion such as 'is confirmed'.
+  const unresolvedTail=after.replace(/^\s+and\s+(?:(?!\b(?:is|are|was|were|has|have|will|guaranteed|confirmed|verified|so|but|need|needs|require|requires|await|awaits|still)\b)[\p{L}-]+\s+){1,8}/iu,' ');
+  const pendingCheck=/^\s+(?:(?:is|are)\s+)?(?:still\s+)?to\s+be\s+(?:checked|confirmed|verified)\b/i.test(unresolvedTail);
+  const unresolved=pendingCheck||/^\s*(?:for\s+(?:(?!\b(?:is|are|was|were|has|have|will|guaranteed|confirmed|verified|so|but)\b)[^.!?;\n]){0,70}?)?\s*(?:still\s+)?(?:needs?|requires?|awaits?)\s+(?:checking|confirming|verification|confirmation|to\s+be\s+(?:checked|confirmed|verified))\b/i.test(unresolvedTail);
   const negated=comparisonNegates||unresolved||/\b(?:not|never|no|without|unverified|unconfirmed|cannot be|can't be|aren't|isn't|rather than|instead of|as opposed to|until)\s+(?:(?:a|an|the)\s+)?(?:(?:confirmed|verified|exact-date|date-matched)\s+)?$/i.test(before)||/\b(?:not|never|no|without|unverified|unconfirmed|cannot|can't|aren't|isn't)\b/i.test(claim[0])||/\b(?:rather than|instead of)\s+(?:(?:a|an|the|supplier|date-specific|exact-date)\s+)?(?:confirmed|verified|exact)\b/i.test(claim[0])||/^\s+(?:(?:are|is)\s+)?(?:not|unavailable|unverified|unconfirmed|aren't|isn't)\b/i.test(after);
   if(!negated)throw new TravelAIError('model_evidence_invalid','The selected sources contain advertised or unmatched prices. Rewrite this unsupported claim as a published-price estimate, not an exact-date or confirmed quote: '+JSON.stringify(clause.trim().slice(0,240)));
  }
@@ -481,7 +486,7 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
   outputContract.required=(outputContract.required as string[]).filter(key=>key!=='offerIds'&&key!=='optionalUpgrade');
   modelMessages[0].content+='\nThis is a narrative-only correction. Product choices in fixedSelections are already selected: do not choose or change products. Describe only their actual sourcedMode and retain the dates. Omit offerIds from the output; the server retains those exact prior AI choices.';
  }
- const r=await modelCall(input.runModel,modelMessages,input.signal,input.compactRequest?3000:2400,outputContract);
+ const r=await modelCall(input.runModel,modelMessages,input.signal,input.compactRequest?3000:2400,outputContract,'low');
  try {
  const v=input.fixedOfferIds?{...r.value,offerIds:structuredClone(input.fixedOfferIds),optionalUpgrade:input.fixedOptionalUpgrade??null}:r.value;if(!object(v.offerIds)||Object.keys(v.offerIds).some(k=>!(slots.length?slots.some(s=>s.id===k):kinds.includes(k as PlannerKind)))||Object.values(v.offerIds).some(x=>x!==null&&!text(x,200))||!Array.isArray(v.days)||v.days.length>366||v.days.some(d=>!object(d)||!date(d.date)||!text(d.description,1800)||(d.offerIds!==undefined&&!array(d.offerIds,12))))throw new TravelAIError('model_output_invalid','The AI did not supply a usable sourced itinerary selection.');
  if(v.optionalUpgrade!==undefined&&v.optionalUpgrade!==null&&(!object(v.optionalUpgrade)||!text(v.optionalUpgrade.offerId,200)||!text(v.optionalUpgrade.reason,1500)))throw new TravelAIError('model_output_invalid','The optional recommendation lacks a real candidate or benefit.');

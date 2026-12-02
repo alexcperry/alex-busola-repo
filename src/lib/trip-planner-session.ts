@@ -11,12 +11,14 @@ import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelRepl
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
 import type {PlannerBrief,PlannerOffer} from './trip-planner-types';
+import {runSpecialistTeam as defaultRunSpecialistTeam,type SpecialistTeamInput,type SpecialistTeamResult} from './travel-specialist-team';
+import type {TravelTeamUpdate} from './travel-team-types';
 
 export interface PlannerView {
  brief:PlannerBrief;plan:TripPlan|null;pricesReadAt:number|null;reused:boolean;preferences:string[];elapsedMs:number;
  researchPending?:boolean;sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
 }
-export interface PlannerState {delegatedDecision?:TravelDecision;briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
+export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[];findings:import('./travel-team-types').SpecialistFinding[];at:number};delegatedDecision?:TravelDecision;briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
@@ -73,6 +75,13 @@ export async function plannerTurn(input:{
  userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
  advisorNotes?:string[];assistantPersona?:'Busola'|'Cammy Busola Travel Agent';channelPurpose?:string;acceptedPreferences?:PreferenceSet|null;sharedMemory?:AITravelMemory|null;sharedMemoryUpdatedAt?:number;sharedMemoryVersion?:string;turnAt?:number;onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
+ /** Staging-only: background specialist collaboration. Enabled only when
+  *  BUSOLA_SPECIALIST_TEAM=1; callback receives job-scoped monotonic updates. */
+ onTeamUpdate?:(update:TravelTeamUpdate)=>void;
+ /** Yield before expensive coordination so the route can adopt a newly committed brief. */
+ beforeRecommendation?:()=>Promise<void>;
+ /** Hermetic test seam. Falls back to the real four-role specialist team. */
+ runSpecialistTeam?:(input:SpecialistTeamInput)=>Promise<SpecialistTeamResult>;
 }){
  const start=performance.now(),messages=input.messages??input.userTexts.map(content=>({role:'user' as const,content}));
  let old=input.savedState!==undefined?input.savedState:loadPlannerState(input.tripId,input.priorToken);
@@ -151,7 +160,8 @@ export async function plannerTurn(input:{
   const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
   return offer.amount===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
  }).slice(0,2));
- const checkpoint=()=>input.onCheckpoint?.({delegatedDecision:input.resumeResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:traces?.slice(0,120),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
+ let teamAssessment=old?.teamAssessment;
+ const checkpoint=()=>input.onCheckpoint?.({teamAssessment,delegatedDecision:input.resumeResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:traces?.slice(0,120),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();
  let reply=decision.reply,provider=decision.provider;
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';
@@ -194,6 +204,30 @@ export async function plannerTurn(input:{
   input.onProgress?.('building_itinerary');
   let feedback:unknown=null,selected:AISelectedPlan|null=(!resume&&cached&&old) ? retainAISelectedPlan({previousBrief:old.view.brief,brief,previousPlan:previousPlan??null,offers,keepOfferIds:decision.keepOfferIds,reply:decision.reply,reason:decision.reason,pricesReadAt,now:Date.now(),priceLifetime}) : null;
   if(selected)console.info(JSON.stringify({event:'busola_ai_plan_retained',requestId:input.requestId,selectedCount:selected.lines.length}));
+  // Staging-only: real four-role specialist collaboration. A cached budget-only
+  // replan that retains its prior AI selection never needs the team again, and
+  // a turn with no offers at all produces no model calls (failure isolated).
+  let teamNotes:string[]=[];
+  const evidenceKey=JSON.stringify(offers.map(o=>[o.id,o.amount,o.currency,o.basis,o.observedAt]));
+  if(teamAssessment?.evidenceKey===evidenceKey&&Date.now()-teamAssessment.at<priceLifetime){
+   teamNotes=['Previous specialist comparisons over these same current source records follow. Reconcile every preference, protected experience and total against the LATEST brief and budget; these are advice, not final selections.',...teamAssessment.notes];
+   input.onTeamUpdate?.({jobId:input.requestId,sequence:1,at:Date.now(),stage:'coordinating',brief,sourcedOptions:availablePrices(),specialists:teamAssessment.findings.map(f=>({...f,summary:'Reusing the previous specialist comparison of these same current source records.'}))});
+  }
+  if(!selected && !teamNotes.length && offers.length && process.env.BUSOLA_SPECIALIST_TEAM==='1'){
+   try {
+    const team=await (input.runSpecialistTeam??defaultRunSpecialistTeam)({
+     jobId:input.requestId,brief,offers,sourcedOptions:availablePrices(),
+     signal:input.signal,runModel:input.runModel,onUpdate:input.onTeamUpdate,
+    });
+    teamNotes=team.coordinatorNotes;teamAssessment={evidenceKey,notes:teamNotes,findings:team.findings,at:Date.now()};checkpoint();
+   } catch(error){
+    input.signal.throwIfAborted();
+    // A team failure never cancels the coordinator. Proceed with the
+    // existing recommendTravelPlan retry loop over the same evidence.
+    console.warn(JSON.stringify({event:'busola_specialist_team_failed',requestId:input.requestId,message:(error as Error)?.message?.slice(0,240)??'unknown'}));
+   }
+  }
+  await input.beforeRecommendation?.();
   let retriedMissingRoute=false, retriedIncompleteReply=false, correctedSelection=false;
   let fixedOfferIds:import('./ai-plan-selection').AIPlanSelection['offerIds']|undefined;
   let fixedOptionalUpgrade:import('./ai-plan-selection').AIPlanSelection['optionalUpgrade'];
@@ -205,7 +239,7 @@ export async function plannerTurn(input:{
   for(let attempt=0;!selected&&attempt<3;attempt++){
    const attemptStart=performance.now();
    try {
-    const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:decision.notes,offers,previousPlan,previousBudget:operationBudgetBefore,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots),fixedOfferIds,fixedOptionalUpgrade});
+    const recommendation=await recommendTravelPlan({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,brief,notes:[...teamNotes,...decision.notes],offers,previousPlan,previousBudget:operationBudgetBefore,keepOfferIds:decision.keepOfferIds,signal:input.signal,runModel:input.runModel,validationFeedback:feedback,recoverPriceCopy:hasDatedSlots||correctedSelection||retriedMissingRoute,compactRequest:retriedMissingRoute||(!input.runModel&&hasDatedSlots),fixedOfferIds,fixedOptionalUpgrade});
     provider=recommendation.provider;
     const checked=validateAIPlanSelection({brief,offers,selection:recommendation.selection,previousPlan,protectedOfferIds:decision.keepOfferIds.length?decision.keepOfferIds:undefined});
     if(checked.ok){await recommendation.reportQuality?.(true);selected=checked.plan;break;}
@@ -271,10 +305,10 @@ export async function plannerTurn(input:{
   if(plan.optionalUpgrade){plan.optionalUpgrade.text=renderTravelReply(plan.optionalUpgrade.text,plan,brief,operationBudgetBefore);plan.optionalUpgrade.benefit=renderTravelReply(plan.optionalUpgrade.benefit,plan,brief,operationBudgetBefore);}
  }
  const elapsedMs=Math.round(performance.now()-start);
- const view:PlannerView={researchPending:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore)}};
+ const view:PlannerView={researchPending:decision.researchAllowed===false?false:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore)}};
  const categoryFor={flight:'flight',stay:'hotel',transfer:'transfer',activity:'activity'} as const;
  const activeAgents=decision.action==='search'||decision.action==='revise'?(Object.keys(categoryFor) as (keyof typeof categoryFor)[]).filter(k=>offers.some(o=>o.kind===k)).map(k=>({category:categoryFor[k],label:({flight:'Flights',stay:'Hotels',transfer:'Airport transport',activity:'Experiences'})[k]+' · public sources',mode:'live' as const,elapsedMs:sourceMs,resultCount:offers.filter(o=>o.kind===k&&o.amount!==null).length})):[];
  // Legacy intent is display metadata only; it never controls this conversation.
  const response:OrchestratorResponse={requestId:input.requestId,intent:parseIntentFromMessages(messages),turnPurpose:decision.action==='ask'?'clarification':status==='not_run'?'help':'search',searchStatus:status,activeAgents,options:[],byCategory:{},reply,spokenReply:reply,clarifyingQuestions:decision.action==='ask'?[reply]:[],trip:null,memoryUsed:decision.notes,dataModeSummary:{live:offers.length,mock:0},timing:{totalMs:elapsedMs,phases:{publicSourcesMs:sourceMs,modelMs:modelCallMs}},sandbox:true,transactions:'disabled',planner:view};
- return {profileFacts:decision.profileFacts??[],response,state:{delegatedDecision:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:traces??old?.sourceTrace,briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:plan?null:previousPlan,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces};
+ return {profileFacts:decision.profileFacts??[],response,state:{teamAssessment,delegatedDecision:decision.researchAllowed===false?undefined:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:traces??old?.sourceTrace,briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:plan?null:previousPlan,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces};
 }

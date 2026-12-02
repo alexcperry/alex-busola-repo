@@ -1,11 +1,13 @@
+import type {TravelTeamUpdate} from './travel-team-types';
 /** SSE transports actual progress and the final JSON response; comments only keep the connection open. */
 const LIMIT=1_000_000;
 const validStage=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=64&&!/[^\x20-\x7e]/.test(v);
 const object=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+const validTeam=(v:unknown):v is TravelTeamUpdate=>object(v)&&typeof v.jobId==='string'&&v.jobId.length<=100&&Number.isSafeInteger(v.sequence)&&Number(v.sequence)>0&&Number.isFinite(v.at)&&['researching','coordinating','complete'].includes(String(v.stage))&&object(v.brief)&&Array.isArray(v.specialists)&&v.specialists.length<=4&&v.specialists.every(s=>object(s)&&['flight','stay','transfer','activity'].includes(String(s.specialist))&&['queued','researching','reasoning','complete','failed'].includes(String(s.status))&&typeof s.summary==='string'&&Array.isArray(s.offerIds)&&Array.isArray(s.cautions))&&Array.isArray(v.sourcedOptions)&&v.sourcedOptions.length<=30;
 class ChatStreamError extends Error {}
 const unavailable={error:'The chat service is temporarily unavailable. Please try again.'};
 
-export function createChatEventStream(requestSignal:AbortSignal,work:(signal:AbortSignal,emitProgress:(stage:string)=>void)=>Promise<Response>):Response {
+export function createChatEventStream(requestSignal:AbortSignal,work:(signal:AbortSignal,emitProgress:(stage:string)=>void,emitTeam:(update:TravelTeamUpdate)=>void)=>Promise<Response>):Response {
  const encoder=new TextEncoder(),active=new AbortController();
  let controller:ReadableStreamDefaultController<Uint8Array>,closed=false,timer:ReturnType<typeof setInterval>|undefined;
  const finish=(reason?:unknown,error=false)=>{
@@ -32,7 +34,7 @@ export function createChatEventStream(requestSignal:AbortSignal,work:(signal:Abo
    void Promise.resolve().then(async()=>{
     if(closed||active.signal.aborted)return;
     try{
-     const final=await work(active.signal,stage=>{if(validStage(stage))send('progress',{stage});});
+     const final=await work(active.signal,stage=>{if(validStage(stage))send('progress',{stage});},update=>{if(validTeam(update))send('team',update);});
      if(closed||active.signal.aborted)return;
      const raw=await final.text();
      if(closed||active.signal.aborted)return;
@@ -49,7 +51,7 @@ export function createChatEventStream(requestSignal:AbortSignal,work:(signal:Abo
  return new Response(stream,{headers:{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'}});
 }
 
-export async function readChatEventStream(response:Response,{signal,onProgress}:{signal?:AbortSignal;onProgress?:(stage:string)=>void}={}):Promise<unknown> {
+export async function readChatEventStream(response:Response,{signal,onProgress,onTeamUpdate}:{signal?:AbortSignal;onProgress?:(stage:string)=>void;onTeamUpdate?:(update:TravelTeamUpdate)=>void}={}):Promise<unknown> {
  const errorFor=(body:unknown,status:number)=>new ChatStreamError(object(body)&&typeof body.error==='string'?body.error.slice(0,500):`The chat request failed (${status}). Please try again.`);
  signal?.throwIfAborted();
  // Existing JSON responses remain JSON; a broken SSE response never falls through here.
@@ -68,6 +70,7 @@ export async function readChatEventStream(response:Response,{signal,onProgress}:
   let value:unknown;try{value=JSON.parse(data.join('\n'));}catch{throw invalid();}
   if(event==='started'){if(!object(value))throw invalid();}
   else if(event==='progress'){if(!object(value)||!validStage(value.stage))throw invalid();onProgress?.(value.stage);}
+  else if(event==='team'){if(!validTeam(value))throw invalid();onTeamUpdate?.(value);}
   else if(event==='result'){
    if(!object(value)||!Number.isInteger(value.status)||Number(value.status)<100||Number(value.status)>599||!Object.prototype.hasOwnProperty.call(value,'body'))throw invalid();
    results++;result=value.body;resultStatus=Number(value.status);

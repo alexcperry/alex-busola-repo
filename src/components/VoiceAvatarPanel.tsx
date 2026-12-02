@@ -17,6 +17,8 @@ export interface VoiceAvatarPanelProps {
   onVoiceStop?: () => void;
   /** Mirrors the live interim transcript to the caller. */
   onInterim?: (text: string) => void;
+  /** Whether an optional research milestone may be offered without interrupting speech. */
+  onEngagementReadyChange?: (ready:boolean) => void;
   /** Server session ceiling. The sandbox renderer token expires at thirty minutes. */
   sessionLimitMs?: number;
   /** Idle ceiling the hook enforces between turns. */
@@ -60,6 +62,7 @@ export default function VoiceAvatarPanel({
   greeting,
   onVoiceStop,
   onInterim,
+  onEngagementReadyChange,
   sessionLimitMs = 1800000,
   idleLimitMs = 1800000,
 }: VoiceAvatarPanelProps) {
@@ -195,8 +198,12 @@ export default function VoiceAvatarPanel({
   }, []);
 
   useEffect(() => {
-    if (voice.interim) onInterim?.(voice.interim);
+    onInterim?.(voice.interim);
   }, [voice.interim, onInterim]);
+
+  useEffect(()=>{
+    onEngagementReadyChange?.(!voice.active||voice.phase==='listening'&&!voice.interim.trim());
+  },[voice.active,voice.phase,voice.interim,onEngagementReadyChange]);
 
   useEffect(() => {
     if (voice.active && startedAt.current === null) {

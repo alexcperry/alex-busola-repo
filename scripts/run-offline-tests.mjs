@@ -51,6 +51,12 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-client-profile-repository.mjs',
   'scripts/test-noise-input-client.cjs',
   'scripts/test-noise-input-broker.mjs',
+  'scripts/test-team-research-route.mjs',
+  'scripts/test-team-advisor.mjs',
+  'scripts/test-travel-specialist-team.mjs',
+  'scripts/test-voice-engagement-ready.cjs',
+  'scripts/test-travel-team-panel.cjs',
+  'scripts/test-travel-team-ui.cjs',
   'scripts/test-trip-details-panel.cjs',
   'scripts/test-destination-context.cjs',
 ]);

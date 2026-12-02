@@ -194,6 +194,10 @@ export function createDurableConversationContextStore(config: DurableConversatio
       if(Object.keys(next).length)persistence.set(ACTIVE,{generation,turns:next});else persistence.remove(ACTIVE);
     };
   }
+  function hasActiveTurn():boolean {
+    const active=persistence.get(ACTIVE),generation=captureGeneration(),time=now();
+    return isObject(active)&&active.generation===generation&&isObject(active.turns)&&Object.values(active.turns).some(at=>typeof at==='number'&&time-at<300000);
+  }
   function appendFinding(input:{expectedToken:string;generation:string;reply:string;searchStatus:SaveConversationContext['searchStatus'];options:SaveConversationContext['options'];intent:SaveConversationContext['intent']},signal?:AbortSignal):string|null {
     const time=now(),current=getRecord(input.expectedToken,time),active=persistence.get(ACTIVE);
     if(signal?.aborted||!current||headToken()!==input.expectedToken||input.generation!==persistence.get(GENERATION)||typeof input.reply!=='string'||!input.reply.trim()||input.reply.length>16000||!STATUSES.has(input.searchStatus))return null;
@@ -230,5 +234,5 @@ export function createDurableConversationContextStore(config: DurableConversatio
     persistence.remove(ACTIVE);
     for(const row of persistence.list())if(TOKEN.test(row.id)||row.id===HEAD)persistence.remove(row.id);
   }
-  return Object.freeze({load,save,resume,clear,captureGeneration,beginTurn,appendFinding,tokenFor});
+  return Object.freeze({load,save,resume,clear,captureGeneration,beginTurn,hasActiveTurn,appendFinding,tokenFor});
 }

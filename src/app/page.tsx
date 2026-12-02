@@ -19,6 +19,9 @@ import AgentStrip, { type PendingAgent } from '@/components/AgentStrip';
 import AlertsCenter, { type MonitorDraft } from '@/components/AlertsCenter';
 import CompareDrawer from '@/components/CompareDrawer';
 import TripPlannerPanel from '@/components/TripPlannerPanel';
+import TravelTeamPanel, {travelTeamScope} from '@/components/TravelTeamPanel';
+import type {TravelTeamUpdate} from '@/lib/travel-team-types';
+import type {PlannerBrief} from '@/lib/trip-planner-types';
 import type {PlannerView} from '@/lib/trip-planner-session';
 import ConversationPanel, { type ChatMessage } from '@/components/ConversationPanel';
 import TravelOptionsView from '@/components/TravelOptionsView';
@@ -33,6 +36,8 @@ import CammyDemoChannels from '@/components/CammyDemoChannels';
 import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
 
 type TabKey = 'search' | 'alerts' | 'admin';
+type ResearchOwner={controller:AbortController;scope?:string;jobId?:string;sequence:number};
+type ResearchCompletion={owner:ResearchOwner;startingToken:string;data:OrchestratorResponse&{basisToken?:string}};
 
 const PUBLIC_PREVIEW = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1';
 const PUBLIC_VOICE = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE === '1';
@@ -134,6 +139,15 @@ export default function Page() {
   const [researchStage,setResearchStage]=useState<string|null>(null);
   const [researchError,setResearchError]=useState<string|null>(null);
   const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string}|null>(null);
+  const [travelTeam,setTravelTeam]=useState<TravelTeamUpdate|null>(null);
+  const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
+  const engagementReady=useRef(true);
+  const advisorRequest=useRef<{controller:AbortController;scope?:string;jobId:string}|null>(null);
+  const advisorAttempts=useRef(new Set<string>());
+  const currentTeam=useRef<TravelTeamUpdate|null>(null);currentTeam.current=travelTeam;
+  const teamRequest=useRef<ResearchOwner|null>(null);
+  const pendingResearchCompletion=useRef<ResearchCompletion|null>(null);
+  const currentBrief=useRef<PlannerBrief|null>(null);currentBrief.current=plannerView?.brief??null;
   const lastRequestRef = useRef<string>('');
   const conversationRevision = useRef(0);
   const conversationScope = useRef<string | undefined>(undefined);
@@ -145,6 +159,31 @@ export default function Page() {
   const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice' } | null>(null);
 
   const publishMessages = useCallback((next: ChatMessage[]) => { visibleConversation.current = next; setMessages(next); }, []);
+
+  // A server-committed result may reach the browser while the foreground's
+  // response is still arriving. Retain it until that foreground adopts its
+  // token; never drop success merely because the local request is finishing.
+  const reconcileResearchCompletion=useCallback(()=>{
+    const pending=pendingResearchCompletion.current;
+    if(!pending)return 'none' as const;
+    const {owner,data,startingToken}=pending;
+    if(owner.controller.signal.aborted||teamRequest.current!==owner||conversationScope.current!==owner.scope){pendingResearchCompletion.current=null;return 'discarded' as const;}
+    if(chatRequest.current)return 'waiting' as const;
+    pendingResearchCompletion.current=null;
+    const basis=data.basisToken??startingToken;
+    if(acceptedConversation.current.token!==basis)return 'discarded' as const;
+    acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:startingToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+    setResponse(data);setPlannerView(data.planner??null);
+    publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+    setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+    return 'applied' as const;
+  },[publishMessages]);
+  useEffect(()=>{if(!chatLoading)reconcileResearchCompletion();},[chatLoading,reconcileResearchCompletion]);
+
+
+  const cancelAdvisor=useCallback(()=>{advisorRequest.current?.controller.abort();advisorRequest.current=null;},[]);
+  const handleEngagementReady=useCallback((ready:boolean)=>{engagementReady.current=ready;setVoiceEngagementReady(ready);if(!ready)cancelAdvisor();},[cancelAdvisor]);
+  useEffect(()=>()=>cancelAdvisor(),[cancelAdvisor]);
 
   const cancelChat = useCallback((voiceOnly = false) => {
     const pending = chatRequest.current;
@@ -188,7 +227,7 @@ export default function Page() {
    * reaches the operator as text rather than as a blank panel.
    */
   const call = useCallback(
-    async <T,>(endpoint: string, init?: RequestInit): Promise<T> => {
+    async <T,>(endpoint: string, init?: RequestInit, events?:{onTeamUpdate?:(update:TravelTeamUpdate)=>void}): Promise<T> => {
       const started = performance.now();
       try {
         const res = await fetch(endpoint, {
@@ -197,7 +236,7 @@ export default function Page() {
         });
         if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
         if (res.headers.get('content-type')?.includes('text/event-stream')) {
-          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onProgress:stage=>{
+          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onTeamUpdate:events?.onTeamUpdate,onProgress:stage=>{
             const labels:Record<string,string>={understanding_request:'Understanding your trip and preferences',searching_sources:'Finding and checking real public prices',building_itinerary:'Putting your itinerary and budget together',answering:'Preparing your reply'};
             if(endpoint==='/api/chat'&&labels[stage])setStatusLine(labels[stage]);
             if(endpoint==='/api/research'&&labels[stage])setResearchStage(labels[stage]);
@@ -354,7 +393,7 @@ export default function Page() {
 
   const chooseTrip = useCallback((next: TripWorkspace | null) => {
     if (!next || next.tripId !== conversationScope.current) {
-      researchRequest.current?.abort();researchAttempt.current=undefined;setResearchAnnouncement(null);
+      cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchAnnouncement(null);
       cancelChat(); conversationRevision.current += 1;
       conversationScope.current = next?.tripId;
       conversationTransition.current = null;
@@ -364,7 +403,7 @@ export default function Page() {
       else conversationRecovery.current = { promise: Promise.resolve(), failed: false };
     }
     setTrip(next);
-  }, [cancelChat, loadConversation, publishMessages]);
+  }, [cancelAdvisor, cancelChat, loadConversation, publishMessages]);
 
   /* ------------------------------- chat flow ------------------------------- */
 
@@ -383,7 +422,7 @@ export default function Page() {
 
   const runChat = useCallback(
     async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
-      cancelChat();
+      cancelAdvisor();cancelChat();
       const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const };
       chatRequest.current = pending;
       lastRequestRef.current = text;
@@ -441,32 +480,66 @@ export default function Page() {
         if (chatRequest.current === pending) {
           chatRequest.current = null;
           setChatLoading(false);
+          reconcileResearchCompletion();
         }
       }
     },
-    [call, cancelChat, loadConversation, loadProfile, publishMessages],
+    [call, cancelAdvisor, cancelChat, loadConversation, loadProfile, publishMessages,reconcileResearchCompletion],
   );
 
   // Background research owns a separate request; a new traveler turn must not
   // cancel it or lock the microphone/input while public sources are being read.
   useEffect(() => {
+    if(pendingResearchCompletion.current&&reconcileResearchCompletion()!=='discarded')return;
     const token=acceptedConversation.current.token;
     if(chatLoading||!plannerView?.researchPending||!token||researchRequest.current||researchAttempt.current===token)return;
     const controller=new AbortController(),scope=conversationScope.current;
-    researchRequest.current=controller;researchAttempt.current=token;setResearchError(null);setResearchStage('Research delegated to the travel team');
+    researchRequest.current=controller;researchAttempt.current=token;setResearchError(null);setTravelTeam(null);setResearchStage('Research delegated to the travel team');
+    const ownedTeam={controller,scope,sequence:0,jobId:undefined as string|undefined};teamRequest.current=ownedTeam;pendingResearchCompletion.current=null;
     void call<OrchestratorResponse>('/api/research',{method:'POST',signal:controller.signal,
-      body:JSON.stringify({conversationToken:token,...(scope?{tripId:scope}:{})})}).then(data=>{
-      if(controller.signal.aborted||chatRequest.current||conversationScope.current!==scope||acceptedConversation.current.token!==token)return;
-      acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:token,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
-      setResponse(data);setPlannerView(data.planner??null);
-      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
-      setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+      body:JSON.stringify({conversationToken:token,...(scope?{tripId:scope}:{})})},{onTeamUpdate:update=>{
+      if(controller.signal.aborted||researchRequest.current!==controller||teamRequest.current!==ownedTeam||conversationScope.current!==scope)return;
+      if(ownedTeam.jobId&&ownedTeam.jobId!==update.jobId||update.sequence<=ownedTeam.sequence)return;
+      if(currentBrief.current&&travelTeamScope(currentBrief.current)!==travelTeamScope(update.brief))return;
+      ownedTeam.jobId=update.jobId;ownedTeam.sequence=update.sequence;setTravelTeam(update);
+    }}).then(data=>{
+      if(controller.signal.aborted||conversationScope.current!==scope||teamRequest.current!==ownedTeam)return;
+      pendingResearchCompletion.current={owner:ownedTeam,startingToken:token,data};
+      reconcileResearchCompletion();
     }).catch(error=>{
       if(!controller.signal.aborted&&conversationScope.current===scope&&acceptedConversation.current.token===token)
         setResearchError(error instanceof Error?error.message:'Research could not finish. Your conversation is preserved.');
     }).finally(()=>{if(researchRequest.current===controller){researchRequest.current=null;setResearchStage(null);setResearchTick(t=>t+1);}});
-  },[chatLoading,plannerView,researchTick,call,publishMessages]);
-  useEffect(()=>()=>{researchRequest.current?.abort();},[]);
+  },[chatLoading,plannerView,researchTick,call,publishMessages,reconcileResearchCompletion]);
+  useEffect(()=>()=>{pendingResearchCompletion.current=null;researchRequest.current?.abort();},[]);
+  useEffect(()=>{if(travelTeam&&plannerView?.brief&&travelTeamScope(travelTeam.brief)!==travelTeamScope(plannerView.brief))setTravelTeam(null);},[travelTeam,plannerView?.brief]);
+
+  // A real specialist milestone may invite ONE useful, model-written check-in.
+  // No timer creates chatter and no synthetic traveler message is submitted.
+  useEffect(()=>{
+    if(chatLoading||!voiceEngagementReady||voiceInterim?.trim()||input.trim()||travelTeam?.stage!=='researching'){
+      cancelAdvisor();return;
+    }
+    if(!researchRequest.current||!travelTeam.specialists.some(agent=>agent.status==='complete'&&agent.offerIds.length>0))return;
+    if(currentBrief.current&&travelTeamScope(currentBrief.current)!==travelTeamScope(travelTeam.brief))return;
+    const last=acceptedConversation.current.messages.at(-1);
+    if(last?.role==='assistant'&&/[?？]/.test(last.content))return;
+    const token=acceptedConversation.current.token,scope=conversationScope.current;
+    if(!token||advisorRequest.current||advisorAttempts.current.has(travelTeam.jobId))return;
+    const owned={controller:new AbortController(),scope,jobId:travelTeam.jobId};
+    advisorAttempts.current.add(owned.jobId);advisorRequest.current=owned;
+    void call<{status:'waiting'|'superseded'|'published';basisToken?:string;conversationToken?:string;reply?:string;requestId?:string}>('/api/advisor',{
+      method:'POST',signal:owned.controller.signal,body:JSON.stringify({conversationToken:token,jobId:owned.jobId,...(scope?{tripId:scope}:{})}),
+    }).then(data=>{
+      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||chatRequest.current||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||currentTeam.current.stage!=='researching')return;
+      if(data.status!=='published'||typeof data.basisToken!=='string'||acceptedConversation.current.token!==data.basisToken||typeof data.conversationToken!=='string'||!data.conversationToken||typeof data.reply!=='string'||!data.reply.trim())return;
+      acceptedConversation.current={token:data.conversationToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+      setResearchAnnouncement({id:data.requestId||owned.jobId+'-advisor',text:data.reply});
+    }).catch(()=>{/* Optional check-in failure never interrupts the traveler or retries automatically. */})
+      .finally(()=>{if(advisorRequest.current===owned)advisorRequest.current=null;});
+  },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,call,cancelAdvisor,publishMessages]);
+
 
   const submitTyped = useCallback(() => {
     const text = input.trim();
@@ -493,14 +566,14 @@ export default function Page() {
   );
 
   const handleVoiceStop = useCallback(() => {
-    researchRequest.current?.abort();setResearchAnnouncement(null);
+    cancelAdvisor();setResearchAnnouncement(null);
     setVoiceInterim(null);
     if (cancelChat(true)) {
       setChatLoading(false);
       setChatError(null);
       setStatusLine(null);
     }
-  }, [cancelChat]);
+  }, [cancelAdvisor,cancelChat]);
 
   /* ------------------------------- trip flow ------------------------------- */
 
@@ -897,6 +970,7 @@ export default function Page() {
                 onRetry={lastRequestRef.current || plannerView?.canResumeItinerary ? retryLast : undefined}
                 canResumeItinerary={(plannerView?.canResumeItinerary||Boolean(plannerView?.researchPending&&researchError))&&!chatLoading}
                 onClear={() => {
+                  cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchRequest.current=null;researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchStage(null);setResearchAnnouncement(null);
                   cancelChat();
                   conversationRevision.current += 1;
                   setPlannerView(null);
@@ -918,6 +992,7 @@ export default function Page() {
                 voiceInterim={voiceInterim}
               />
 
+              {travelTeam&&(!plannerView||travelTeamScope(travelTeam.brief)===travelTeamScope(plannerView.brief))&&<TravelTeamPanel update={travelTeam} showOptions={!plannerView?.plan?.complete}/> }
               {plannerView && <TripPlannerPanel view={plannerView} />}
               <ConciergeSuggestions guidance={response?.conciergeGuidance} busy={chatLoading} onExplore={text => { setTab('search'); void runChat(text).catch(() => undefined); }} />
 
@@ -968,6 +1043,7 @@ export default function Page() {
                   greeting="Busola sandbox is listening. Describe the trip you have in mind."
                   onVoiceStop={handleVoiceStop}
                   onInterim={setVoiceInterim}
+                  onEngagementReadyChange={handleEngagementReady}
                 />
               )}
 

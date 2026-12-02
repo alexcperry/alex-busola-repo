@@ -620,7 +620,7 @@ test('compact live consultation reduces model output budget while preserving bud
 test('foreground compact policy does not reduce the background itinerary model budget or pricing validation',async()=>{
  let opts;
  const result=await recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:async(_m,_s,o)=>{opts=o;return model(selection)();}});
- assert.equal(opts.maxTokens,2400);assert.ok(result.selection.days.length>=4);
+ assert.equal(opts.maxTokens,2400);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);assert.ok(result.selection.days.length>=4);
  await assert.rejects(recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),runModel:model({...selection,reply:'These are guaranteed live prices with confirmed availability.'})}),e=>e.code==='model_evidence_invalid');
 });
 
@@ -647,5 +647,15 @@ test('a budget amount without a new currency inherits the saved currency rather 
  for(const currency of [null,'JPY']){
   const result=await decideTravelTurn({messages:[msg('Set the budget to 900.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',budgetChange:{kind:'set',amount:900,currency,evidence:0},briefPatch:{},notes:[],profileFacts:[],reply:'I understand your budget.',reason:'Apply the traveler’s new amount.',keepOfferIds:[]})});
   assert.equal(result.brief.budget,900);assert.equal(result.brief.currency,'EUR');
+ }
+});
+
+test('coordinated availability and party-pricing uncertainty is not a confirmation claim',async()=>{
+ for(const reply of ['These are published estimates; exact-date availability and party pricing still need confirmation.','Exact-date availability and room prices require checking with the supplier.','The tour anchors relaxed café mornings and street-photography walks, with exact-date availability still to be checked.']){
+  const r=await recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})});
+  assert.equal(r.selection.reply,reply);
+ }
+ for(const reply of ['Exact-date availability is confirmed and party pricing still needs confirmation.','Exact-date availability and party pricing are confirmed.']){
+  await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_evidence_invalid');
  }
 });

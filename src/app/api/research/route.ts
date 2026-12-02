@@ -13,6 +13,7 @@ const json=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{'C
 export async function POST(request:Request){
  if(!sandboxEnabled(process.env)||process.env.BUSOLA_CONCURRENT_ADVISOR!=='1')return json({error:'Concurrent advisor is not enabled.'},404);
  if(!allowedOrigin(request.headers.get('origin'),process.env))return json({error:'Cross-origin request blocked.'},403);
+ if(process.env.BUSOLA_SPECIALIST_TEAM==='1')return (await import('@/lib/travel-team-research-route')).handleTeamResearch(request);
  return withTravelerSession(request,async()=>{
   let input:{conversationToken?:unknown;tripId?:string};
   try{const raw=await request.text();if(raw.length>4096)return json({error:'Request too large.'},413);input=JSON.parse(raw);if(!input||typeof input!=='object'||typeof input.conversationToken!=='string'||input.tripId!==undefined&&typeof input.tripId!=='string')throw Error();}catch{return json({error:'Invalid research request.'},400);}
