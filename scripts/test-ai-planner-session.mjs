@@ -530,11 +530,21 @@ test('source worker queue bounds simultaneous retrieval and stops dispatching af
 test('deferred budget revision preserves the original cap through research and renders the real reduction',async()=>{
  const report=sourceReport(),initialText=details.replace('€1300','€5500');
  const initial=await plannerTurn(baseInput([user(first),user(initialText)],{runModel:queueModel([decision('search',{briefPatch:{...brief,budget:5500},evidence:{...setBriefDecision().evidence,budget:'€5500',currency:'€5500'}}),selection(report)]),readSources:async()=>report}));
+ const originalPlan=structuredClone(initial.state.view.plan);
  const messages=[user(first),user(initialText),assistant(initial.response.reply),user(cut)];
  const deferred=await plannerTurn(baseInput(messages,{deferResearch:true,savedState:{...initial.state,token:'initial'},runModel:queueModel([decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut our budget by €250'},keepOfferIds:[catalog(report)['Seville vegetarian food tour']],reply:'I will preserve your tour while adjusting the plan.'})]),readSources:async()=>{throw Error('No foreground searches');}}));
- assert.equal(deferred.state.pendingOperation.budgetBefore,5500);assert.equal(deferred.state.pendingOperation.budgetAfter,5250);
+ assert.equal(deferred.response.planner.plan.budget,5250);
+ assert.equal(deferred.response.planner.plan.remaining,Math.round((5250-originalPlan.subtotal)*100)/100);
+ assert.equal(deferred.response.planner.plan.withinBudget,true);
+ assert.deepEqual(structuredClone(deferred.response.planner.plan.lines),originalPlan.lines);
+ assert.deepEqual(structuredClone(deferred.response.planner.plan.days),originalPlan.days);
+ assert.deepEqual(structuredClone(initial.state.view.plan),originalPlan,'Foreground projection must not mutate the saved plan');
+ assert.equal(deferred.state.pendingOperation.currencyBefore,'EUR');assert.equal(deferred.state.pendingOperation.budgetBefore,5500);assert.equal(deferred.state.pendingOperation.budgetAfter,5250);
  const resumed=await plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...deferred.state,token:'deferred'},runModel:queueModel([selection(report,undefined,'After the {{budget_cut}} cut, your cap is {{budget}}. I kept your exact food tour.')]),readSources:async()=>{throw Error('Reuse fresh sources');}}));
  assert.equal(resumed.response.planner.brief.budget,5250);assert.match(resumed.response.reply,/€250\.00 cut/);assert.match(resumed.response.reply,/€5,250\.00/);assert.ok(!resumed.response.reply.includes('€0.00'));assert.equal(resumed.response.planner.plan.selectedOfferIds.activity,initial.response.planner.plan.selectedOfferIds.activity);
+ const legacy={...deferred.state,pendingOperation:{...deferred.state.pendingOperation}};delete legacy.pendingOperation.currencyBefore;
+ const legacyResult=await plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...legacy,token:'legacy'},runModel:queueModel([selection(report,undefined,'Your recorded cut is {{budget_cut}} and cap {{budget}}.')]),readSources:async()=>{throw Error('Reuse fresh sources');}}));
+ assert.match(legacyResult.response.reply,/cut is not yet priced/);assert.equal(legacyResult.response.planner.brief.budget,5250);
 });
 
 test('explicit no-search budget edit updates memory conversationally without research or correction inference',async()=>{
@@ -558,4 +568,38 @@ test('same-amount currency edit invalidates the old currency prices and delegate
  const heldText=text+' Do not replan yet.';
  const held=await plannerTurn(baseInput([user(first),user(details),user(heldText)],{savedState:{...initial.state,token:'currency-held'},deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:1300,currency:'USD',evidence:heldText},reply:'Your new cap is {{budget}}. I will wait before revising.'})]),readSources:async()=>{throw Error('Held');}}));
  assert.equal(held.response.planner.brief.currency,'USD');assert.equal(held.response.planner.plan,null);assert.equal(held.state.offers.length,0);assert.equal(held.response.planner.researchPending,false);
+});
+
+
+test('absolute currency changes never describe cross-currency subtraction as a budget cut',async()=>{
+ const report=sourceReport();
+ const initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const text='Set my budget to 1050 US dollars, do not search yet.';
+ for(const hasPlan of [true,false]){
+  const saved={...initial.state,token:'currency',previousPlan:null,view:{...initial.state.view,plan:hasPlan?initial.state.view.plan:null}};
+  const result=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:saved,deferResearch:true,
+   runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:1050,currency:'USD',evidence:text},reply:'Cap {{budget}}; cut {{budget_cut}}.'})]),
+   readSources:async()=>{throw Error('No currency conversion or search');}}));
+  assert.equal(result.response.planner.brief.currency,'USD');
+  assert.match(result.response.reply,/cut not yet priced/);
+  assert.ok(!result.response.reply.includes('$250'));
+ }
+});
+
+
+test('foreground constraint projection keeps sourced selections but removes unaffordable upgrades',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ for(const budget of [1300,1000,500]){
+  const text='Set the budget to EUR '+budget+'; do not replan yet.';
+  const oldPlan={...initial.state.view.plan,optionalUpgrade:{title:'Existing AI option',url:'https://supplier.example.org/option',premium:100,estimatedNewTotal:initial.state.view.plan.subtotal+100,benefit:'Existing comparison',text:'Existing comparison'}};
+  const before=structuredClone(oldPlan),saved={...initial.state,token:'projection',view:{...initial.state.view,plan:oldPlan}};
+  const result=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:saved,deferResearch:true,runModel:queueModel([decision('answer',{budgetChange:{kind:'set',amount:budget,currency:'EUR',evidence:text},reply:'Your cap is {{budget}}, with {{remaining}} remaining.'})]),readSources:async()=>{throw Error('No new selection or prices');}}));
+  const projected=result.response.planner.plan;
+  assert.equal(projected.budget,budget);assert.equal(projected.remaining,Math.round((budget-before.subtotal)*100)/100);
+  assert.equal(projected.withinBudget,projected.remaining>=0);
+  assert.deepEqual(structuredClone(projected.lines),before.lines);assert.deepEqual(structuredClone(projected.days),before.days);
+  if(before.optionalUpgrade.estimatedNewTotal>budget)assert.equal(projected.optionalUpgrade,null);
+  else assert.deepEqual(structuredClone(projected.optionalUpgrade),before.optionalUpgrade);
+  assert.deepEqual(structuredClone(oldPlan),before);
+ }
 });

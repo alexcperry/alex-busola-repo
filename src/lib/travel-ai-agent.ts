@@ -9,7 +9,7 @@ import {plannerLine,type TripPlan} from './trip-planner-plan';
 import {sourcedTransportMode,type AIPlanSelection} from './ai-plan-selection';
 import {travelDecisionSchema,travelRecommendationSchema,TRAVEL_BRIEF_FIELDS} from './travel-ai-schema';
 export interface AgentMessage {role:'user'|'assistant';content:string}
-export interface AITravelMemory {brief:PlannerBrief;notes?:string[];plan?:TripPlan|null;pendingQuestion?:string|null;offersMetadata?:unknown;pricesReadAt?:number|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null}}
+export interface AITravelMemory {brief:PlannerBrief;notes?:string[];plan?:TripPlan|null;pendingQuestion?:string|null;offersMetadata?:unknown;pricesReadAt?:number|null;pendingOperation?:{userText:string;budgetBefore:number|null;currencyBefore?:string|null;budgetAfter:number|null}}
 export type TravelAIModel=(messages:{role:string;content:string}[],signal:AbortSignal,options:{maxTokens:number;jsonSchema?:Record<string,unknown>;reasoningEffort?:'low'})=>Promise<{content:string;provider?:string}>;
 export interface TravelDecision {
  action:'ask'|'search'|'revise'|'answer';brief:PlannerBrief;notes:string[];profileFacts?:ProfileDisclosure[];reply:string;reason:string;
@@ -519,9 +519,13 @@ export async function recommendTravelPlan(input:{messages:readonly AgentMessage[
  }catch(error){if(error instanceof TravelAIError&&error.code!=='model_unavailable')await r.reportQuality?.(false,error.code);throw error;}
 }
 /** Only executed arithmetic fills placeholders; unavailable values stay explicit. */
-export function renderTravelReply(reply:string,plan:TripPlan|null,brief:PlannerBrief,previousBudget?:number|null):string {
+export function renderTravelReply(reply:string,plan:TripPlan|null,brief:PlannerBrief,previousBudget?:number|null,previousCurrency?:string|null):string {
  const currency=brief.currency||plan?.currency||'EUR';const format=(n:number|null|undefined)=>typeof n==='number'&&Number.isFinite(n)?new Intl.NumberFormat('en-IE',{style:'currency',currency}).format(n):'not yet priced';
- const values:Record<string,number|null|undefined>={trip_total:plan?.complete?plan.subtotal:null,budget:brief.budget,remaining:plan?.remaining,budget_cut:previousBudget!==null&&previousBudget!==undefined&&brief.budget!==null?previousBudget-brief.budget:null};
- for(const kind of kinds){const group=plan?.lines.filter(l=>l.kind===kind);values[kind+'_total']=group?.length&&group.every(l=>l.total!==null)?group.reduce((n,l)=>n+l.total!,0):null;}
+ const pricedPlan=plan&&(!brief.currency||plan.currency===brief.currency)?plan:null;
+ // A foreground budget edit can retain the previous priced itinerary while
+ // research reconciles it. Its saved remaining amount belongs to the old cap.
+ const remaining=pricedPlan?.complete&&brief.budget!==null?Math.round((brief.budget-pricedPlan.subtotal)*100)/100:null;
+ const values:Record<string,number|null|undefined>={trip_total:pricedPlan?.complete?pricedPlan.subtotal:null,budget:brief.budget,remaining,budget_cut:previousCurrency===currency&&previousBudget!==null&&previousBudget!==undefined&&brief.budget!==null?previousBudget-brief.budget:null};
+ for(const kind of kinds){const group=pricedPlan?.lines.filter(l=>l.kind===kind);values[kind+'_total']=group?.length&&group.every(l=>l.total!==null)?group.reduce((n,l)=>n+l.total!,0):null;}
  return reply.replace(/\{\{(trip_total|budget|remaining|flight_total|stay_total|transfer_total|activity_total|budget_cut)\}\}/g,(_m,k)=>format(values[k]));
 }

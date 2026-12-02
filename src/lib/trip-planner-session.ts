@@ -18,7 +18,7 @@ export interface PlannerView {
  brief:PlannerBrief;plan:TripPlan|null;pricesReadAt:number|null;reused:boolean;preferences:string[];elapsedMs:number;
  researchPending?:boolean;sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
 }
-export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[];findings:import('./travel-team-types').SpecialistFinding[];at:number};delegatedDecision?:TravelDecision;briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
+export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[];findings:import('./travel-team-types').SpecialistFinding[];at:number};delegatedDecision?:TravelDecision;briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;pendingOperation?:{userText:string;budgetBefore:number|null;currencyBefore?:string|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
@@ -130,7 +130,7 @@ export async function plannerTurn(input:{
     const retained=error.validatedMemory,preferences=planningPreferences(retained.brief,input.acceptedPreferences),key=sourceKey(retained.brief,preferences);
     const sameSources=!!old&&old.key===key;
     const previousBudget=decisionMemory?.brief.budget??null;
-    const correctionOperation=decisionMemory?.pendingOperation??(retained.brief.budget!==previousBudget?{userText:input.userTexts.at(-1)??'',budgetBefore:previousBudget,budgetAfter:retained.brief.budget}:undefined);
+    const correctionOperation=decisionMemory?.pendingOperation??((retained.brief.budget!==previousBudget||retained.brief.currency!==decisionMemory?.brief.currency)?{userText:input.userTexts.at(-1)??'',budgetBefore:previousBudget,currencyBefore:decisionMemory?.brief.currency??null,budgetAfter:retained.brief.budget}:undefined);
     decisionMemory={...retained,pendingOperation:correctionOperation,plan:sameSources?(old?.view.plan??old?.previousPlan):null,pricesReadAt:sameSources?old?.view.pricesReadAt:null};
     // Only already validated traveler facts survive a rejected action. Prices
     // remain the matching local cache; no new quote or action is manufactured.
@@ -151,11 +151,19 @@ export async function plannerTurn(input:{
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
  if(!sameScope||old?.key!==key){plan=null;offers=[];pricesReadAt=null;reused=false;}
+ // Retain the same priced selection while the AI replans, but project the
+ // current constraint immediately. Never mutate the previously saved snapshot.
+ if(plan){
+  const remaining=plan.complete&&brief.budget!==null?Math.round((brief.budget-plan.subtotal)*100)/100:null;
+  plan={...plan,budget:brief.budget,remaining,withinBudget:remaining===null?null:remaining>=0,
+   optionalUpgrade:plan.optionalUpgrade&&brief.budget!==null&&plan.optionalUpgrade.estimatedNewTotal>brief.budget?null:plan.optionalUpgrade};
+ }
  // Budget edits do not invalidate fresh quotes for the same sourcing scope.
  if(decision.action==='search'&&sameScope&&old&&old.key===key&&brief.budget!==old.view.brief.budget&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime)decision={...decision,action:'revise'};
  const previousPlan=sameScope?(old?.view.plan??old?.previousPlan):null;
- let pendingOperation=(resume||Boolean(input.resumeResearch&&old?.delegatedDecision))?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,budgetAfter:brief.budget}:old?.pendingOperation;
- const operationBudgetBefore=pendingOperation?.budgetBefore??old?.view.brief.budget;
+ let pendingOperation=(resume||Boolean(input.resumeResearch&&old?.delegatedDecision))?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,currencyBefore:old?.view.brief.currency??null,budgetAfter:brief.budget}:old?.pendingOperation;
+ const operationBudgetBefore=pendingOperation?pendingOperation.budgetBefore:old?.view.brief.budget;
+ const operationCurrencyBefore=pendingOperation?pendingOperation.currencyBefore??null:old?.view.brief.currency??null;
  const availablePrices=()=>sourceSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
   const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
   return offer.amount===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
@@ -277,7 +285,7 @@ export async function plannerTurn(input:{
  }
  input.signal.throwIfAborted();
  input.onProgress?.('answering');
- reply=renderTravelReply(reply,plan,brief,operationBudgetBefore);
+ reply=renderTravelReply(reply,plan,brief,operationBudgetBefore,operationCurrencyBefore);
  if(!delegated&&plan&&(decision.action==='search'||decision.action==='revise')){
   if(brief.stops?.length&&brief.endDate){
    const lastDate=brief.endDate;
@@ -296,16 +304,16 @@ export async function plannerTurn(input:{
     .replace(/\ba airport\b/gi,match=>match[0]==='A'?'An airport':'an airport')
     .trim();
    const rationale='selectionRationale' in plan?(plan as AISelectedPlan).selectionRationale:'';
-   const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,operationBudgetBefore));
+   const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,operationBudgetBefore,operationCurrencyBefore));
    reply=[summary,commentary,plan.complete?'':'Some components still need prices before I can confirm the trip fits your budget.'].filter(Boolean).join(' ');
   }
   plan.reply=reply;
-  plan.days=plan.days.map(day=>({...day,description:renderTravelReply(day.description,plan,brief,operationBudgetBefore)}));
-  if('selectionRationale' in plan)(plan as AISelectedPlan).selectionRationale=renderTravelReply((plan as AISelectedPlan).selectionRationale,plan,brief,operationBudgetBefore);
-  if(plan.optionalUpgrade){plan.optionalUpgrade.text=renderTravelReply(plan.optionalUpgrade.text,plan,brief,operationBudgetBefore);plan.optionalUpgrade.benefit=renderTravelReply(plan.optionalUpgrade.benefit,plan,brief,operationBudgetBefore);}
+  plan.days=plan.days.map(day=>({...day,description:renderTravelReply(day.description,plan,brief,operationBudgetBefore,operationCurrencyBefore)}));
+  if('selectionRationale' in plan)(plan as AISelectedPlan).selectionRationale=renderTravelReply((plan as AISelectedPlan).selectionRationale,plan,brief,operationBudgetBefore,operationCurrencyBefore);
+  if(plan.optionalUpgrade){plan.optionalUpgrade.text=renderTravelReply(plan.optionalUpgrade.text,plan,brief,operationBudgetBefore,operationCurrencyBefore);plan.optionalUpgrade.benefit=renderTravelReply(plan.optionalUpgrade.benefit,plan,brief,operationBudgetBefore,operationCurrencyBefore);}
  }
  const elapsedMs=Math.round(performance.now()-start);
- const view:PlannerView={researchPending:decision.researchAllowed===false?false:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore)}};
+ const view:PlannerView={researchPending:decision.researchAllowed===false?false:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore,operationCurrencyBefore)}};
  const categoryFor={flight:'flight',stay:'hotel',transfer:'transfer',activity:'activity'} as const;
  const activeAgents=decision.action==='search'||decision.action==='revise'?(Object.keys(categoryFor) as (keyof typeof categoryFor)[]).filter(k=>offers.some(o=>o.kind===k)).map(k=>({category:categoryFor[k],label:({flight:'Flights',stay:'Hotels',transfer:'Airport transport',activity:'Experiences'})[k]+' · public sources',mode:'live' as const,elapsedMs:sourceMs,resultCount:offers.filter(o=>o.kind===k&&o.amount!==null).length})):[];
  // Legacy intent is display metadata only; it never controls this conversation.

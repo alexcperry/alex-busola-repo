@@ -659,3 +659,27 @@ test('coordinated availability and party-pricing uncertainty is not a confirmati
   await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),e=>e.code==='model_evidence_invalid');
  }
 });
+
+
+test('foreground budget corrections derive remaining funds from the current cap, not the retained plan snapshot',()=>{
+ const plan={complete:true,subtotal:1725.75,remaining:3774.25,currency:'EUR',lines:[]};
+ for(const budget of [5250,5000,1500,0]){
+  const result=renderTravelReply('Cap {{budget}}; estimate {{trip_total}}; left {{remaining}}.',plan,{...brief,budget,currency:'EUR'});
+  const expected=new Intl.NumberFormat('en-IE',{style:'currency',currency:'EUR'}).format(budget-plan.subtotal);
+  assert.ok(result.endsWith('left '+expected+'.'));assert.ok(!result.includes('€3,774.25'));
+ }
+ assert.equal(renderTravelReply('{{remaining}}',{...plan,complete:false},{...brief,budget:5250}),'not yet priced');
+ assert.equal(renderTravelReply('{{remaining}}',plan,{...brief,budget:null}),'not yet priced');
+ assert.equal(renderTravelReply('{{trip_total}} / {{remaining}}',plan,{...brief,budget:5250,currency:'USD'}),'not yet priced / not yet priced');
+});
+
+
+test('budget-cut placeholders require recorded matching currency provenance',()=>{
+ const plan={complete:true,subtotal:1725.75,remaining:3774.25,currency:'EUR',lines:[]};
+ for(const retained of [plan,null]){
+  assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'USD'},5500,'EUR'),'not yet priced');
+  assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'EUR'},5500,null),'not yet priced');
+  assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'EUR'},5500),'not yet priced');
+  assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'EUR'},5500,'EUR'),'€250.00');
+ }
+});
