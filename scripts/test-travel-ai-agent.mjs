@@ -751,3 +751,10 @@ test('compact multi-city recommendations preserve one selected activity day and 
  assert.deepEqual(Array.from(result.selection.days.find(day=>day.date==='2027-05-17').offerIds),['food-a']);assert.deepEqual(Array.from(schema.properties.days.items.properties.offerIds.items.enum),['food-a']);
  for(const days of [chosen.days.map(day=>({...day,offerIds:[]})),chosen.days.map(day=>day.date==='2027-05-15'?{...day,offerIds:['food-a']}:day)])await assert.rejects(recommendTravelPlan({messages:[msg('Build the trip.')],brief:b,offers:pool,compactRequest:true,signal:signal(),runModel:model({...chosen,days})}),error=>error.code==='model_evidence_invalid');
 });
+
+test('captured still-unconfirmed availability is honest without hiding a later positive guarantee',async()=>{
+ for(const reply of ["exact-date availability is still unconfirmed and cabin isn't verified",'Exact-date availability remains unconfirmed.','Exact-date availability is still not verified.','The dates remain proposed; exact-date availability is still unavailable.']){
+  const result=await recommendTravelPlan({messages:[msg('Show the plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})});assert.equal(result.selection.reply,reply);
+ }
+ for(const reply of ['Exact-date availability is still confirmed.','Availability is still confirmed.','Exact-date availability is still unconfirmed, but the rates are still guaranteed.','Exact-date availability is still unconfirmed; availability is confirmed.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show the plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
+});
