@@ -740,6 +740,14 @@ test('captured currency-first budget turn validates through the actual AI decisi
 
 test('interactive compact final itinerary uses the central foreground budget while retaining sourced choices and traveler cap',async()=>{
  let opts,data;const result=await recommendTravelPlan({messages:[msg('Build the trip with my retained budget.')],brief,offers,compactRequest:true,signal:signal(),runModel:async(messages,_s,options)=>{opts=options;data=messages[1].content;return model(selection)();}});
- assert.equal(opts.taskPurpose,'foreground');assert.equal(opts.maxTokens,2000);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
+ assert.equal(opts.taskPurpose,'foreground');assert.equal(opts.maxTokens,2000);assert.equal(opts.streamResponse,true);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
  assert.ok(result.selection.days.length>=4);assert.match(data,/publishedEstimatedTotal/);for(const offer of offers)assert.ok(data.includes(offer.id));assert.ok(data.includes(String(brief.budget)));
+});
+test('compact multi-city recommendations preserve one selected activity day and expose only activity IDs in the day contract',async()=>{
+ const b={...brief,destination:'Porto, Lisbon',interests:['Porto food tour'],startDate:'2027-05-14',endDate:'2027-05-19',stops:[{city:'Porto',checkIn:'2027-05-14'},{city:'Lisbon',checkIn:'2027-05-18'}]};
+ const pool=[{...offers[1],id:'porto-room',sourceSlot:'stay_1_1'},{...offers[1],id:'lisbon-room',sourceSlot:'stay_2_1'},{...offers[4],sourceSlot:'activity_1'}];
+ const chosen={...selection,offerIds:{stay_1_1:'porto-room',stay_2_1:'lisbon-room',activity_1:'food-a'},days:Array.from({length:6},(_,n)=>({date:'2027-05-'+String(14+n),description:n===3?'Take the selected food tour.':'Explore at your own pace.',offerIds:n===3?['food-a']:[]}))};let schema;
+ const result=await recommendTravelPlan({messages:[msg('Build the trip.')],brief:b,offers:pool,compactRequest:true,signal:signal(),runModel:async(_m,_s,o)=>{schema=o.jsonSchema;return model(chosen)();}});
+ assert.deepEqual(Array.from(result.selection.days.find(day=>day.date==='2027-05-17').offerIds),['food-a']);assert.deepEqual(Array.from(schema.properties.days.items.properties.offerIds.items.enum),['food-a']);
+ for(const days of [chosen.days.map(day=>({...day,offerIds:[]})),chosen.days.map(day=>day.date==='2027-05-15'?{...day,offerIds:['food-a']}:day)])await assert.rejects(recommendTravelPlan({messages:[msg('Build the trip.')],brief:b,offers:pool,compactRequest:true,signal:signal(),runModel:model({...chosen,days})}),error=>error.code==='model_evidence_invalid');
 });

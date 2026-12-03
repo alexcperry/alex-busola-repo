@@ -118,3 +118,12 @@ test('dated multi-city tools preserve AI leisure suggestions instead of replacin
  assert.match(p.days.find(d=>d.date==='2027-05-16').description,/Check out/);
  assert.match(p.days.find(d=>d.date==='2027-05-16').description,/Check in/);
 });
+test('one paid activity follows its explicit AI day rather than appearing on a default day and again in prose',()=>{
+ const b={...brief,destination:'Istanbul, London',startDate:'2027-05-14',endDate:'2027-05-20',budget:5000,categories:['stay','activity'],interests:['Istanbul sightseeing'],pinnedInterests:[],stops:[{city:'Istanbul',checkIn:'2027-05-14'},{city:'London',checkIn:'2027-05-19'}]};
+ const pool=[offer('istanbul-room','stay',70,'per_room_night',{sourceSlot:'stay_1_1'}),offer('london-room','stay',90,'per_room_night',{sourceSlot:'stay_2_1'}),offer('paid-cruise','activity',50,'per_person',{sourceSlot:'activity_1',title:'Mega Lufer Dinner Cruise'})];
+ const days=Array.from({length:7},(_,n)=>({date:'2027-05-'+String(14+n),description:n===3?'Enjoy your evening dinner cruise.':n===1?'Take a relaxed photography walk.':'Explore at your own pace.',offerIds:n===3?['paid-cruise']:[]}));
+ const selection={offerIds:{stay_1_1:'istanbul-room',stay_2_1:'london-room',activity_1:'paid-cruise'},days,reply:'Your trip is ready.',rationale:'A relaxed city break.'};
+ const p=pass(validate({brief:b,offers:pool,selection}));assert.equal(p.days.filter(day=>/Mega Lufer Dinner Cruise/.test(day.description)).length,1);assert.match(p.days.find(day=>day.date==='2027-05-17').description,/Mega Lufer/);assert.equal(p.days.find(day=>day.date==='2027-05-15').description,'Take a relaxed photography walk.');assert.match(p.days.find(day=>day.date==='2027-05-19').description,/Check out.*Check in/);
+ const duplicate={...selection,days:days.map(day=>day.date==='2027-05-15'?{...day,offerIds:['paid-cruise']}:day)};fails(validate({brief:b,offers:pool,selection:duplicate}),'activity_day_duplicate');
+ const outside={...selection,days:days.map(day=>({...day,offerIds:day.date==='2027-05-20'?['paid-cruise']:[]}))};fails(validate({brief:b,offers:pool,selection:outside}),'activity_day_outside_slot');
+});

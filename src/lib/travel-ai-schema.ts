@@ -49,7 +49,8 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const keys=slots.length?slots.map(s=>s.id):wanted;
  const offerIds=obj(Object.fromEntries(keys.map(key=>[key,{type:['string','null'],enum:[...new Set(eligible.filter(o=>(o.sourceSlot??o.kind)===key).map(o=>o.id)),null]}])),keys);
  const dayFields={date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800)};
- const day=projectDatedDays?obj(dayFields,['date','description']):obj({...dayFields,offerIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:Math.min(ids.length,12)}},['date','description','offerIds']);
+ const dayIds=projectDatedDays?eligible.filter(offer=>offer.kind==='activity').map(offer=>offer.id):ids;
+ const day=obj({...dayFields,offerIds:{type:'array',items:dayIds.length?{type:'string',enum:dayIds}:{type:'string'},maxItems:Math.min(dayIds.length,12)}},['date','description','offerIds']);
  const optionalUpgrade=ids.length&&!brief.noExtras?nullable(obj({offerId:{type:'string',enum:ids},reason:text(1500)},['offerId','reason'])):{type:'null'};
  return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(500),reply:text(700),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);
 }

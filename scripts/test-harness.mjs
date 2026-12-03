@@ -533,3 +533,91 @@ test('both combo aliases are placeholders requiring an actual selected-model ide
   for(const [header,body]of [['selected-model-test',alias],[alias,'selected-model-test']]){const r=await requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,taskPurpose,authorize:()=> 'fixture-only',fetcher:async()=>response(header,body)});assert.equal(r.model,'selected-model-test');}
  }
 });
+
+function sandboxSSE(frames,options={}){
+ const encoder=new TextEncoder(),wire=frames.map(frame=>typeof frame==='string'?frame:'data: '+JSON.stringify(frame)+'\r\n\r\n').join('');
+ return new Response(new ReadableStream({start(controller){const bytes=encoder.encode(wire);for(let n=0;n<bytes.length;n+=(options.chunkSize??13))controller.enqueue(bytes.slice(n,n+(options.chunkSize??13)));controller.close();}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'fixture','x-omniroute-model':'fixture-model'}});
+}
+const sseDelta=(content,extra={})=>({model:'fixture-model',choices:[{index:0,delta:content===undefined?{}:{content},...extra}]});
+test('compact final opt-in SSE assembles split UTF8 and CRLF without exposing reasoning or changing central selection',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let body,transportSignal;
+ const response=sandboxSSE([': heartbeat\r\n\r\n',{model:'fixture-model',choices:[{index:0,delta:{role:'assistant',reasoning_content:'private thoughts'}}]},sseDelta('{"reply":"Gö'),sseDelta('reme"}'),sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\r\n\r\n'],{chunkSize:1});
+ const out=await requestSandboxLLM([{role:'user',content:'Complete the itinerary.'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async(_url,options)=>{body=JSON.parse(options.body);transportSignal=options.signal;return response;}});
+ assert.equal(out.content,'{"reply":"Göreme"}');assert.equal(out.model,'fixture-model');assert.equal(body.stream,true);assert.equal(body.model,FOREGROUND_ROUTE);assert.ok(transportSignal instanceof AbortSignal);assert.doesNotMatch(out.content,/private thoughts/);
+});
+test('SSE rejects truncated, empty, malformed or upstream-error responses instead of returning partial JSON',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const frames of [[sseDelta('{"reply":')],[sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n'],['data: not-json\n\n'],[sseDelta('{"ok":true}'),{error:{message:'failed'}},'data: [DONE]\n\n']]){
+  await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>sandboxSSE(frames)}),error=>['gateway_json','gateway_shape'].includes(sandboxFailureCode(error)));
+ }
+});
+test('SSE preserves completed JSON-at-limit compatibility and rejects actual truncation',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const invoke=content=>requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>sandboxSSE([sseDelta(content),sseDelta(undefined,{finish_reason:'length'}),'data: [DONE]\n\n'])});
+ assert.equal((await invoke('{"ok":true}   ')).content,'{"ok":true}');await assert.rejects(invoke('{"ok":'),error=>sandboxFailureCode(error)==='gateway_shape');
+});
+test('SSE abort cancels a pending body and carries cancellation rather than a fabricated reply',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},controller=new AbortController();let cancelled=false;
+ const response=new Response(new ReadableStream({cancel(){cancelled=true;}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'fixture','x-omniroute-model':'fixture-model'}});
+ const pending=requestSandboxLLM([{role:'user',content:'Plan'}],controller.signal,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response});
+ controller.abort();await assert.rejects(pending,error=>sandboxFailureCode(error)==='gateway_unavailable');assert.equal(cancelled,true);
+});
+test('streamed Headroom retrieval joins indexed argument fragments and keeps opt-in on its continuation',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},calls=[];let inference=0;
+ const out=await requestSandboxLLM([{role:'user',content:'Use the saved trip.'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async(url,options)=>{
+  calls.push({url,body:JSON.parse(options.body)});
+  if(url.endsWith('/retrieve/tool_call'))return Response.json({success:true,data:{hash:'1234567890abcdef',original_content:'Original trip context'}});
+  if(++inference===1)return sandboxSSE([{model:'fixture-model',choices:[{index:0,delta:{tool_calls:[{index:0,id:'call_1',type:'function',function:{name:'Headroom',arguments:'{"hash":"1234'}}]}}]},{model:'fixture-model',choices:[{index:0,delta:{tool_calls:[{index:0,function:{name:'Retrieve',arguments:'567890abcdef"}'}}]}}]},sseDelta(undefined,{finish_reason:'tool_calls'}),'data: [DONE]\n\n']);
+  return sandboxSSE([sseDelta('{"reply":"Complete."}'),sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n']);
+ }});
+ assert.equal(out.content,'{"reply":"Complete."}');assert.equal(inference,2);assert.equal(calls[0].body.stream,true);assert.equal(calls[2].body.stream,true);assert.equal(calls[2].body.model,FOREGROUND_ROUTE);assert.equal(calls[2].body.messages.at(-1).role,'tool');
+});
+test('SSE request can accept a normal JSON response and rejects errors after a terminal content event',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const options={env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'}};
+ const out=await requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{...options,fetcher:async()=>Response.json({model:'fixture-model',choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"ok":true}'}}]},{headers:{'x-omniroute-provider':'fixture'}})});
+ assert.equal(out.content,'{"ok":true}');
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{...options,fetcher:async()=>sandboxSSE([sseDelta('{"ok":true}'),sseDelta(undefined,{finish_reason:'stop'}),{error:{message:'late failure'}},'data: [DONE]\n\n'])}),error=>sandboxFailureCode(error)==='gateway_json');
+});
+test('all foreground inference has one 31-second client bound while background deadlines remain caller-owned',async(t)=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const pending=requestSandboxLLM([{role:'user',content:'Consult about the trip.'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',fetcher:async(_url,options)=>new Promise((_resolve,reject)=>options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true}))});
+ t.mock.timers.tick(31000);await assert.rejects(pending,error=>sandboxFailureCode(error)==='gateway_unavailable'&&error.diagnostic?.kind==='timeout');
+ const outer=new AbortController();let passed;
+ await requestSandboxLLM([{role:'user',content:'Background task.'}],outer.signal,{env,authorize:()=> 'fixture-only',taskPurpose:'background',fetcher:async(_url,options)=>{passed=options.signal;return Response.json({model:'fixture-model',choices:[{finish_reason:'stop',message:{role:'assistant',content:'{}'}}]},{headers:{'x-omniroute-provider':'fixture'}});}});
+ assert.equal(passed,outer.signal);
+});
+test('a rejected streaming provider identity cancels its unread body',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let cancelled=false;
+ const response=new Response(new ReadableStream({cancel(){cancelled=true;}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'invalid/provider'}});
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,fetcher:async()=>response}),error=>sandboxFailureCode(error)==='gateway_provider');assert.equal(cancelled,true);
+});
+
+test('authenticated opt-in streams report absent provider/model telemetry as unknown without inventing a vendor',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const response=sandboxSSE([{choices:[{index:0,delta:{content:'{"ok":true}'}}]},{choices:[{index:0,delta:{},finish_reason:'stop'}]},'data: [DONE]\n\n']);response.headers.delete('x-omniroute-provider');response.headers.delete('x-omniroute-model');
+ const out=await requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response});
+ assert.equal(out.content,'{"ok":true}');assert.equal(out.provider,'omniroute');assert.equal(out.providerReported,false);assert.equal(out.model,undefined);assert.equal(out.modelReported,false);
+});
+test('stream content from changing model identities is rejected rather than silently combined',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const response=sandboxSSE([sseDelta('{"ok":'),{model:'different-model',choices:[{index:0,delta:{content:'true}'}}]},sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n']);response.headers.delete('x-omniroute-provider');response.headers.delete('x-omniroute-model');
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response}),error=>sandboxFailureCode(error)==='gateway_json');
+});
+test('stream aliases remain unknown selected models and malformed reported identity still fails',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const value of [FOREGROUND_ROUTE,'actual-central-model']){
+  const response=sandboxSSE([{model:value,choices:[{index:0,delta:{content:'{"ok":true}'}}]},{model:value,choices:[{index:0,delta:{},finish_reason:'stop'}]},'data: [DONE]\n\n']);response.headers.delete('x-omniroute-provider');response.headers.delete('x-omniroute-model');
+  const out=await requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response});
+  assert.equal(out.provider,'omniroute');assert.equal(out.model,value===FOREGROUND_ROUTE?undefined:value);assert.equal(out.modelReported,value!==FOREGROUND_ROUTE);
+ }
+ const response=sandboxSSE([sseDelta('{}'),sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n']);response.headers.set('x-omniroute-model','invalid model!');
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response}),error=>sandboxFailureCode(error)==='gateway_model');
+});
+test('stream protocol diagnostics expose bounded shapes and finite reasons without content or reasoning',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},warnings=[],original=console.warn;console.warn=value=>warnings.push(String(value));
+ try{await assert.rejects(requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>sandboxSSE([{model:'fixture-model',choices:[{index:0,delta:{content:'{"private":"never-log-this"}',reasoning_content:'private-reasoning'}}]},{error:{message:'secret-upstream-error'}}])}),error=>sandboxFailureCode(error)==='gateway_json');}
+ finally{console.warn=original;}
+ assert.equal(warnings.length,1);const warning=JSON.parse(warnings[0]);assert.equal(warning.reason,'stream_error');assert.ok(warning.shapes.length<=8);assert.doesNotMatch(warnings[0],/never-log-this|private-reasoning|secret-upstream-error/);
+});

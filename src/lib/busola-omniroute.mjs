@@ -1,3 +1,4 @@
+import {collectSandboxSSE} from './busola-sse-response.mjs';
 import {createHash} from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -201,12 +202,17 @@ export function coalesceAdjacentMessages(messages){
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0, taskPurpose = /** @type {'foreground' | 'background'} */ ('background') } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0, taskPurpose = /** @type {'foreground' | 'background'} */ ('background'), streamResponse = false } = {},
 ) {
   if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
     throw new SandboxReplyError('gateway_config');
   }
   if (taskPurpose !== 'foreground' && taskPurpose !== 'background') throw new SandboxReplyError('gateway_config');
+  if(typeof streamResponse!=='boolean'||streamResponse&&taskPurpose!=='foreground')throw new SandboxReplyError('gateway_config');
+  const inferenceController=taskPurpose==='foreground'?new AbortController():undefined;
+  const inferenceTimer=inferenceController?setTimeout(()=>inferenceController.abort(new DOMException('Inference deadline reached','TimeoutError')),31000):undefined;
+  if(inferenceController)signal=signal?AbortSignal.any([signal,inferenceController.signal]):inferenceController.signal;
+  try {
   const route = taskPurpose === 'foreground' ? FOREGROUND_ROUTE : SANDBOX_ROUTE;
   const runtimeProfile = `Internal routing profile: ${route}; central automatic task-fit model selection. Do not include this profile in your reply.`;
   if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
@@ -238,7 +244,7 @@ export async function requestSandboxLLM(
     },
     body: JSON.stringify({
       model: route,
-      stream: false,
+      stream: streamResponse,
       max_tokens: maxTokens,
       temperature: 0.3,
       ...(headroomDepth?{tools:[{type:'function',function:{name:'headroom_retrieve',description:'Retrieve the original content referenced by Headroom compression.',parameters:{type:'object',properties:{hash:{type:'string'}},required:['hash'],additionalProperties:false}}}]}:{}),
@@ -270,17 +276,22 @@ export async function requestSandboxLLM(
     throw new SandboxReplyError('gateway_unavailable', { kind: 'http', status: response.status });
   }
   // Defense in depth only: a response check cannot prevent an upstream charge.
-  const provider = response.headers.get('x-omniroute-provider') || '';
+  const providerHeader=response.headers.get('x-omniroute-provider');
+  const providerReported=providerHeader!==null;
+  // This authenticated central stream may omit optional routing telemetry.
+  // Unknown underlying identity is reported honestly, never vendor-inferred.
+  const provider=streamResponse&&providerHeader===null?'omniroute':providerHeader||'';
   // Identity is supplied by the authenticated central router, not an app provider list.
   if (!/^[a-z0-9][a-z0-9_-]{0,99}$/i.test(provider)) {
+    void response.body?.cancel().catch(()=>{});
     throw new SandboxReplyError('gateway_provider');
   }
 
   const bodyStart = performance.now();
-  const result = await response
-    .json()
-    .catch(() => {
+  const result = await (streamResponse&&/text\/event-stream/i.test(response.headers.get('content-type')??'')?collectSandboxSSE(response,signal):response.json())
+    .catch(error => {
       if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
+      if(streamResponse&&/^stream_(?:body|limit|after_done|json|shape|error|model|choice|delta|after_finish|content|tools|finish|incomplete|transport)$/.test(error?.message??''))console.warn(JSON.stringify({event:'busola_stream_rejected',reason:error.message,shapes:error.streamShapes??[]}));
       throw new SandboxReplyError('gateway_json');
     })
     .finally(() => recordSandboxPhase('bodyMs', bodyStart));
@@ -318,7 +329,7 @@ export async function requestSandboxLLM(
     }
     await reportQuality?.(true);
     console.info(JSON.stringify({event:'busola_headroom_retrieval',count:results.length,depth:headroomDepth+1}));
-    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,taskPurpose,headroomDepth:headroomDepth+1});
+    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,taskPurpose,streamResponse,headroomDepth:headroomDepth+1});
   }
   // Some JSON-mode providers hit their token limit while emitting trailing
   // whitespace after a complete object. Accept only a fully parsed object;
@@ -356,7 +367,7 @@ export async function requestSandboxLLM(
   const headerIdentity = parsedHeaderIdentity && !placeholders.has(parsedHeaderIdentity) ? parsedHeaderIdentity : undefined;
   const bodyIdentity = parsedBodyIdentity && !placeholders.has(parsedBodyIdentity) ? parsedBodyIdentity : undefined;
   if ((headerModel !== null && !parsedHeaderIdentity) || (result.model !== undefined && !parsedBodyIdentity) ||
-      (!headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
+      (!streamResponse && !headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
   let model = headerIdentity || bodyIdentity;
   if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
     const withoutTransportPrefix = value => {
@@ -378,12 +389,14 @@ export async function requestSandboxLLM(
       event: 'busola_gateway_reply',
       route,
       provider: canonicalProvider,
+      ...(streamResponse?{providerReported,modelReported:!!model}:{}),
       model: typeof model === 'string' && /^[a-z0-9._:/-]{1,100}$/i.test(model) ? model : undefined,
       requestId: upstreamId && /^[0-9a-f-]{36}$/i.test(upstreamId) ? upstreamId : undefined,
       appRequestId: sandboxRequestId(),
     }),
   );
-  return { content, provider: canonicalProvider, model, route, requestId: upstreamId || undefined,...(reportQuality?{reportQuality}:{}) };
+  return { content, provider: canonicalProvider, model, route, requestId: upstreamId || undefined,...(streamResponse?{providerReported,modelReported:!!model}:{}),...(reportQuality?{reportQuality}:{}) };
+  } finally {if(inferenceTimer!==undefined)clearTimeout(inferenceTimer);}
 }
 
 /** Accept the two observed serialization styles, never extract JSON from prose. */

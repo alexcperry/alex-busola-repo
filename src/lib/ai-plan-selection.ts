@@ -208,7 +208,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     if(!line?.offer||!sameProduct(previous,line.offer))issue('protected_product_changed',`Keep ${previous.title}. If its fresh price is unavailable, recheck that exact product or tell the traveler before replacing it.`,previous.kind,previous.id);
     else line.locked=true;
   }
-  const days:PlannerDay[]=[];const seenDates=new Set<string>();
+  const days:PlannerDay[]=[];const seenDates=new Set<string>(),activityDays=new Map<string,string>();
   if(s.days.length>366)issue('too_many_days','The plan has more days than this trip can contain.');
   for(const d of s.days.slice(0,367)){
     if(!d||!validDate(d.date)||d.date<b.startDate||d.date>b.endDate){issue('day_outside_dates','Every itinerary day must use an actual date within the trip.');continue;}
@@ -216,7 +216,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     if(typeof d.description!=='string'||!d.description.trim()||d.description.length>1800){issue('day_description_invalid','Write a concise, useful description for each proposed travel day.');continue;}
     if(d.offerIds!==undefined&&(!Array.isArray(d.offerIds)||d.offerIds.some(id=>typeof id!=='string'||!selectedIds.has(id))))issue('day_offer_not_selected','A scheduled product must reference one of the selected actual offer IDs.');
     if(Array.isArray(d.offerIds)&&new Set(d.offerIds).size!==d.offerIds.length)issue('day_offer_duplicate','Each selected product can appear only once within a travel day.');
-    for(const id of Array.isArray(d.offerIds)?d.offerIds:[]){const offer=pool.get(id);if(offer?.startsAt&&validDate(offer.startsAt.slice(0,10))&&offer.startsAt.slice(0,10)!==d.date)issue('day_source_date_mismatch','The proposed day conflicts with the product date published by its source.',offer.kind,id);}
+    for(const id of Array.isArray(d.offerIds)?d.offerIds:[]){const offer=pool.get(id);if(offer?.kind==='activity'){if(activityDays.has(id))issue('activity_day_duplicate','One selected paid activity ticket cannot be scheduled on multiple days.',offer.kind,id);else activityDays.set(id,d.date);const slot=slots.find(slot=>slot.id===offer.sourceSlot);if(slot&&(d.date<slot.startDate||d.date>=slot.endDate))issue('activity_day_outside_slot','Schedule this activity inside its destination stay dates.',offer.kind,id);}if(offer?.startsAt&&validDate(offer.startsAt.slice(0,10))&&offer.startsAt.slice(0,10)!==d.date)issue('day_source_date_mismatch','The proposed day conflicts with the product date published by its source.',offer.kind,id);}
     if(/\b(?:we|i) (?:have |already )?(?:booked|reserved|confirmed)\b|\b(?:booking|reservation|seat|room|tour|flight)(?: has been| is| are) (?:confirmed|booked|reserved|guaranteed)\b/i.test(d.description))issue('reservation_claim_unsupported','No reservation tool has confirmed this proposed itinerary.');
     const movementDay=slots.some(slot=>slot.startDate===d.date||slot.mode==='room'&&slot.endDate===d.date);
     if(slots.length&&!movementDay&&/\bcheck[ -]?(?:in|out)\b|\b(?:fly|flight|return|head|travel)\s+(?:back\s+)?home\b|\bswitch\s+hotels?\b/i.test(d.description))issue('leisure_day_calendar_conflict','This date has no scheduled hotel change or return journey. Keep the existing bases and check-in/out dates; propose local leisure or an explicitly returning day trip instead.');
