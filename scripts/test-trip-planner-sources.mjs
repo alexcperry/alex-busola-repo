@@ -243,3 +243,11 @@ test('verified product survives duplicate unpriced page titles before session ca
  const bounded=toPlannerOffers(report).slice(0,4);assert.equal(bounded.length,3);assert.equal(bounded[0].title,verified.title);assert.equal(bounded[1].title,alternative.title);assert.equal(bounded.filter(row=>row.amount===null).length,1);
  assert.equal(prioritizeSourceCandidates([...duplicates,verified,alternative]).length,3);
 });
+
+test('own primary verified product survives cheaper related recommendation cards before candidate caps',()=>{
+ const sourceUrl='https://supplier.example.org/primary-experience';
+ const base={component:'activity',url:sourceUrl,title:'Primary food experience',unitPrice:85,currency:'EUR',basis:'per_person',quantity:2,estimatedTotal:170,match:'advertised',tags:[],assumptions:[],observedAt:new Date().toISOString(),semanticProof:{contract:'public-source-semantics-v1',priceRole:'base_product',sourceUrl,productUrl:sourceUrl}};
+ const related=Array.from({length:10},(_,i)=>({...base,title:'Different related experience '+i,url:`https://supplier.example.org/related-${i}`,unitPrice:i+3,estimatedTotal:(i+3)*2,semanticProof:{...base.semanticProof,productUrl:`https://supplier.example.org/related-${i}`}}));
+ const bounded=prioritizeSourceCandidates([...related,base]).slice(0,8);assert.equal(bounded[0].title,base.title);assert.equal(bounded.length,8);assert.equal(bounded.filter(row=>row.title.startsWith('Different related')).length,7);
+ const report={components:{flight:[],stay:[],transfer:[],activity:[...related,base]},traces:[],elapsedMs:1,cached:false};const sessionBounded=toPlannerOffers(report).slice(0,4);assert.equal(sessionBounded[0].title,base.title);assert.equal(sessionBounded.length,4);assert.ok(sessionBounded.slice(1).every(row=>row.semanticProof.productUrl!==row.semanticProof.sourceUrl));
+});

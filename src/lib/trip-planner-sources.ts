@@ -165,13 +165,14 @@ function classify(i:TripSourceInput,l:Lane,text:string,unit:string):PlannerBasis
   return 'unknown';
 }
 const priceIdentity=(v:TripSourceOption)=>[v.component,v.url,v.title,v.unitPrice,v.currency,v.basis,v.cabin].join('|');
+const ownPrimaryProduct=(row:TripSourceOption)=>!!row.semanticProof?.productUrl&&row.semanticProof.productUrl===row.semanticProof.sourceUrl;
 /** Preserve distinct verified products; discovery titles are only one page identity. */
 export function prioritizeSourceCandidates(rows:readonly TripSourceOption[]):TripSourceOption[]{
  const distinct=[...new Map(rows.map(row=>[priceIdentity(row),row])).values()];
  const proof=(row:TripSourceOption)=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product';
  const provenPages=new Set(distinct.filter(proof).map(row=>row.component+'|'+row.url));
  const seen=new Set<string>();
- return distinct.sort((a,b)=>Number(proof(b))-Number(proof(a))||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)).filter(row=>{
+ return distinct.sort((a,b)=>Number(proof(b))-Number(proof(a))||Number(ownPrimaryProduct(b))-Number(ownPrimaryProduct(a))||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)).filter(row=>{
   if(proof(row))return true;
   const key=row.component+'|'+row.url;
   if(provenPages.has(key)||seen.has(key))return false;
@@ -641,7 +642,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const sourcedFlights=components.flight.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1');
   if(!i.slot)components.flight.push(...pairFlights(i,sourcedFlights.filter(row=>row.tags.includes('outbound')),sourcedFlights.filter(row=>row.tags.includes('inbound'))));
   for(const k of categories){
-    const sorted=prioritizeSourceCandidates(components[k]).sort((a,b)=>Number(!!b.semanticProof)-Number(!!a.semanticProof)||Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
+    const sorted=prioritizeSourceCandidates(components[k]).sort((a,b)=>Number(!!b.semanticProof)-Number(!!a.semanticProof)||Number(ownPrimaryProduct(b))-Number(ownPrimaryProduct(a))||Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
     // A discovery stub is a page identity, not a separate product. Once this
     // same page supplies a verified price, keep its priced products and retire
     // only the unqualified stub (never merge distinct priced room/fare cards).
