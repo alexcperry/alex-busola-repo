@@ -621,3 +621,14 @@ test('stream protocol diagnostics expose bounded shapes and finite reasons witho
  finally{console.warn=original;}
  assert.equal(warnings.length,1);const warning=JSON.parse(warnings[0]);assert.equal(warning.reason,'stream_error');assert.ok(warning.shapes.length<=8);assert.doesNotMatch(warnings[0],/never-log-this|private-reasoning|secret-upstream-error/);
 });
+
+test('an actual empty OmniRoute footer preserves the real content model without accepting competing output identities',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const invoke=frames=>{const response=sandboxSSE(frames);response.headers.delete('x-omniroute-provider');response.headers.delete('x-omniroute-model');return requestSandboxLLM([{role:'user',content:'Plan'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,jsonSchema:{type:'object'},fetcher:async()=>response});};
+ const content={model:'claude-opus-5',choices:[{index:0,delta:{content:'{"reply":"Complete."}'},finish_reason:null}]};
+ const footer={model:'omniroute',choices:[{index:0,delta:{},finish_reason:null}]};
+ const stop={model:'claude-opus-5',choices:[{index:0,delta:{},finish_reason:'stop'}]};
+ const out=await invoke([content,footer,stop,'data: [DONE]\n\n']);assert.equal(out.model,'claude-opus-5');assert.equal(out.modelReported,true);assert.equal(out.provider,'omniroute');assert.equal(out.providerReported,false);
+ const unknown=await invoke([{...content,model:'omniroute'},{...stop,model:'omniroute'},'data: [DONE]\n\n']);assert.equal(unknown.model,undefined);assert.equal(unknown.modelReported,false);
+ for(const changed of [{...footer,model:'competing-real-model'},{...footer,choices:[{index:0,delta:{content:'unrelated'},finish_reason:null}]},{...footer,choices:[{index:0,delta:{reasoning_content:'private'},finish_reason:null}]}])await assert.rejects(invoke([content,changed,stop,'data: [DONE]\n\n']),error=>sandboxFailureCode(error)==='gateway_json');
+});
