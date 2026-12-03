@@ -18,6 +18,7 @@ export interface PlannerSemanticProof {
   calculation?:{operation:'sum_one_way_fares';amount:number;currency:string};
   facts?:{tag:string;quote:string}[];
   productQuote:string;priceQuote:string;unitQuote:string;applicabilityQuote:string;locationQuote?:string;tableBinding?:{table:number;row:number;column:number;header:string;value:string;label:string};
+  geographicContext?:{place:string;region:string;sourceUrl:string;quote:string;observedAt:string};
   readerProvider?:string;readerModel?:string;
 }
 export interface PlannerOffer {

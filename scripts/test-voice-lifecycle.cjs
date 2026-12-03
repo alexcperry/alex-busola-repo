@@ -208,3 +208,73 @@ test('new speech still cancels and extends coalescing while an empty endpoint pr
   await act(async()=>clock.tick(1));assert.deepEqual(calls,['Our budget is twelve hundred euros. Actually fifteen hundred euros. Keep Copenhagen and do not search yet.']);
  }finally{await close();clock?.restore()}
 });
+
+test('a stale utterance end cannot dispatch an earlier fragment while a correction is still interim',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{
+  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+  const result=(transcript,is_final=true)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final:is_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
+  await act(async()=>result('Business or'));
+  await act(async()=>clock.tick(300));
+  await act(async()=>{result('premium economy is fine',false);socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})});clock.tick(800)});
+  assert.equal(calls.length,0,'an old endpoint must not cut off resumed speech');
+  await act(async()=>{result('premium economy is fine.');clock.tick(750)});
+  assert.deepEqual(calls,['Business or premium economy is fine.']);
+ }finally{await close();clock?.restore()}
+});
+
+test('an unfinished cabin correction gets one bounded continuation window rather than two AI requests',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{
+  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+  const result=transcript=>socket.onmessage({data:JSON.stringify({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript,confidence:.99}]}})});
+  await act(async()=>{result('Business or');clock.tick(1000)});assert.equal(calls.length,0,'the unfinished preference must not launch its own AI turn');
+  await act(async()=>{result('premium economy is fine.');clock.tick(750)});assert.deepEqual(calls,['Business or premium economy is fine.']);
+  await act(async()=>{result('And');clock.tick(1500)});assert.equal(calls.length,2,'an unfinished fragment cannot wait forever');
+ }finally{await close();clock?.restore()}
+});
+
+test('repeated empty utterance boundaries cannot extend the one continuation grace',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{
+  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+  await act(async()=>{socket.onmessage({data:JSON.stringify({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:'Business or',confidence:.99}]}})});clock.tick(750)});
+  for(let i=0;i<3;i++)await act(async()=>{clock.tick(200);socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})});});
+  assert.equal(calls.length,0);await act(async()=>clock.tick(150));assert.deepEqual(calls,['Business or']);
+ }finally{await close();clock?.restore()}
+});
+
+test('a late empty Results endpoint cannot rearm a cancelled boundary during resumed interim speech',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{
+  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+  const result=(transcript,is_final=true,speech_final=true)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
+  await act(async()=>{result('Business or');clock.tick(300);socket.onmessage({data:JSON.stringify({type:'SpeechStarted'})});result('premium economy',false,false);result('',true,true);clock.tick(1600)});
+  assert.equal(calls.length,0,'a stale end boundary cannot dispatch the older fragment');
+  await act(async()=>{result('premium economy is fine.');clock.tick(750)});assert.deepEqual(calls,['Business or premium economy is fine.']);
+ }finally{await close();clock?.restore()}
+});
+
+test('a completed earlier AI turn waits for continued dictation and does not speak its stale question',async()=>{
+ setup();const pending=deferred(),calls=[],spoken=[];turnHandler=async text=>{calls.push(text);return calls.length===1?pending.promise:{text:'I have the complete trip details.'}};
+ const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init);};const close=await mount();let clock;
+ try{
+  await act(async()=>hook.start());spoken.length=0;clock=fakeSpeechGraceClock();
+  await act(async()=>hook.submit('Our budget is ten thousand dollars.'));
+  await act(async()=>socket.onmessage({data:JSON.stringify({type:'Results',is_final:false,speech_final:false,channel:{alternatives:[{transcript:'We are traveling from Boston',confidence:.99}]}})}));
+  await act(async()=>{pending.resolve({text:'Where are you traveling?'});await new Promise(r=>setTimeout(r,70))});assert.equal(spoken.length,0,'do not speak an obsolete question over continuing speech');
+  await act(async()=>{socket.onmessage({data:JSON.stringify({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:'We are traveling from Boston to Turkey.',confidence:.99}]}})});clock.tick(750);await new Promise(r=>setTimeout(r,80))});
+  assert.equal(calls.length,2);assert.deepEqual(spoken,['I have the complete trip details.']);
+ }finally{pending.resolve(undefined);await close();clock?.restore()}
+});
+
+test('an unclear final endpoint releases empty VAD busy state without submitting uncertain words',async()=>{
+ setup();const pending=deferred(),calls=[],spoken=[];turnHandler=async text=>{calls.push(text);return pending.promise};const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init)};const close=await mount();
+ try{
+  await act(async()=>hook.start());spoken.length=0;await act(async()=>hook.submit('Remember our budget.'));
+  const result=(transcript,is_final,confidence,speech_final=false)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence}]}})});
+  await act(async()=>result('indistinct background sound',false,.3));await act(async()=>{pending.resolve({text:'Your budget is unchanged.'});await new Promise(r=>setTimeout(r,70))});assert.equal(spoken.length,0);
+  await act(async()=>{result('uncertain words',true,.3,true);socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})});await new Promise(r=>setTimeout(r,80))});
+  assert.deepEqual(calls,['Remember our budget.']);assert.deepEqual(spoken,['Your budget is unchanged.']);
+ }finally{pending.resolve(undefined);await close()}
+});

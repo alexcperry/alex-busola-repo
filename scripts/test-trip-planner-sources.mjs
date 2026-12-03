@@ -178,3 +178,57 @@ test('verified priced page retires only its unqualified discovery stub and publi
  assert.ok(partials.some(r=>r.components.activity.some(o=>o.semanticProof)));
  assert.ok(partials[0].components.activity.every(o=>!o.semanticProof),'Earlier snapshot must not be mutated by later semantic reads');
 });
+
+test('an intercity leg searches air and surface travel rather than forcing a coach journey',()=>{
+ const i={origin:'Stockholm',destination:'Athens',startDate:'2027-05-14',endDate:'2027-05-14',travelers:2,currency:'USD',slot:{id:'transfer_1',kind:'transfer',mode:'intercity'}};
+ const query=buildTripSourceQuery(i,{kind:'transfer'});assert.match(query,/Stockholm to Athens/);assert.match(query,/transport travel options cost/);assert.doesNotMatch(query,/official|USD|2027/,'discovery stays broad enough for a region-wide journey; dates and currency are checked against evidence downstream');
+ const rail=buildTripSourceQuery({...i,preferences:['Prefer train travel']},{kind:'transfer'});assert.match(rail,/train rail/);
+ const {publicOperatorPages}=load('public-operator-prices');
+ const pages=publicOperatorPages(i);assert.ok(pages.some(p=>p.url.includes('momondo.co.uk/flights/stockholm/athens')));assert.ok(pages.some(p=>p.url.includes('flixbus.com')),'surface travel remains an option, not an exclusion');
+});
+
+test('a sourced one-way flight can price an intercity transport slot without changing its passenger unit',()=>{
+ const {publicOperatorPages,verifyOperatorPrices}=load('public-operator-prices');const {plannerLine}=load('trip-planner-plan');
+ const slot={id:'transfer_1',kind:'transfer',mode:'intercity',origin:'Vienna',destination:'London',startDate:'2027-05-20',endDate:'2027-05-20',label:'Intercity: Vienna → London'};
+ const input={origin:'Vienna',destination:'London',startDate:'2027-05-20',endDate:'2027-05-20',travelers:2,adults:2,children:0,currency:'GBP',categories:['transfer'],slot};
+ const entry=publicOperatorPages(input).find(row=>row.url.includes('momondo'));assert.ok(entry);
+ const page={url:entry.url,title:'Flights from Vienna to London',observedAt:'2026-12-03T12:00:00Z',markdown:'The best one-way flight to London from Vienna in the past 72 hours is £65.',html:'<p>The best one-way flight to London from Vienna in the past 72 hours is £65.</p>'};
+ const rows=verifyOperatorPrices(input,entry,page);assert.equal(rows.length,1);assert.equal(rows[0].basis,'transfer_oneway_per_person');assert.equal(rows[0].quantity,2);assert.equal(rows[0].estimatedTotal,130);
+ const offers=toPlannerOffers({components:{flight:[],stay:[],transfer:rows,activity:[]},traces:[],elapsedMs:1,cached:false});
+ const brief={origin:'Vienna',destination:'London',startDate:'2027-05-20',endDate:'2027-05-20',adults:2,children:0,rooms:1,budget:1000,currency:'GBP',interests:[],pinnedInterests:[]};
+ const priced=plannerLine(brief,'transfer',{...offers[0],sourceSlot:slot.id});assert.equal(priced.total,130);assert.equal(priced.offer.semanticProof.unitQuote,page.markdown);assert.equal(priced.offer.matched,false);assert.equal(priced.offer.fromPrice,true);
+});
+
+test('flight source queries follow current cabin alternatives without restoring a retired first-class request',()=>{
+ const i={origin:'Boston',destination:'Istanbul',startDate:'2027-05-14',endDate:'2027-05-14',travelers:2,currency:'USD',slot:{id:'flight_out',kind:'flight',mode:'oneway'}};
+ const query=buildTripSourceQuery({...i,preferences:['First class is not necessary','Business or premium economy if there is a good deal']},{kind:'flight'});
+ assert.match(query,/business or premium economy/);assert.doesNotMatch(query,/first class/);
+ assert.match(buildTripSourceQuery({...i,preferences:['No first class, premium economy is fine']},{kind:'flight'}),/premium economy/);
+ assert.match(buildTripSourceQuery(i,{kind:'flight'}),/economy/);
+});
+
+test('missing-slot refinement reuses actual coverage pages and retries interrupted proof without repeating discovery',async()=>{
+ const input={origin:'Vienna',destination:'Prague',startDate:'2027-06-09',endDate:'2027-06-09',travelers:2,currency:'EUR',categories:['transfer'],preferences:[],slot:{id:'cache-proof',kind:'transfer',mode:'intercity',origin:'Vienna',destination:'Prague',startDate:'2027-06-09',endDate:'2027-06-09'}};
+ const page={url:'https://operator.example.org/vienna-prague',title:'Vienna to Prague tickets',markdown:'Vienna to Prague adult single ticket EUR25 per person.',html:'<p>Vienna to Prague adult single ticket EUR25 per person.</p>',observedAt:'2026-12-03T12:00:00Z'};let searches=0,reads=0,proofs=0;const seen=[];
+ const deps={search:async()=>{searches++;return {ok:true,results:[{url:page.url,title:page.title,description:''}]};},read:async()=>{reads++;return {ok:true,page};},browser:async()=>({ok:false,code:'unused'}),fx:async()=>null,semantic:async x=>{proofs++;seen.push(x.pages[0].page.observedAt);if(proofs===1)throw Error('Controlled interrupted proof');return [];}};
+ const signal=new AbortController().signal;
+ await sourceTripComponents(input,{signal,phase:'coverage',forceRefresh:true,workId:'one-source-pass'},deps);
+ const refined=await sourceTripComponents(input,{signal,phase:'refinement',forceRefresh:true,workId:'one-source-pass'},deps);
+ assert.equal(searches,1);assert.equal(reads,1);assert.equal(proofs,2);assert.deepEqual(seen,[page.observedAt,page.observedAt]);assert.ok(refined.traces.some(row=>row.phase==='reuse'));assert.equal(refined.components.transfer.some(row=>row.estimatedTotal!==null),false,'a retry alone cannot invent a price');
+ await sourceTripComponents({...input,preferences:['Prefer business-class connecting flights']},{signal,phase:'refinement',workId:'one-source-pass'},deps);
+ assert.equal(searches,2,'a cabin constraint change must not reuse a different preference lookup');
+ await sourceTripComponents(input,{signal,phase:'refinement',forceRefresh:true,workId:'a-different-source-pass'},deps);assert.equal(searches,3,'a new source job cannot borrow the previous job’s discovery work to bypass its explicit refresh');
+});
+
+test('bounded source diagnostics preserve late-leg failures instead of truncating to the first busy slot',()=>{
+ const {boundSourceTraces}=load('trip-planner-sources');
+ const traces=Array.from({length:180},(_,n)=>({kind:'stay',sourceSlot:'stay_1_1',phase:n===0?'search':'read',elapsedMs:n,outcome:n===0?'Initial hotel search':'Unpriced property page'}));
+ traces.push({kind:'flight',sourceSlot:'flight_out',phase:'search',elapsedMs:2,outcome:'Boston to Istanbul source search'});
+ traces.push({kind:'flight',sourceSlot:'flight_out',phase:'read',elapsedMs:3,outcome:'Rejected source evidence: flight_unit_not_oneway'});
+ traces.push({kind:'stay',sourceSlot:'stay_3_1',phase:'search',elapsedMs:4,outcome:'London double room source search'});
+ traces.push({kind:'stay',sourceSlot:'stay_3_1',phase:'read',elapsedMs:5,outcome:'Coverage deadline reached'});
+ const bounded=boundSourceTraces(traces,120);assert.equal(bounded.length,120);
+ assert.ok(bounded.some(t=>t.sourceSlot==='flight_out'&&t.outcome.includes('flight_unit_not_oneway')));assert.ok(bounded.some(t=>t.sourceSlot==='stay_3_1'&&t.outcome.includes('deadline')));
+ assert.ok(bounded.some(t=>t.sourceSlot==='flight_out'&&t.phase==='search'));assert.ok(bounded.some(t=>t.sourceSlot==='stay_1_1'&&t.phase==='search'));
+ assert.deepEqual(Array.from(boundSourceTraces([])),[],'an empty diagnostic collection does not manufacture a successful source read');
+});

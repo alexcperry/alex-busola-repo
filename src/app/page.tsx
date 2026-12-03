@@ -1040,7 +1040,7 @@ export default function Page() {
               ) : (
                 <VoiceAvatarPanel announcement={researchAnnouncement}
                   onVoiceTurn={handleVoiceTurn}
-                  greeting="Busola sandbox is listening. Describe the trip you have in mind."
+                  greeting="Hi, I’m Busola, your travel adviser. What sort of trip do you have in mind?"
                   onVoiceStop={handleVoiceStop}
                   onInterim={setVoiceInterim}
                   onEngagementReadyChange={handleEngagementReady}

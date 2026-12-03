@@ -103,7 +103,10 @@ function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot
     items.push(...(activities.get(date)??[]));
     if(!items.length){
       const city=slots.find(slot=>slot.mode==='room'&&slot.startDate<=date&&date<slot.endDate)?.destination;
-      items.push(city?`Free time in ${city}.`:'Free time.');
+      // Calendar tools own travel/check-in facts; they must not erase the
+      // model's validated leisure suggestions on the remaining days.
+      const suggestion=proposed.find(day=>day.date===date)?.description;
+      items.push(suggestion?clean(suggestion):city?`Free time in ${city}.`:'Free time.');
     }
     return {date,description:items.join(' ')};
   });
@@ -215,6 +218,8 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     if(Array.isArray(d.offerIds)&&new Set(d.offerIds).size!==d.offerIds.length)issue('day_offer_duplicate','Each selected product can appear only once within a travel day.');
     for(const id of Array.isArray(d.offerIds)?d.offerIds:[]){const offer=pool.get(id);if(offer?.startsAt&&validDate(offer.startsAt.slice(0,10))&&offer.startsAt.slice(0,10)!==d.date)issue('day_source_date_mismatch','The proposed day conflicts with the product date published by its source.',offer.kind,id);}
     if(/\b(?:we|i) (?:have |already )?(?:booked|reserved|confirmed)\b|\b(?:booking|reservation|seat|room|tour|flight)(?: has been| is| are) (?:confirmed|booked|reserved|guaranteed)\b/i.test(d.description))issue('reservation_claim_unsupported','No reservation tool has confirmed this proposed itinerary.');
+    const movementDay=slots.some(slot=>slot.startDate===d.date||slot.mode==='room'&&slot.endDate===d.date);
+    if(slots.length&&!movementDay&&/\bcheck[ -]?(?:in|out)\b|\b(?:fly|flight|return|head|travel)\s+(?:back\s+)?home\b|\bswitch\s+hotels?\b/i.test(d.description))issue('leisure_day_calendar_conflict','This date has no scheduled hotel change or return journey. Keep the existing bases and check-in/out dates; propose local leisure or an explicitly returning day trip instead.');
     days.push({date:d.date,description:clean(d.description)});
   }
   if(!days.length)issue('itinerary_missing','Write the proposed itinerary; do not rely on a server template.');

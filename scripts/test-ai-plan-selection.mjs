@@ -107,3 +107,14 @@ test('retaining a plan requires an explicit complete AI choice, a budget-only ed
  assert.equal(retain({...input,pricesReadAt:now-120001}),null,'Expired evidence cannot be reused');
  assert.equal(retain({...input,offers:offers.map(o=>({...o,observedAt:'2026-10-01T00:00:00Z'}))}),null,'Old observations cannot be made fresh by a new read timestamp');
 });
+
+test('dated multi-city tools preserve AI leisure suggestions instead of replacing them with generic free time',()=>{
+ const b={...brief,origin:'London',destination:'Tallinn, Helsinki',startDate:'2027-05-13',endDate:'2027-05-17',categories:['stay'],stops:[{city:'Tallinn',checkIn:'2027-05-13'},{city:'Helsinki',checkIn:'2027-05-16'}]};
+ const rooms=[offer('tallinn','stay',60,'per_room_night',{sourceSlot:'stay_1_1'}),offer('helsinki','stay',70,'per_room_night',{sourceSlot:'stay_2_1'})];
+ const days=['13','14','15','16','17'].map(day=>({date:'2027-05-'+day,description:day==='15'?'Enjoy a relaxed photography walk and leave the afternoon open.':'Suggested leisure time.'}));
+ const p=pass(validate({brief:b,offers:rooms,selection:{offerIds:{stay_1_1:'tallinn',stay_2_1:'helsinki'},days,reply:'Here is the proposed route.',rationale:'Time for photography.'}}));
+ assert.equal(p.days.find(d=>d.date==='2027-05-15').description,days[2].description);
+ const bad=validate({brief:b,offers:rooms,selection:{offerIds:{stay_1_1:'tallinn',stay_2_1:'helsinki'},days:days.map(d=>d.date==='2027-05-15'?{...d,description:'Check out of Tallinn and check into Helsinki today.'}:d),reply:'Proposed route.',rationale:'Sightseeing.'}});fails(bad,'leisure_day_calendar_conflict');
+ assert.match(p.days.find(d=>d.date==='2027-05-16').description,/Check out/);
+ assert.match(p.days.find(d=>d.date==='2027-05-16').description,/Check in/);
+});

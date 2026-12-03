@@ -5,7 +5,7 @@ import {store} from './store';
 import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
-import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
+import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,boundSourceTraces,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
 import {validateAIPlanSelection,retainAISelectedPlan,type AISelectedPlan} from './ai-plan-selection';
 import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
@@ -22,7 +22,7 @@ export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
-const SOURCE_CONTRACT='public-source-validity-v2';
+const SOURCE_CONTRACT='public-source-validity-v3';
 /** Keep traveler memory and product identities, while retiring old unqualified prices. */
 function refreshLegacyPrices(value:PlannerState):PlannerState {
  if(value.priceContract===SOURCE_CONTRACT)return value;
@@ -78,6 +78,9 @@ export async function plannerTurn(input:{
  /** Staging-only: background specialist collaboration. Enabled only when
   *  BUSOLA_SPECIALIST_TEAM=1; callback receives job-scoped monotonic updates. */
  onTeamUpdate?:(update:TravelTeamUpdate)=>void;
+ /** Same-job conversation rebases reuse the completed source pass. An explicit
+  * later resume can still retry missing components. */
+ reuseSourcedEvidenceOnly?:boolean;
  /** Yield before expensive coordination so the route can adopt a newly committed brief. */
  beforeRecommendation?:()=>Promise<void>;
  /** Hermetic test seam. Falls back to the real four-role specialist team. */
@@ -169,14 +172,14 @@ export async function plannerTurn(input:{
   return offer.amount===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
  }).slice(0,2));
  let teamAssessment=old?.teamAssessment;
- const checkpoint=()=>input.onCheckpoint?.({teamAssessment,delegatedDecision:input.resumeResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:traces?.slice(0,120),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
+ const checkpoint=()=>input.onCheckpoint?.({teamAssessment,delegatedDecision:input.resumeResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers,at:Date.now(),previousPlan,pendingOperation,sourceTrace:boundSourceTraces(traces??old?.sourceTrace??[]),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();
  let reply=decision.reply,provider=decision.provider;
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';
  const delegated=Boolean(input.deferResearch&&(decision.action==='search'||decision.action==='revise'));
  if(!delegated&&(decision.action==='search'||decision.action==='revise')){
   const cached=resume||(sameScope&&(decision.action==='revise'||input.resumeResearch===true)&&old?.key===key&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime);
-  const missingSlots=cached&&!resume?sourceSlots(brief).filter(slot=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
+  const missingSlots=cached&&!resume&&!input.reuseSourcedEvidenceOnly?sourceSlots(brief).filter(slot=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
   if(!cached||missingSlots.length){
    input.onProgress?.('searching_sources');
    const before=performance.now();
@@ -185,19 +188,36 @@ export async function plannerTurn(input:{
    offers=[...retainedOffers];
    if(!cached)pricesReadAt=null;
    traces=(old?.sourceTrace??[]).filter(t=>retainedOffers.some(o=>'sourceSlot' in t&&o.sourceSlot===t.sourceSlot));
-   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void)=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search',onPartial});
+   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void,phase?:'coverage'|'refinement')=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search',onPartial,phase,workId:input.requestId});
    if(slots.length){
     const sourcing=AbortSignal.any([input.signal,AbortSignal.timeout(110000)]);
-    const completed=await mapSourceSlots(slots,input.signal,async slot=>{
-     let partial:TripSourceReport|undefined;
+    type Slot=ReturnType<typeof sourceSlots>[number];
+    type Collected={offers:PlannerOffer[];traces:SourceTrace[]};
+    const bySlot=new Map<string,Collected>();
+    const collect=async(slot:Slot,phase:'coverage'|'refinement')=>{
+     const prior=bySlot.get(slot.id);let partial:TripSourceReport|undefined;
+     // Coverage gets a bounded turn INCLUDING queue time. Slow room pages
+     // cannot consume the entire trip's budget before later legs are visited.
+     const signal=AbortSignal.any([sourcing,AbortSignal.timeout(phase==='coverage'?60000:50000)]);
+     let result:Collected;
      try {
-      const report=await read(slotBrief(brief,slot),sourcing,slot,report=>{partial=report;});
-      const result={offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
-      offers=[...offers.filter(o=>o.sourceSlot!==slot.id),...result.offers];traces=[...(traces??[]).filter(t=>!('sourceSlot' in t)||t.sourceSlot!==slot.id),...result.traces];pricesReadAt=pricesReadAt??Date.now();checkpoint();
-      return result;
-     }catch(error){input.signal.throwIfAborted();return {offers:partial?toPlannerOffers(partial).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})):[],traces:[...(partial?.traces??[]).map(t=>({...t,sourceSlot:slot.id})),{kind:slot.kind,sourceSlot:slot.id,phase:'read' as const,elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':'Public source unavailable'}]};}
-    });
-    offers=[...retainedOffers,...completed.flatMap(r=>r.offers)];traces=completed.flatMap(r=>r.traces);
+      const report=await read(slotBrief(brief,slot),signal,slot,report=>{partial=report;},phase);
+      result={offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
+     }catch(error){
+      input.signal.throwIfAborted();
+      result={offers:partial?toPlannerOffers(partial).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})):prior?.offers??[],traces:[...(partial?.traces??prior?.traces??[]).map(t=>({...t,sourceSlot:slot.id})),{kind:slot.kind,sourceSlot:slot.id,phase:'read',elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':signal.aborted?`${phase} turn reached its budget; findings retained`:'Public source unavailable'}]};
+     }
+     bySlot.set(slot.id,result);
+     offers=[...retainedOffers,...[...bySlot.values()].flatMap(row=>row.offers)];
+     traces=[...(old?.sourceTrace??[]).filter(t=>retainedOffers.some(o=>'sourceSlot'in t&&o.sourceSlot===t.sourceSlot)),...[...bySlot.values()].flatMap(row=>row.traces)];
+     pricesReadAt=pricesReadAt??Date.now();checkpoint();return result;
+    };
+    // At most six coverage tasks; paid source requests retain their separate
+    // two-request FIFO limit. No refinement starts before every slot has had
+    // its initial bounded turn. The overall source deadline is still110s.
+    await mapSourceSlots(slots,input.signal,slot=>collect(slot,'coverage'),6);
+    const unpriced=slots.filter(slot=>!bySlot.get(slot.id)?.offers.some(offer=>offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null));
+    if(!sourcing.aborted&&unpriced.length)await mapSourceSlots(unpriced,input.signal,slot=>collect(slot,'refinement'),3);
    }else{
     const report=await read(brief,input.signal);
     traces=report.traces;offers=toPlannerOffers(report);
@@ -318,5 +338,5 @@ export async function plannerTurn(input:{
  const activeAgents=decision.action==='search'||decision.action==='revise'?(Object.keys(categoryFor) as (keyof typeof categoryFor)[]).filter(k=>offers.some(o=>o.kind===k)).map(k=>({category:categoryFor[k],label:({flight:'Flights',stay:'Hotels',transfer:'Airport transport',activity:'Experiences'})[k]+' · public sources',mode:'live' as const,elapsedMs:sourceMs,resultCount:offers.filter(o=>o.kind===k&&o.amount!==null).length})):[];
  // Legacy intent is display metadata only; it never controls this conversation.
  const response:OrchestratorResponse={requestId:input.requestId,intent:parseIntentFromMessages(messages),turnPurpose:decision.action==='ask'?'clarification':status==='not_run'?'help':'search',searchStatus:status,activeAgents,options:[],byCategory:{},reply,spokenReply:reply,clarifyingQuestions:decision.action==='ask'?[reply]:[],trip:null,memoryUsed:decision.notes,dataModeSummary:{live:offers.length,mock:0},timing:{totalMs:elapsedMs,phases:{publicSourcesMs:sourceMs,modelMs:modelCallMs}},sandbox:true,transactions:'disabled',planner:view};
- return {profileFacts:decision.profileFacts??[],response,state:{teamAssessment,delegatedDecision:decision.researchAllowed===false?undefined:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:traces??old?.sourceTrace,briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:plan?null:previousPlan,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces};
+ return {profileFacts:decision.profileFacts??[],response,state:{teamAssessment,delegatedDecision:decision.researchAllowed===false?undefined:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:boundSourceTraces(traces??old?.sourceTrace??[]),briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:plan?null:previousPlan,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces:traces??old?.sourceTrace??null};
 }

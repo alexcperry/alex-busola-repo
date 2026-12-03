@@ -15,7 +15,7 @@ Object.assign(process.env,{NODE_ENV:'test',BUSOLA_STATE_DB_PATH:join(directory,'
 const modules=new Map();
 function load(name,parent=join(root,'src/lib')) {
  if(name==='next/server')return {NextResponse:class extends Response {static json(value,init){return Response.json(value,init);}}};
- if(name.startsWith('node:'))return nativeRequire(name);
+ if(name.startsWith('node:')||name==='parse5')return nativeRequire(name);
  const filename=name.startsWith('@/')?join(root,'src',name.slice(2)):resolve(parent,name);
  const file=/\.(?:mjs|ts)$/.test(filename)?filename:existsSync(`${filename}.ts`)?`${filename}.ts`:join(filename,'index.ts');
  if(file.endsWith('.mjs'))return nativeRequire(file);

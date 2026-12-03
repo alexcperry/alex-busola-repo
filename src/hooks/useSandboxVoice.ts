@@ -47,19 +47,20 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const startAbort=useRef<AbortController|null>(null),speechAbort=useRef<AbortController|null>(null);
  const endTimer=useRef<ReturnType<typeof setTimeout>>(),turnTimer=useRef<ReturnType<typeof setTimeout>>();
  const queue=useRef<{text:string;action?:UIAction;retry:boolean;turnId:string}[]>([]),processing=useRef(false),fragments=useRef(''),spoken=useRef(''),speakingUntil=useRef(0);
+ const continuationGrace=useRef('');
  const fragmentTurn=useRef(''),playbackTurn=useRef<Correlation>({}),lastSubmitted=useRef<{text:string;at:number}>({text:'',at:0});
  const events=useRef<Event[]>([]);
  const diagnosticFlag=useRef(diagnostics);diagnosticFlag.current=diagnostics;
  const idleTimer=useRef<ReturnType<typeof setTimeout>>();
  const ownsLease=useRef(false);
  const announcement=useRef<string|null>(null);
- const userSpeaking=useRef(false);
+ const userSpeaking=useRef(false),interimSpeech=useRef(false);
  const pumpRef=useRef<()=>Promise<void>>(async()=>{});
  const mark=(stage:string,correlation:Correlation={})=>{if(diagnosticFlag.current)events.current=[...events.current.slice(-199),{stage,at:performance.now(),...correlation}];};
  useEffect(()=>{if(!diagnostics)events.current=[];},[diagnostics]);
 
  const stop=useCallback(async()=>{
-  announcement.current=null;userSpeaking.current=false;
+  announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;
   ++epoch.current;++replyEpoch.current;connected.current=false;startAbort.current?.abort();speechAbort.current?.abort();
   clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;clearTimeout(idleTimer.current);queue.current=[];fragments.current='';fragmentTurn.current='';playbackTurn.current={};processing.current=false;spoken.current='';speakingUntil.current=0;lastSubmitted.current={text:'',at:0};
   const isolated=noiseInput.current;noiseInput.current=null;
@@ -128,6 +129,10 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    mark(answer?'brain_returned':'brain_failed_or_cancelled',correlation);
    if(!answer){retain();setError('Your words are kept in this session. Continue or retry when ready.');return;}
    activeTurn=undefined;
+   // Keep listening while a continuation is still arriving. Commit the first
+   // turn's facts, but do not speak its now-stale question over the traveler.
+   while(current()&&(userSpeaking.current||fragments.current))await new Promise<void>(resolve=>setTimeout(resolve,50));
+   if(!current())return;
    if(!queue.current.length)await speak(answer.text,run,correlation);
   }}catch(e){if(current()){retain();interrupt();setError(e instanceof Error?e.message:'Voice reply failed.');}}
   finally{if(current()){processing.current=false;setPhase('listening');clearTimeout(idleTimer.current);idleTimer.current=setTimeout(()=>{setError('Voice stopped after thirty minutes without a new turn.');void stop();},1800000);}}
@@ -147,7 +152,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   appendPending(queue.current,{text:clean,action,retry,turnId});
   setInterim('');void pump();
  },[interrupt,pump]);
- const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
+ const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
 
  const start=useCallback(async()=>{
   await stop();setError('');const run=epoch.current;setPhase('connecting');events.current=[];mark('start_clicked');
@@ -187,7 +192,18 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    if(run!==epoch.current||abort.signal.aborted){void renderer.stop().catch(()=>{});video.remove();player.remove();return;}
    ensure();if(!avatarRef.current)throw Error('Avatar display is unavailable.');avatarRef.current.replaceChildren(video,player);mark('renderer_connected');
    void player.play().catch(()=>{if(run===epoch.current)setSoundBlocked(true);});
-   const flush=()=>{userSpeaking.current=false;clearTimeout(turnTimer.current);turnTimer.current=undefined;const text=fragments.current.trim(),turnId=fragmentTurn.current||crypto.randomUUID();fragments.current='';fragmentTurn.current='';if(text&&!isMuted.current){mark('stt_submitted',{turnId});submit(text,undefined,false,turnId);}};
+   const flush=()=>{
+    clearTimeout(turnTimer.current);turnTimer.current=undefined;
+    const text=fragments.current.trim(),turnId=fragmentTurn.current||crypto.randomUUID();
+    // A conjunction at the end is often a pause inside a correction. Allow
+    // one extra short grace window, never an unbounded wait or a second AI
+    // request for the unfinished fragment. Ordinary complete turns stay fast.
+    if(continuationGrace.current!==turnId+':'+text&&text&&!isMuted.current&&/\b(?:or|and|but|because|unless|rather than|instead of)[\s,.]*$/i.test(text)){
+     continuationGrace.current=turnId+':'+text;mark('continuation_grace',{turnId});turnTimer.current=setTimeout(flush,750);return;
+    }
+    userSpeaking.current=false;continuationGrace.current='';fragments.current='';fragmentTurn.current='';
+    if(text&&!isMuted.current){mark('stt_submitted',{turnId});submit(text,undefined,false,turnId);}
+   };
    const receiveTranscript=(event:{data:string})=>{
     if(run!==epoch.current||isMuted.current)return;
     let msg;try{msg=JSON.parse(event.data);}catch{return;}
@@ -196,10 +212,10 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
     if(msg.type==='Results'){
      const alternative=msg.channel?.alternatives?.[0];const text=String(alternative?.transcript||'').trim();
      if(text&&spoken.current&&isLikelyEcho(text,spoken.current))return;
-     if(!msg.is_final){if(text){userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);turnTimer.current=undefined;
+     if(!msg.is_final){if(text){interimSpeech.current=true;userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);turnTimer.current=undefined;
       if(shouldInterruptSpeech(text,spoken.current,alternative?.confidence)){mark('interim_barge_in',playbackTurn.current);interrupt();}
      }return;}
-     if(text){if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){setInterim('Speech was unclear. Please repeat that.');return;}
+     if(text){interimSpeech.current=false;if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){if(msg.speech_final&&!fragments.current)userSpeaking.current=false;setInterim('Speech was unclear. Please repeat that.');return;}
       if(!fragmentTurn.current)fragmentTurn.current=crypto.randomUUID();
       fragments.current+=(fragments.current?' ':'')+text;setInterim(fragments.current);mark('stt_final',{turnId:fragmentTurn.current});
       if(performance.now()<speakingUntil.current)interrupt();
@@ -209,8 +225,16 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
      // Empty end-of-speech notifications confirm the existing boundary; they
      // must not restart the grace window after a final text fragment. New
      // speech/interims cancel it above, and a new final text arms a fresh one.
-     if(text||msg.speech_final&&turnTimer.current===undefined){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
-    }else if(msg.type==='UtteranceEnd')flush();
+     if(text){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
+     else if(msg.speech_final&&!interimSpeech.current&&!fragments.current)userSpeaking.current=false;
+    }else if(msg.type==='UtteranceEnd'){
+     // A delayed provider boundary may arrive after new speech has already
+     // cancelled the final-text timer. Never submit the earlier fragment
+     // while its correction is still arriving as interim speech.
+     if(userSpeaking.current&&turnTimer.current===undefined){if(!fragments.current&&!interimSpeech.current)userSpeaking.current=false;else return;}
+     if(turnTimer.current!==undefined&&continuationGrace.current===fragmentTurn.current+':'+fragments.current.trim())return;
+     flush();
+    }
    };
    let sendPcm:((data:ArrayBuffer)=>void)=()=>{};
    if(status.inputTransport==='livekit-noise'){
@@ -240,7 +264,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   }catch(e){if(run===epoch.current){setError(e instanceof Error?e.message:'Voice startup failed.');await stop();}}
  },[stop,submit,interrupt,speak,pump]);
 
- const toggleMute=useCallback(()=>{isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
+ const toggleMute=useCallback(()=>{userSpeaking.current=false;interimSpeech.current=false;isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
  const enableSound=useCallback(async()=>{try{await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
  useEffect(()=>{const leave=()=>{void stop();};window.addEventListener('pagehide',leave);return()=>{window.removeEventListener('pagehide',leave);void stop();};},[stop]);
  return {noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};

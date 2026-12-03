@@ -9,7 +9,7 @@ const routeCode=compile('../src/lib/travel-team-research-route.ts');
 const teamStateCode=compile('../src/lib/travel-team-state.ts');
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 const brief=()=>({origin:'London',destination:'Lisbon and Madrid',startDate:'2027-05-11',endDate:'2027-05-20',adults:3,children:0,rooms:2,budget:5500,currency:'EUR',interests:['Alfama food tour'],pinnedInterests:['Alfama food tour'],preferences:[],stops:[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-16'}],roomOccupancies:[2,1],categories:['flight','stay','transfer','activity']});
-const plannerState=(token,b=brief())=>({token,key:`source-${token}`,delegatedDecision:{action:'search',brief:b,notes:[],keepOfferIds:[],reply:'',reason:'Build the itinerary',provider:'test',modelCallMs:0},priceContract:'public-source-validity-v2',offers:[],view:{brief:b,plan:null,pricesReadAt:null,reused:false,preferences:[],notes:[],researchPending:true,elapsedMs:0},at:Date.now()});
+const plannerState=(token,b=brief())=>({token,key:`source-${token}`,delegatedDecision:{action:'search',brief:b,notes:[],keepOfferIds:[],reply:'',reason:'Build the itinerary',provider:'test',modelCallMs:0},priceContract:'public-source-validity-v3',offers:[],view:{brief:b,plan:null,pricesReadAt:null,reused:false,preferences:[],notes:[],researchPending:true,elapsedMs:0},at:Date.now()});
 function fixture(){
  const rows=new Map(),states=new Map([['head',plannerState('head')]]),saved=[],cache=[],calls=[],appendCalls=[];
  let head='head',generation='gen',active=false,run,turnText='Plan Portugal and Spain for EUR5500';
@@ -48,7 +48,7 @@ test('date change retires old job rather than publishing old quotes under new da
 test('activity interest change retains flights and invalidates only activity evidence for re-read',async()=>{
  const f=fixture(),started=deferred(),finish=deferred();f.setRun(async(i,n)=>{if(n===1){started.resolve();await finish.promise;}return result(i.savedState);});
  const response=await f.POST(f.request());await started.promise;f.setHead('new-interest',{interests:['Alfama food tour','Prado'],pinnedInterests:['Alfama food tour']});finish.resolve();await readChatEventStream(response);
- assert.deepEqual(Array.from(f.calls[1].savedState.offers,o=>o.id),['flight-offer']);assert.equal(f.calls[1].savedState.view.brief.pinnedInterests[0],'Alfama food tour');
+ assert.deepEqual(Array.from(f.calls[1].savedState.offers,o=>o.id),['flight-offer']);assert.equal(f.calls[1].savedState.view.brief.pinnedInterests[0],'Alfama food tour');assert.equal(f.calls[1].reuseSourcedEvidenceOnly,false,'an explicitly changed requested activity must be looked up, not frozen as missing');
 });
 test('clear generation suppresses late team snapshots, cache and final plan',async()=>{
  const f=fixture(),started=deferred(),finish=deferred();f.setRun(async i=>{started.resolve();await finish.promise;i.onTeamUpdate({jobId:i.requestId,sequence:1,at:Date.now(),stage:'researching',brief:i.savedState.view.brief,specialists:[],sourcedOptions:[]});return result(i.savedState);});
@@ -109,19 +109,34 @@ test('pre-coordinator revision restart keeps gathered evidence and assessment bu
   const inherited=i.savedState.offers.length>0;const offers=inherited?i.savedState.offers:result(i.savedState).state.offers;if(!inherited)sourceCalls++;
   const teamAssessment=i.savedState.teamAssessment??{evidenceKey:'same-evidence',notes:['Flight and experience evidence checked.'],findings:[],at:Date.now()};if(!i.savedState.teamAssessment)specialistCalls++;
   i.onCheckpoint({...i.savedState,offers,teamAssessment,view:{...i.savedState.view,pricesReadAt:Date.now()}});
+  i.onProgress('building_itinerary');
   if(n===1){prepared.resolve();await continueToHook.promise;}
   await i.beforeRecommendation();coordinatorCalls++;return result({...i.savedState,offers,teamAssessment});
  });
  const response=await f.POST(f.request());await prepared.promise;f.setHead('photography',{},'We enjoy street photography and relaxed cafe mornings.');f.states.get('photography').view.ai={action:'answer'};f.states.get('photography').view.notes=['street photography','relaxed cafe mornings'];continueToHook.resolve();
- const out=await readChatEventStream(response);assert.equal(sourceCalls,1);assert.equal(specialistCalls,1);assert.equal(coordinatorCalls,1);assert.equal(f.calls.length,2);assert.equal(f.calls[1].messages.at(-1).content,'We enjoy street photography and relaxed cafe mornings.');assert.deepEqual(Array.from(f.calls[1].savedState.view.notes),['street photography','relaxed cafe mornings']);assert.equal(f.calls[1].savedState.teamAssessment.evidenceKey,'same-evidence');assert.equal(out.basisToken,'photography');assert.equal(f.appendCalls.at(-1).expectedToken,'photography');
+ const out=await readChatEventStream(response);assert.equal(sourceCalls,1);assert.equal(specialistCalls,1);assert.equal(coordinatorCalls,1);assert.equal(f.calls.length,2);assert.equal(f.calls[1].reuseSourcedEvidenceOnly,true,'a same-job rebase must not start a second missing-price search');assert.equal(f.calls[1].messages.at(-1).content,'We enjoy street photography and relaxed cafe mornings.');assert.deepEqual(Array.from(f.calls[1].savedState.view.notes),['street photography','relaxed cafe mornings']);assert.equal(f.calls[1].savedState.teamAssessment.evidenceKey,'same-evidence');assert.equal(out.basisToken,'photography');assert.equal(f.appendCalls.at(-1).expectedToken,'photography');
 });
 test('a budget edit during the coordinator still uses post-result CAS rebase',async()=>{
  const f=fixture(),coordinatorStarted=deferred(),finishCoordinator=deferred();let coordinatorCalls=0;
  f.setRun(async(i,n)=>{i.onCheckpoint({...i.savedState,offers:result(i.savedState).state.offers,view:{...i.savedState.view,pricesReadAt:Date.now()}});await i.beforeRecommendation();coordinatorCalls++;if(n===1){coordinatorStarted.resolve();await finishCoordinator.promise;}return result(i.savedState);});
- const response=await f.POST(f.request());await coordinatorStarted.promise;f.setHead('late-budget',{budget:5250});finishCoordinator.resolve();const out=await readChatEventStream(response);assert.equal(coordinatorCalls,2);assert.equal(out.reply,'Itinerary under 5250');assert.equal(out.basisToken,'late-budget');assert.equal(f.saved[0].state.view.brief.budget,5250);
+ const response=await f.POST(f.request());await coordinatorStarted.promise;f.setHead('late-budget',{budget:5250});finishCoordinator.resolve();const out=await readChatEventStream(response);assert.equal(coordinatorCalls,2);assert.equal(f.calls[1].reuseSourcedEvidenceOnly,true,'a post-result CAS rebase must also retain the completed source pass');assert.equal(out.reply,'Itinerary under 5250');assert.equal(out.basisToken,'late-budget');assert.equal(f.saved[0].state.view.brief.budget,5250);
 });
 test('a no-search committed before coordination prevents any coordinator call',async()=>{
  const f=fixture(),prepared=deferred(),release=deferred();let coordinatorCalls=0;
  f.setRun(async i=>{i.onCheckpoint({...i.savedState,offers:result(i.savedState).state.offers,view:{...i.savedState.view,pricesReadAt:Date.now()}});prepared.resolve();await release.promise;await i.beforeRecommendation();coordinatorCalls++;return result(i.savedState);});
  const response=await f.POST(f.request());await prepared.promise;f.setHead('declined',{},'Do not search or build a plan yet.');f.states.get('declined').delegatedDecision=undefined;f.states.get('declined').view.researchPending=false;release.resolve();await assert.rejects(()=>readChatEventStream(response));assert.equal(coordinatorCalls,0);assert.equal(f.saved.length,0);assert.equal(f.calls.length,1);
+});
+
+
+test('an explicit activity change before coordination permits refresh of retired activity evidence',async()=>{
+ const f=fixture(),prepared=deferred(),continueToHook=deferred();
+ f.setRun(async(i,n)=>{
+  i.onCheckpoint({...i.savedState,offers:result(i.savedState).state.offers,view:{...i.savedState.view,pricesReadAt:Date.now()}});i.onProgress('building_itinerary');
+  if(n===1){prepared.resolve();await continueToHook.promise;}
+  await i.beforeRecommendation();return result(i.savedState);
+ });
+ const response=await f.POST(f.request());await prepared.promise;
+ f.setHead('new-experience',{interests:['Alfama food tour','Prado'],pinnedInterests:['Alfama food tour']},'Please add the Prado visit and revise the itinerary.');f.states.get('new-experience').view.ai={action:'revise'};
+ continueToHook.resolve();await readChatEventStream(response);
+ assert.equal(f.calls.length,2);assert.equal(f.calls[1].reuseSourcedEvidenceOnly,false);assert.deepEqual(Array.from(f.calls[1].savedState.offers,o=>o.id),['flight-offer']);
 });

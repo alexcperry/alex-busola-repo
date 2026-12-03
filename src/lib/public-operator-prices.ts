@@ -107,7 +107,10 @@ export function publicOperatorPages(i:TripSourceInput):OperatorPage[]{
   {url:'https://www.emtmadrid.es/ViajarenBus/Titulosytarifas.aspx?lang=en-GB',read:p=>one(airportRate(p,city))}
  ];
  if(slot.mode==='intercity'&&/^[a-z]+(?: [a-z]+)*$/.test(origin)&&/^[a-z]+(?: [a-z]+)*$/.test(city)){
-  return [{url:`https://global.flixbus.com/bus-routes/bus-${origin.replaceAll(' ','-')}-${city.replaceAll(' ','-')}`,read:p=>one(busRate(p,origin,city))}];
+  return [
+   {url:`https://www.momondo.co.uk/flights/${origin.replaceAll(' ','-')}/${city.replaceAll(' ','-')}`,read:p=>{const fare=recentOneWayExample(p,origin,city);return fare?[{...fare,basis:'transfer_oneway_per_person'}]:[];}},
+   {url:`https://global.flixbus.com/bus-routes/bus-${origin.replaceAll(' ','-')}-${city.replaceAll(' ','-')}`,read:p=>one(busRate(p,origin,city))}
+  ];
  }
  const experience=[...(i.interests??[]),...(i.pinnedInterests??[])].join(' ');
  if(slot.mode==='experience'&&city==='lisbon'&&/\balfama\b/i.test(experience)&&/food|culinary|tastings?/i.test(experience)){

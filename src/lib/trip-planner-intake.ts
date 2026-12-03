@@ -68,9 +68,9 @@ export function normalizeSpokenMoney(text:string):string {
     }
     return parts.length?total+group:null;
   };
-  return text.replace(expression,(all,phrase:string,offset:number)=>{
+  const replaceAmount=(all:string,phrase:string,offset:number,source:string)=>{
     // Never reinterpret the suffix of an unsupported compound amount.
-    if(/\b(?:point|half|quarter)\s*$/i.test(text.slice(0,offset)))return all;
+    if(/\b(?:point|half|quarter)\s*$/i.test(source.slice(0,offset)))return all;
     const parts=phrase.toLowerCase().split(/[ -]+/).filter(w=>w!=='and');
     const point=parts.indexOf('point');let value:number|null;
     if(point>=0){
@@ -81,6 +81,16 @@ export function normalizeSpokenMoney(text:string):string {
       value=(left+Number('0.'+fraction.map(w=>small[w]).join('')))*scale;
     }else value=integer(parts);
     return value!==null&&value>0&&value<=10000000?String(Math.round(value*100)/100)+' ':all;
+  };
+  const suffixed=text.replace(expression,(all,phrase:string,offset:number)=>replaceAmount(all,phrase,offset,text));
+  const prefixed=new RegExp('('+cc+')\\s+\\b((?:'+words+')(?:[ -]+(?:and[ -]+)?(?:'+words+'))*)\\b','gi');
+  return suffixed.replace(prefixed,(all,currency:string,phrase:string,offset:number)=>{
+    // A following party/date unit is not part of a monetary amount. Do not
+    // absorb 'and two travelers' into 'ten thousand' as 10002.
+    const after=suffixed.slice(offset+all.length);
+    if(/^\s+(?:adults?|travell?ers?|people|persons?|rooms?|nights?|days?)\b/i.test(after)||/^\s+(?:(?:and\s+)?(?:a\s+)?)?(?:half|halves|quarters?|thirds?|fourths?|fifths?|sixths?|eighths?|tenths?|hundredths?)\b/i.test(after))return all;
+    const converted=replaceAmount(phrase,phrase,offset+all.indexOf(phrase),suffixed);
+    return converted===phrase?all:currency+' '+converted.trim();
   });
 }
 

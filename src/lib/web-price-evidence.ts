@@ -162,16 +162,38 @@ export function selectedPriceCurrency(page: PublicPage): { code: string; label: 
       const label = clean(attribute(markup, 'aria-label'));
       const codes = [...label.matchAll(/\b[A-Z]{3}\b/g)].map(m => m[0]).filter(code => currencies.has(code));
       // The label must describe displayed prices, not a menu of possible currencies.
-      if (/^prices (?:shown )?in\s+/i.test(label) && codes.length === 1) {
+      if ((/^prices (?:shown )?in\s+/i.test(label)||/^currency:\s*(?:[$€£]\s*)?[A-Z]{3}$/i.test(label)) && codes.length === 1) {
         const tail = html.slice(token.index! + markup.length, token.index! + markup.length + 3000);
         const end = tail.search(/<\/button\s*>/i);
-        const content = end >= 0 ? tail.slice(0, end) : '';
+        const content = (end >= 0 ? tail.slice(0, end) : '').replace(/<svg\b[^>]*\baria-hidden=["']true["'][^>]*>[\s\S]*?<\/svg\s*>/gi,'');
         const hasHiddenChild = [...content.matchAll(/<[^>]+>/g)].some(token => marksHidden(token[0]));
         const visibleText = !hasHiddenChild ? clean(content.replace(/<[^>]+>/g, '')) : '';
         if (new RegExp(`\\b${codes[0]}\\b`).test(visibleText)) found.set(codes[0], label);
       }
     }
     if (!voidTags.has(tag) && !markup.endsWith('/>')) stack.push({ tag, hidden });
+  }
+  // A publisher's current user display context can also identify currency,
+  // but only when real structured price data independently corroborates it.
+  // Do not execute scripts or treat quoted examples as runtime state.
+  const runtime=new Set<string>(),structured=new Set<string>();
+  for(const match of page.html.slice(0,600000).matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)){
+    const body=match[2];
+    if(/type\s*=\s*["']application\/ld\+json["']/i.test(match[1])){
+      try{const walk=(value:unknown,depth=0)=>{if(depth>18||!value||typeof value!=='object')return;if(Array.isArray(value)){value.forEach(item=>walk(item,depth+1));return;}const row=value as Record<string,unknown>;if(typeof row.priceCurrency==='string'&&currencies.has(row.priceCurrency)&&['price','minPrice','maxPrice','lowPrice','highPrice'].some(key=>typeof row[key]==='number'||typeof row[key]==='string'))structured.add(row.priceCurrency);Object.values(row).forEach(item=>walk(item,depth+1));};walk(JSON.parse(body));}catch{}
+      continue;
+    }
+    const quoted=[...body.matchAll(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g)].map(token=>({start:token.index!,end:token.index!+token[0].length}));
+    const inside=(index:number)=>quoted.some(token=>token.start<=index&&index<token.end);
+    for(const context of body.matchAll(/(?:^|[,;{])\s*([A-Za-z_$][\w$]*UserContext|userContext)\s*:\s*\{([^{}]{1,5000})\}/gi)){
+      if(inside(context.index!))continue;
+      const at=context.index!+context[0].indexOf('{',context[0].indexOf(context[1])+context[1].length)+1;
+      for(const currency of context[2].matchAll(/(?:^|,)\s*currencyCode\s*:\s*["']([A-Z]{3})["']/g))if(!inside(at+currency.index!+currency[0].indexOf('currencyCode'))&&currencies.has(currency[1]))runtime.add(currency[1]);
+    }
+  }
+  if(runtime.size){
+    if(runtime.size!==1||structured.size!==1||[...runtime][0]!==[...structured][0]||found.size&&([...found.keys()].some(code=>!runtime.has(code))))return null;
+    found.set([...runtime][0],'Publisher current user display currency, corroborated by structured prices');
   }
   return found.size === 1 ? { code: [...found.keys()][0], label: [...found.values()][0] } : null;
 }

@@ -1,0 +1,29 @@
+{
+  "description": "Actual previously accepted partial bundle quotation excerpts; offline regression",
+  "title": "Basilica Cistern & Bosphorus Cruise Combo | Skip-the-Line",
+  "url": "https://book.tickets-istanbul.com/book/33487/select/?cookieBanner=false&currencyCode=EUR&srcPageType=city",
+  "proof": {
+    "contract": "public-source-semantics-v1",
+    "sourceUrl": "https://book.tickets-istanbul.com/book/33487/select/?cookieBanner=false&currencyCode=EUR&srcPageType=city",
+    "productUrl": "https://book.tickets-istanbul.com/book/33487/select/?cookieBanner=false&currencyCode=EUR&srcPageType=city",
+    "observedAt": "2026-12-03T08:08:52.235Z",
+    "priceRole": "base_product",
+    "basis": "per_person",
+    "amount": 57.49,
+    "currency": "EUR",
+    "productQuote": "p-the-Line Ticket + Bosphorus Sightseeing Cruise [![Tickets Istanbul logo](https://cdn-imgix.headout.com/media/logos/494-tickets-istanbul-logo-a7f3bfb3.svg?fm=svg&crop=faces&auto=compress%2Cformat&fit=min)](https://www.tickets-istanbul.com/) Sign in 1 Basilica Cistern Skip-the-Line T",
+    "priceQuote": "e collect their ticket directly at the venue with a valid passport. Adult 7 to 99 yrs 1Adult selected quantity 1, Minimum 1, Maximum 10, Price €57.49 €57.49 Child Upto 6 yrs 0Child selected quantity 0, Minimum 0, Maximum 9, Price €0 €0 2 Bosphorus Sightseeing Cruise with Optional Audio Guide Sightseeing Cruise with Multilingual Audio Guide Select a date ThuDec 3€10.92 FriDec",
+    "unitQuote": "e collect their ticket directly at the venue with a valid passport. Adult 7 to 99 yrs 1Adult selected quantity 1, Minimum 1, Maximum 10, Price €57.49 €57.49 Child Upto 6 yrs 0Child selected quantity 0, Minimum 0, Maximum 9, Price €0 €0 2 Bosphorus Sightseeing Cruise with Optional Audio Guide Sightseeing Cruise with Multilingual Audio Guide Select a date ThuDec 3€10.92 FriDec",
+    "applicabilityQuote": "Sign in 1 Basilica Cistern Skip-the-Line Tickets Basilica Cistern Skip-the-Line Tickets with Audio Guide Select a date ThuDec 3€57.49 FriDec 4€57.49 SatDec 5€57.49 SunDec 6€57.49 MonDec 7€57.49 TueDec 8€57.49 WedDec 9€57.49 More dates All prices are in EUR (€) Enter anytime within operating hours 9:00am–6:30pm Select number of tickets Likely to sell out Children aged 0–6 can enter for free. Please collect their ticket directly at the",
+    "readerProvider": "claude",
+    "readerModel": "claude-opus-5",
+    "conversion": {
+      "originalAmount": 57.49,
+      "originalCurrency": "EUR",
+      "targetCurrency": "USD",
+      "rate": 1.0856,
+      "date": "2026-12-02",
+      "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+    }
+  }
+}

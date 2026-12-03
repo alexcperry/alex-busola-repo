@@ -88,14 +88,14 @@ test('model-led gathering, real tool math, budget revision and follow-up retain 
  const readSources=async(input,options)=>{sourceArgs.push({input,options});return report;};
  let messages=[user(first)];
  const a=await plannerTurn(baseInput(messages,{runModel:model,readSources}));
- assert.equal(a.response.reply,question);assert.equal(a.response.searchStatus,'needs_details');assert.equal(a.response.planner.plan,null);assert.equal(sourceArgs.length,0);assert.equal(a.response.planner.ai.provider,provider);
+ assert.equal(a.response.reply,question);assert.equal(a.response.searchStatus,'needs_details');assert.equal(a.traces,null,'no prior evidence and no source execution remains unknown, never a synthetic source receipt');assert.equal(a.response.planner.plan,null);assert.equal(sourceArgs.length,0);assert.equal(a.response.planner.ai.provider,provider);
  messages=[...messages,assistant(a.response.reply),user(details)];
  const b=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...a.state,token:'a'}}));
  assert.equal(sourceArgs.length,1);assert.equal(sourceArgs[0].input.destination,'Seville');assert.equal(sourceArgs[0].input.origin,'Helsinki');assert.equal(sourceArgs[0].input.travelers,2);assert.deepEqual(Array.from(sourceArgs[0].input.preferences),['vegetarian food','quiet room']);
  assert.equal(b.response.planner.plan.decisionSource,'ai');assert.equal(b.response.planner.plan.subtotal,1132);assert.equal(b.response.planner.plan.remaining,168);assert.match(b.response.reply,/€1,132\.00/);assert.ok(!b.response.reply.includes('{{'));assert.equal(b.response.planner.plan.selectedOfferIds.stay,ids['Seville quiet courtyard room']);
  messages=[...messages,assistant(b.response.reply),user(cut)];
  const c=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...b.state,token:'b'}}));
- assert.equal(sourceArgs.length,1,'Fresh offers are reused for a budget-only revision.');assert.equal(c.response.planner.reused,true);assert.equal(c.response.planner.brief.budget,1050);assert.equal(c.response.planner.brief.startDate,'2027-06-09');assert.deepEqual(Array.from(c.response.planner.notes),['Vegetarian food','Quiet room','A food tour is a priority']);
+ assert.equal(sourceArgs.length,1,'Fresh offers are reused for a budget-only revision.');assert.equal(JSON.stringify(c.traces),JSON.stringify(b.traces),'a no-search rebase must return the retained source evidence, not null diagnostics');assert.equal(c.response.planner.reused,true);assert.equal(c.response.planner.brief.budget,1050);assert.equal(c.response.planner.brief.startDate,'2027-06-09');assert.deepEqual(Array.from(c.response.planner.notes),['Vegetarian food','Quiet room','A food tour is a priority']);
  assert.equal(c.response.planner.plan.subtotal,952);assert.equal(c.response.planner.plan.remaining,98);assert.equal(c.response.planner.plan.selectedOfferIds.activity,b.response.planner.plan.selectedOfferIds.activity);assert.equal(c.response.planner.plan.lines.find(l=>l.kind==='activity').locked,true);assert.equal(c.response.planner.plan.selectedOfferIds.stay,ids['Seville simpler quiet room']);assert.match(c.response.reply,/€250\.00 reduction/);assert.match(c.response.reply,/€952\.00/);
  messages=[...messages,assistant(c.response.reply),user('Why did you arrange the days like that?')];
  const d=await plannerTurn(baseInput(messages,{runModel:model,readSources,savedState:{...c.state,token:'c'}}));
@@ -185,7 +185,7 @@ test('upgrading legacy price memory retains traveler facts and selected identiti
  const before=JSON.stringify(legacy),key='dialogue:legacy-upgrade:web-plan-v1';
  rows.set(key,structuredClone(legacy));
  const recovered=loadPlannerState('legacy-upgrade','legacy-price-token');
- assert.equal(recovered.priceContract,'public-source-validity-v2');
+ assert.equal(recovered.priceContract,'public-source-validity-v3');
  assert.deepEqual(recovered.view.brief,legacy.view.brief);assert.deepEqual(recovered.view.notes,legacy.view.notes);
  assert.deepEqual(recovered.pendingOperation,legacy.pendingOperation);
  assert.equal(recovered.view.plan,null);assert.equal(recovered.view.pricesReadAt,null);assert.equal(recovered.offers.length,0);
@@ -234,7 +234,7 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  const choose=async messages=>{
   if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
   const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
-  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2&&calls===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Follow the corresponding proposed itinerary.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
+  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2&&calls===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Enjoy an unhurried neighborhood walk and time for photography.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
  };
  const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
  const plan=result.response.planner.plan;
@@ -253,7 +253,7 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
  assert.equal(plan.lines.find(l=>l.sourceSlot==='transfer_1').total,30);
  const day=date=>plan.days.find(d=>d.date===date).description;
  assert.match(day('2027-05-11'),/Planned flight from London Gatwick to Lisbon.*airport into Lisbon.*Check in/);
- assert.match(day('2027-05-13'),/Free time in Lisbon/);
+ assert.equal(day('2027-05-13'),'Enjoy an unhurried neighborhood walk and time for photography.');
  assert.match(day('2027-05-15'),/Check out.*Travel from Lisbon to Madrid.*Check in/);
  assert.match(day('2027-05-20'),/Check out.*Madrid to the airport.*flight from Madrid to London Gatwick/);
  assert.equal(plan.days.filter(d=>d.description.includes('flight from Madrid')).length,1);
@@ -516,7 +516,7 @@ test('a fresh trip receives lasting traveler profile notes without assuming its 
 
 test('research cache carries matching source evidence but never a stale selected plan or budget',()=>{
  rows.clear();const at=Date.now();
- const current={priceContract:'public-source-validity-v2',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
+ const current={priceContract:'public-source-validity-v3',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
  savePlannerState(undefined,'current',current);
  cacheAdvisorResearch({...current,offers:[{id:'source-evidence'}],view:{...current.view,brief:{...brief,budget:9999},plan:{budget:9999},pricesReadAt:at}});
  const loaded=loadPlannerState(undefined,'current');assert.equal(loaded.view.brief.budget,1050);assert.equal(loaded.view.plan,null);assert.equal(loaded.previousPlan,undefined);assert.equal(loaded.offers[0].id,'source-evidence');
@@ -602,4 +602,30 @@ test('foreground constraint projection keeps sourced selections but removes unaf
   else assert.deepEqual(structuredClone(projected.optionalUpgrade),before.optionalUpgrade);
   assert.deepEqual(structuredClone(oldPlan),before);
  }
+});
+
+test('every itinerary slot gets coverage before any missing-price refinement and initial concurrency is bounded',async()=>{
+ const b={origin:'Boston',destination:'Istanbul, Cappadocia, Antalya, London',startDate:'2027-05-14',endDate:'2027-05-24',adults:2,children:0,rooms:1,budget:10000,currency:'USD',interests:[],pinnedInterests:[],preferences:[],stops:[{city:'Istanbul',checkIn:'2027-05-14'},{city:'Cappadocia',checkIn:'2027-05-18'},{city:'Antalya',checkIn:'2027-05-21'},{city:'London',checkIn:'2027-05-23'}],categories:['flight','stay','transfer','activity']};
+ const slots=load('./trip-source-slots').sourceSlots(b),calls=[],coverageDone=new Set();let active=0,maximum=0;
+ const readSources=async(i,options)=>{
+  calls.push({id:i.slot.id,phase:options.phase});active++;maximum=Math.max(maximum,active);
+  try{
+   if(options.phase==='coverage'){
+    await new Promise(resolve=>setTimeout(resolve,i.slot.kind==='stay'?8:2));coverageDone.add(i.slot.id);
+   }else assert.equal(coverageDone.size,slots.length,'a slow early room cannot start refinement before later legs receive coverage');
+   const row=option(i.slot.kind,i.slot.id,100,'party_total');row.currency='USD';row.semanticProof.currency='USD';
+   return {components:{flight:[],stay:[],transfer:[],activity:[],[i.slot.kind]:options.phase==='coverage'&&i.slot.kind==='stay'?[]:[row]},traces:[],elapsedMs:2,cached:false};
+  }finally{active--;}
+ };
+ const runModel=async messages=>{
+  const data=JSON.parse(messages[1].content.slice('DATA\n'.length));
+  const offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
+  const days=Array.from({length:11},(_,n)=>({date:new Date(Date.UTC(2027,4,14+n)).toISOString().slice(0,10),description:'Suggested time to explore and rest.',offerIds:[]}));
+  return {content:JSON.stringify({offerIds,days,rationale:'The sourced choices preserve the requested route.',reply:'Here is the sourced planning estimate.',optionalUpgrade:null}),provider};
+ };
+ const saved={token:'coverage',key:'old-key',delegatedDecision:{action:'search',brief:b,notes:[],keepOfferIds:[],reply:'',reason:'Research the trip',provider,modelCallMs:0},offers:[],view:{brief:b,preferences:[],plan:null,pricesReadAt:null,reused:false,elapsedMs:0},at:Date.now()};
+ const out=await plannerTurn(baseInput([user('Build the trip.')],{savedState:saved,resumeResearch:true,readSources,runModel}));
+ assert.equal(out.response.planner.plan.complete,true);assert.equal(out.response.planner.brief.budget,10000);assert.equal(out.response.planner.plan.lines.length,slots.length);
+ assert.equal(coverageDone.size,slots.length);assert.ok(maximum<=6);assert.equal(calls.filter(c=>c.phase==='coverage').length,slots.length);assert.equal(calls.filter(c=>c.phase==='refinement').length,4);
+ assert.ok(calls.slice(0,slots.length).every(c=>c.phase==='coverage'));
 });

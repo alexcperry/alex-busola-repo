@@ -479,7 +479,7 @@ test('compact tool facts distinguish published estimates from exact-date confirm
  await recommendTravelPlan({messages:[msg('Plan the trip')],brief,offers,signal:signal(),compactRequest:true,previousBudget:2050,runModel:async messages=>{
   const content=messages[1].content;data=JSON.parse(content.slice(content.indexOf('Trip and sourced options: ')+'Trip and sourced options: '.length));return {provider:'offline-injected-model',content:JSON.stringify(selection)};
  }});
- assert.equal(data.appliedBudget.before,2050);assert.equal(data.appliedBudget.after,1800);assert.equal(data.appliedBudget.alreadyApplied,true);
+ assert.equal(data.sourcePass.status,'completed');assert.equal(data.sourcePass.activeResearchers,false);assert.equal(data.appliedBudget.before,2050);assert.equal(data.appliedBudget.after,1800);assert.equal(data.appliedBudget.alreadyApplied,true);
  const room=data.offers.find(offer=>offer.id==='quiet-hotel');assert.equal(room.publishedEstimatedTotal,420);assert.equal(room.exactDatePartyQuote,false);assert.equal(room.advertisedStartingRate,true);assert.equal(Object.hasOwn(room,'matched'),false);
 });
 
@@ -682,4 +682,64 @@ test('budget-cut placeholders require recorded matching currency provenance',()=
   assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'EUR'},5500),'not yet priced');
   assert.equal(renderTravelReply('{{budget_cut}}',retained,{...brief,budget:5250,currency:'EUR'},5500,'EUR'),'€250.00');
  }
+});
+
+test('a preference-only consultation cannot accidentally execute an unsolicited calendar tool',async()=>{
+ const saved={...brief,destination:'Turkey, with a stop in London on the way back',startDate:'2027-05-14',endDate:'2027-05-24',budget:10000,currency:'USD',preferences:['First class flights']};
+ const r=await decideTravelTurn({messages:[msg('First class is not necessary. Business or premium economy is fine.')],savedState:{brief:saved},signal:signal(),runModel:model({action:'answer',briefPatch:{preferences:['Business or premium economy']},evidence:{preferences:'Business or premium economy is fine'},budgetChange:null,notes:[],keepOfferIds:[],reply:'I’ll compare business and premium economy.',reason:'Use the updated cabin preference.',stayAllocation:{stays:[{city:'Istanbul',nights:9},{city:'London',nights:1}]}})});
+ assert.equal(r.brief.budget,10000);assert.equal(r.brief.currency,'USD');assert.equal(r.brief.destination,saved.destination);assert.equal(r.brief.stops,undefined);assert.deepEqual(Array.from(r.brief.preferences),['Business or premium economy']);
+});
+test('natural stopover phrasing preserves the named destinations and rejects substitutions',async()=>{
+ const saved={...brief,destination:'Prague, with a stop in Vienna on the way back',startDate:'2027-05-14',endDate:'2027-05-24'};
+ const value={action:'search',briefPatch:{},budgetChange:null,notes:[],keepOfferIds:[],reply:'I’ll compare your route.',reason:'Preserve the route.',stayAllocation:{stays:[{city:'Prague',nights:9},{city:'Vienna',nights:1}]}};
+ const input={messages:[msg('Plan the route with nine nights in Prague and one night in Vienna.')],savedState:{brief:saved},signal:signal()};
+ const r=await decideTravelTurn({...input,runModel:model(value)});assert.equal(r.brief.stops[1].checkIn,'2027-05-23');
+ await assert.rejects(decideTravelTurn({...input,messages:[msg('Plan the trip.')],runModel:model({...value,stayAllocation:{stays:[{city:'Paris',nights:9},{city:'Vienna',nights:1}]}})}),e=>e.code==='tool_arguments_invalid');
+});
+test('conditional future fares are not falsely treated as confirmed quotes',async()=>{
+ const r=await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale:'I would only use it if an exact-date fare drops substantially.'})});assert.match(r.selection.rationale,/only use it if/);
+ await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,rationale:'Your exact-date fare is confirmed.'})}),e=>e.code==='model_evidence_invalid');
+});
+test('same-date suggestions are combined without dropping model-authored activities',async()=>{
+ const r=await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,days:[...selection.days,{date:'2027-05-15',description:'Leave the evening free for a riverside stroll.',offerIds:['food-a']}]})});
+ assert.equal(r.selection.days.length,4);assert.match(r.selection.days[1].description,/sourced food tour/);assert.match(r.selection.days[1].description,/riverside stroll/);
+});
+
+
+test('calendar words in a preference or readback do not execute unsolicited night allocation',async()=>{
+ const saved={...brief,destination:'Turkey, with a stop in London on the way back',startDate:'2027-05-14',endDate:'2027-05-24',budget:10000,currency:'USD',preferences:['Business or premium economy']};
+ for(const request of ['We prefer relaxed days and business or premium economy.','How many nights did we agree?','Remind me of our route, dates and budget.','Do you remember the three nights in London?','Can you recommend some day trips?']){
+  const r=await decideTravelTurn({messages:[msg(request)],savedState:{brief:saved},signal:signal(),runModel:model({action:'answer',briefPatch:{},budgetChange:null,notes:[],keepOfferIds:[],reply:'I have kept your preferences and dates.',reason:'Answer without changing the trip.',stayAllocation:{stays:[{city:'Istanbul',nights:9},{city:'London',nights:1}]}})});
+  assert.equal(r.brief.destination,saved.destination,request);assert.equal(r.brief.stops,undefined,request);assert.equal(r.brief.budget,10000,request);
+ }
+});
+
+
+test('remembering new route dates and a partial London night constraint does not execute a full unsolicited allocation',async()=>{
+ const saved={...emptyAITravelBrief(),budget:10000,currency:'USD',adults:2};
+ const text='We are traveling from Boston to Turkey, then one night in London. From May 14 to 05/24/2027. First class is not necessary. Business or premium economy is fine. Please remember these details and ask before searching.';
+ const value={action:'ask',briefPatch:{origin:{value:'Boston',evidence:0},destination:{value:'Turkey, London',evidence:0},startDate:{value:'2027-05-14',evidence:0},endDate:{value:'2027-05-24',evidence:0},preferences:{value:['Business or premium economy, first class not necessary'],evidence:0}},budgetChange:null,notes:['One night in London'],keepOfferIds:[],reply:'I have those details. What kind of experiences would you like in Turkey?',reason:'Consult before searching.',stayAllocation:{stays:[{city:'Istanbul',nights:9},{city:'London',nights:1}]}};
+ const r=await decideTravelTurn({messages:[msg(text)],savedState:{brief:saved},signal:signal(),runModel:model(value)});
+ assert.equal(r.action,'ask');assert.equal(r.brief.budget,10000);assert.equal(r.brief.adults,2);assert.equal(r.brief.startDate,'2027-05-14');assert.equal(r.brief.endDate,'2027-05-24');assert.equal(r.brief.destination,'Turkey, London');assert.equal(r.brief.stops,undefined);assert.deepEqual(Array.from(r.notes),['One night in London']);
+});
+
+test('a nullable top-level allocation default does not force a correction for a known misplaced tool field',async()=>{
+ const saved={...brief,destination:'Porto, Lisbon',startDate:'2027-05-14',endDate:'2027-05-20'};
+ const stays={stays:[{city:'Porto',nights:3},{city:'Lisbon',nights:3}]};
+ const proposal={action:'answer',briefPatch:{stayAllocation:stays},stayAllocation:null,budgetChange:null,notes:[],keepOfferIds:[],reply:'I have kept the requested nights.',reason:'Remember the explicit split.'};
+ const input={messages:[msg('Porto then Lisbon, three nights in each, no search yet.')],savedState:{brief:saved},signal:signal()};
+ const r=await decideTravelTurn({...input,runModel:model(proposal)});assert.equal(r.brief.stops[1].checkIn,'2027-05-17');
+ await assert.rejects(decideTravelTurn({...input,runModel:model({...proposal,stayAllocation:{stays:[{city:'Porto',nights:4},{city:'Lisbon',nights:2}]}})}),e=>e.code==='model_output_invalid');
+});
+
+test('captured currency-first budget turn validates through the actual AI decision tool contract',async()=>{
+ const message='Set our all-in budget at US dollars ten thousand for the two of us',saved={...brief,origin:'Boston',destination:'Istanbul, Cappadocia, London',startDate:'2027-05-14',endDate:'2027-05-24',budget:null,currency:null};
+ const result=await decideTravelTurn({messages:[msg(message)],savedState:{brief:saved},signal:signal(),runModel:model({action:'answer',briefPatch:{},budgetChange:{kind:'set',amount:10000,currency:'USD',evidence:0},notes:[],keepOfferIds:[],reply:'I have your {{budget}} budget for both of you.',reason:'Record the supplied total budget.'})});
+ assert.equal(result.brief.budget,10000);assert.equal(result.brief.currency,'USD');assert.equal(result.brief.adults,2);
+});
+
+test('interactive compact final itinerary uses the central foreground budget while retaining sourced choices and traveler cap',async()=>{
+ let opts,data;const result=await recommendTravelPlan({messages:[msg('Build the trip with my retained budget.')],brief,offers,compactRequest:true,signal:signal(),runModel:async(messages,_s,options)=>{opts=options;data=messages[1].content;return model(selection)();}});
+ assert.equal(opts.taskPurpose,'foreground');assert.equal(opts.maxTokens,2000);assert.equal(opts.reasoningEffort,'low');assert.equal(opts.model,undefined);assert.equal(opts.provider,undefined);
+ assert.ok(result.selection.days.length>=4);assert.match(data,/publishedEstimatedTotal/);for(const offer of offers)assert.ok(data.includes(offer.id));assert.ok(data.includes(String(brief.budget)));
 });

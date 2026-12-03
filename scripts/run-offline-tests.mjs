@@ -43,6 +43,8 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-trip-planner-intake.mjs',
   'scripts/test-trip-planner-plan.mjs',
   'scripts/test-trip-planner-sources.mjs',
+  'scripts/test-public-source-work-limit.mjs',
+  'scripts/test-public-structured-cards.mjs',
   'scripts/test-trip-planner-extract.mjs',
   'scripts/test-travel-ai-agent.mjs',
   'scripts/test-ai-plan-selection.mjs',

@@ -91,3 +91,9 @@ test('spoken decimal compounds are parsed completely, never as their suffix',()=
  for(const [phrase,amount]of [['one point five thousand euros',1500],['zero point seven five thousand euros',750],['twelve hundred and fifty euros',1250]])assert.equal(replay('Our budget is '+phrase+'.').brief.budget?.amount,amount,phrase);
  assert.equal(replay('Our budget is one point twenty five thousand euros.').brief.budget,null);
 });
+
+test('currency-first spoken amounts retain the budget without absorbing traveler counts',()=>{
+ for(const [phrase,amount]of [['US dollars ten thousand for the two of us',10000],['USD ten thousand',10000],['euros five thousand five hundred',5500],['GBP one point five thousand',1500]])assert.equal(replay('Set our total budget at '+phrase+'.').brief.budget?.amount,amount,phrase);
+ for(const phrase of ['USD one point twenty five thousand','USD one and a half thousand','USD one quarter million','USD two thirds of a million'])assert.equal(replay(phrase+'.').brief.budget,null,phrase);
+ assert.equal(replay('USD ten thousand and two travelers.').brief.budget,null);
+});

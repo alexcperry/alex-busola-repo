@@ -19,7 +19,7 @@ test('source token spans, currency, actual URLs and literal quotations cannot be
 test('one typed batch covers actual read pages with a separate final natural task and no model pin',async()=>{
  const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');let calls=0,wire;
  const rows=await extract({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal},async(messages,_signal,options)=>{calls++;wire={messages,options};return {content:JSON.stringify(c.injectedSemanticResponse),provider:'offline-injected-reader',model:'fixture-only'};});
- assert.equal(calls,1);assert.equal(rows.length,1);assert.equal(rows[0].semanticProof.readerProvider,'offline-injected-reader');assert.equal(wire.options.maxTokens,1200);assert.ok(!Object.hasOwn(wire.options,'reasoningEffort'));assert.equal(wire.options.jsonSchema.type,'object');assert.match(wire.messages[1].content,/PUBLIC SOURCE DATA/);assert.match(wire.messages.at(-1).content,/Analyze these retrieved stay product pages/);assert.ok(!Object.hasOwn(wire.options,'model'));assert.ok(!Object.hasOwn(wire.options,'chat_template_kwargs'));
+ assert.equal(calls,1);assert.equal(rows.length,1);assert.equal(rows[0].semanticProof.readerProvider,'offline-injected-reader');assert.equal(wire.options.maxTokens,1200);assert.equal(wire.options.reasoningEffort,'low');assert.equal(wire.options.taskPurpose,'foreground');assert.equal(wire.options.jsonSchema.type,'object');assert.match(wire.messages[1].content,/PUBLIC SOURCE DATA/);assert.match(wire.messages.at(-1).content,/Analyze these retrieved stay product pages/);assert.ok(!Object.hasOwn(wire.options,'model'));assert.ok(!Object.hasOwn(wire.options,'chat_template_kwargs'));
 });
 test('semantic reader receives its exact output contract in model-visible instructions',()=>{
  const c=fixture.cases[0],request=componentRequests({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal:new AbortController().signal})[0];
@@ -43,7 +43,7 @@ test('currency symbols with unique ISO meanings and JSON-LD remain exact source 
 test('all serialized component request content, links and schema fit the real central context calculation',async()=>{
  const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),body='Primary product Hotel del Patio Valencia habitación doble EUR125 por noche.',links=Array.from({length:180},(_,n)=>'<a href="https://inventory.example.org/'+n+'?detail='+('x'.repeat(1600))+'">Hotel del Patio Valencia</a>').join('');
  const pages=['flight','stay','transfer','activity'].map((kind,n)=>({page:{...c.page,url:'https://source'+n+'.example.org/product',markdown:'Navigation. '.repeat(600),html:'<nav>'+links+'</nav><main>'+body+'</main>'},kinds:[kind]}));const context={input:c.input,pages,signal:new AbortController().signal},requests=componentRequests(context);assert.equal(requests.length,4);
- for(const r of requests){assert.ok(!Object.hasOwn(r.options,'reasoningEffort'));assert.ok(!Object.hasOwn(r.options,'model'));assert.ok(!Object.hasOwn(r.options,'chat_template_kwargs'));const actual=JSON.stringify({messages:r.messages,response_format:{type:'json_object'}}).length;assert.ok(actual+512<=24000);assert.ok(Math.ceil((actual+512)/4)+r.options.maxTokens<=8000);assert.ok(r.messages[1].content.includes('EUR125'));assert.ok(r.messages[1].content.includes('https://source'));}
+ for(const r of requests){assert.equal(r.options.reasoningEffort,'low');assert.equal(r.options.taskPurpose,'foreground');assert.ok(!Object.hasOwn(r.options,'model'));assert.ok(!Object.hasOwn(r.options,'chat_template_kwargs'));const actual=JSON.stringify({messages:r.messages,response_format:{type:'json_object'}}).length;assert.ok(actual+512<=24000);assert.ok(Math.ceil((actual+512)/4)+r.options.maxTokens<=8000);assert.ok(r.messages[1].content.includes('EUR125'));assert.ok(r.messages[1].content.includes('https://source'));}
  let active=0,maxActive=0,calls=0;await extract(context,async()=>{calls++;active++;maxActive=Math.max(maxActive,active);await new Promise(r=>setTimeout(r,5));active--;return {content:'{"offers":[]}',provider:'offline-fixture'};});assert.equal(calls,4);assert.ok(maxActive<=2);
 });
 test('full actual HTML below the abbreviated markdown supplies pricing and product metadata evidence',()=>{const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),late='Hotel del Patio Valencia habitación doble EUR125 por noche.',p={...c.page,markdown:'Navigation. '.repeat(600),html:'<main>'+('Unpriced article context. '.repeat(500))+'<h2>Hotel del Patio Valencia</h2><p>'+late+'</p></main>'};const text=doc(p);assert.ok(text.includes(late));assert.ok(text.includes(c.page.title));});
@@ -418,4 +418,233 @@ test('the actual semantic verifier rejects an expired cited price rather than tr
  const page={...c.page,markdown:c.page.markdown+'\n'+wire.priceQuote};const reasons=[];
  const rows=verify({input:c.input,pages:[{page,kinds:[c.kind]}],signal:new AbortController().signal,onRead:(_kind,_url,reason)=>reasons.push(reason)},JSON.stringify({offers:[wire]}));
  assert.equal(rows.length,0);assert.ok(reasons.some(reason=>reason.includes('expired_published_offer')));
+});
+
+test('encoded tracking data cannot masquerade as an amount and currency pair',()=>{
+ const {sourcePriceTokens}=load('trip-planner-extract');
+ assert.equal(sourcePriceTokens('3Uvki0slJTTWCWSHk9obnZmYWGJYGNQurxFBJJc4BYrkVSe/DJeKeju4Ql3RxmaC9ykV3FrJZLKk9eGSWFh4RDQ3PWuKe6TSqQ5VUe/Rk1tmLfhC7gTCPJoolDe7ldyhACJcMthL0E18iD6LVPVxE8FT32BckYuh/1PgzMgAxp5a1I').length,0);
+ for(const value of ['HUF 8000','8000 Ft','EUR125','125EUR','US$125'])assert.equal(sourcePriceTokens(value).length,1,value);
+});
+test('freshly scraped month-range hotel promotions remain expired after their stated window',()=>{
+ const {expiredOfferWindow}=load('trip-planner-extract');
+ assert.equal(expiredOfferWindow('Double room US$18 per night. Availability: February-March 2026 at this price.','2026-12-03T06:00:00Z'),true);
+ assert.equal(expiredOfferWindow('Availability: February-March 2027 at this price.','2026-12-03T06:00:00Z'),false);
+});
+
+
+test('a requested region is supported only by literal same-property locality and region evidence',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ for(const [locality,region]of [['Göreme','Cappadocia'],['Florence','Tuscany'],['Town (West)','Region (North)']]){
+  const name='Example Cave Hotel',price='Deluxe Double Room EUR125 per night.';
+  const location=`${name} is located in ${locality}, in the ${region} region.`;
+  const hotel={'@type':'Hotel',name,address:{addressLocality:locality}};
+  const input={...c.input,destination:region,slot:{id:'stay',kind:'stay',mode:'room',origin:'',destination:region,startDate:c.input.startDate,endDate:c.input.endDate,occupancy:2}};
+  const make=(quote,title=`${name} — Rooms`)=>({input,pages:[{page:{...c.page,title,markdown:price+' '+quote,html:`<script type="application/ld+json">${JSON.stringify(hotel)}</script><main>${price} ${quote}</main>`},kinds:['stay']}],signal:new AbortController().signal});
+  const row=quote=>({...c.injectedSemanticResponse.offers[0],productTitle:'Deluxe Double Room',productQuote:price,priceQuote:price,unitQuote:price,applicabilityQuote:price,locationQuote:quote});
+  assert.equal(verify(make(location),JSON.stringify({offers:[row(location)]})).length,1);
+  for(const quote of [`Another Hotel is located in ${locality}, in the ${region} region.`,`${name} is located in ${locality}, in the Wrong Region.`,`${name} is located in Another City, in the ${region} region.`,`${name} is not located in ${locality}, in the ${region} region.`,`${name} in ${locality} offers tours of the ${region} region.`]){
+   assert.equal(verify(make(quote),JSON.stringify({offers:[row(quote)]})).length,0,quote);
+  }
+  assert.equal(verify(make(location,'Different Property — Rooms'),JSON.stringify({offers:[row(location)]})).length,0,'unrelated structured property cannot lend its region to another hotel');
+ }
+});
+
+
+test('room query planning uses low-effort central task selection without model or provider pins',async()=>{
+ const {planRoomRateQuery}=load('trip-planner-extract'),c=fixture.cases[0];let options;
+ const q=await planRoomRateQuery(c.input,[],[],new AbortController().signal,async(_messages,_signal,o)=>{options=o;return{content:JSON.stringify({query:'private double room official nightly tariff'})};});
+ assert.ok(q);assert.equal(options.reasoningEffort,'low');assert.equal(options.taskPurpose,'foreground');assert.ok(!Object.hasOwn(options,'model'));assert.ok(!Object.hasOwn(options,'provider'));
+});
+
+test('source-call timeout starts after source-reader admission, not while queued',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),original=AbortSignal.timeout,release=[];let timeouts=0,calls=0;
+ AbortSignal.timeout=ms=>{if(ms===32000)timeouts++;return original(ms);};
+ const invoke=async(signal)=>extract({input:c.input,pages:[{page:c.page,kinds:[c.kind]}],signal},async()=>{calls++;await new Promise(r=>release.push(r));return{content:'{"offers":[]}',provider:'offline-queue-fixture'};});
+ try{
+  const a=invoke(new AbortController().signal),b=invoke(new AbortController().signal);await new Promise(r=>setTimeout(r,0));
+  const control=new AbortController(),queued=invoke(control.signal).then(()=>null,e=>e);
+  await new Promise(r=>setTimeout(r,0));assert.equal(calls,2);assert.equal(timeouts,2,'the queued source must not consume a central-call margin');
+  control.abort(Error('cancel queued test'));await queued;release.splice(0).forEach(fn=>fn());await Promise.all([a,b]);assert.equal(calls,2);
+ }finally{release.splice(0).forEach(fn=>fn());AbortSignal.timeout=original;}
+});
+
+
+test('a fare from London to Cappadocia cannot price the opposite requested leg by cross-heading word order',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ const raw='Flights from London to Trabzon Flights from London to Van. Flights from London to popular cities in Cappadocia Flights from London to Kayseri from GBP153 Flights from London to Nevşehir from GBP205.';
+ const input={...c.input,origin:'Cappadocia',destination:'London',currency:'GBP',startDate:'2027-05-23',endDate:'2027-05-23',slot:{id:'transfer_2',kind:'transfer',mode:'intercity'}};
+ const make=quote=>({input,pages:[{page:{...c.page,title:'Cappadocia to London flight options',markdown:quote,html:''},kinds:['transfer']}],signal:new AbortController().signal});
+ const row=quote=>({...c.injectedSemanticResponse.offers[0],kind:'transfer',productTitle:'Cappadocia to London flight options',productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:153,amountText:'153',currency:'GBP',currencyText:'GBP',basis:'transfer_oneway_per_person'});
+ assert.equal(verify(make(raw),JSON.stringify({offers:[row(raw)]})).length,0);
+ for(const quote of ['Flights from Cappadocia to London from GBP153 one way per person.','Cappadocia → London fare GBP153 per person.','Best one-way flight to London from Cappadocia: GBP153 per adult.']){
+  assert.equal(verify(make(quote),JSON.stringify({offers:[row(quote)]})).length,1,quote);
+ }
+ const reverse='Flights from London to Cappadocia from GBP153 per person.';
+ const reverseContext=make(reverse);reverseContext.input={...input,origin:'London',destination:'Cappadocia'};
+ assert.equal(verify(reverseContext,JSON.stringify({offers:[row(reverse)]})).length,1,'same sourced price is valid only for its real direction');
+ const both='Cappadocia to London flights. London to Cappadocia from GBP153 per person.';
+ assert.equal(verify(make(both),JSON.stringify({offers:[row(both)]})).length,0,'a forward heading cannot lend its identity to an opposite-direction fare');
+});
+
+test('an unqualified generic city-listing hotel rate cannot fill a double room for two adults',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ const quote='Exceptional · 1,417 reviews From US$117.90 per night Grand Galata Hotel & Spa Hotel in Beyoglu, Istanbul Airport shuttle (additional charge).';
+ const input={...c.input,destination:'Istanbul',currency:'USD',slot:{id:'stay_1_1',kind:'stay',mode:'room',occupancy:2}};
+ const page={...c.page,title:'The best hotels in Istanbul',markdown:quote,html:''};
+ const row={...c.injectedSemanticResponse.offers[0],productTitle:page.title,productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:117.9,amountText:'117.90',currency:'USD',currencyText:'US$'};
+ assert.equal(verify({input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal},JSON.stringify({offers:[row]})).length,0);
+});
+
+
+test('an explicitly historical as-of price cannot become current by being scraped again',()=>{
+ const {expiredOfferWindow}=load('trip-planner-extract');
+ assert.equal(expiredOfferWindow('275 TL (approximately EUR5-6, prices as of mid-2025).','2026-12-03T07:00:00Z'),true);
+ assert.equal(expiredOfferWindow('Prices as of August 2026.','2026-12-03T07:00:00Z'),false);
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),quote='Airport bus from Istanbul airport to city centre EUR5 per person, prices as of mid-2025.';
+ const row={...c.injectedSemanticResponse.offers[0],kind:'transfer',productTitle:'Istanbul Airport Bus',productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:5,amountText:'5',currencyText:'EUR',basis:'transfer_oneway_per_person'};
+ const input={...c.input,destination:'Istanbul',slot:{id:'airport_arrival',kind:'transfer',mode:'airport-arrival'}};
+ assert.equal(verify({input,pages:[{page:{...c.page,title:row.productTitle,observedAt:'2026-12-03T07:00:00Z',markdown:quote,html:''},kinds:['transfer']}],signal:new AbortController().signal},JSON.stringify({offers:[row]})).length,0);
+});
+
+test('a quoted minicab fare cannot be multiplied per person without passenger-unit evidence',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),input={...c.input,destination:'London',currency:'GBP',slot:{id:'airport_departure',kind:'transfer',mode:'airport-departure'}};
+ const make=quote=>({input,pages:[{page:{...c.page,title:'Heathrow Airport London transport',markdown:quote,html:''},kinds:['transfer']}],signal:new AbortController().signal});
+ const row=quote=>({...c.injectedSemanticResponse.offers[0],kind:'transfer',productTitle:'Heathrow Airport London transport',productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:45,amountText:'45',currency:'GBP',currencyText:'GBP',basis:'transfer_oneway_per_person'});
+ for(const quote of ['A Heathrow airport taxi to central London costs roughly GBP45 to GBP75 for a pre-booked minicab.','London Heathrow airport taxi GBP45, bus GBP5 per person.'])assert.equal(verify(make(quote),JSON.stringify({offers:[row(quote)]})).length,0,quote);
+ const shared='London Heathrow airport shared taxi GBP45 per person.';assert.equal(verify(make(shared),JSON.stringify({offers:[row(shared)]})).length,1);
+ const bus='London Heathrow airport bus GBP45 per person, taxi GBP75.';assert.equal(verify(make(bus),JSON.stringify({offers:[row(bus)]})).length,1);
+});
+
+test('public guide ranges remain qualified starting estimates rather than confirmed scalar offers',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),quote='A one-way flight from Istanbul to Cappadocia often costs from about USD30–70 per person when booked a few weeks ahead.';
+ const input={...c.input,origin:'Istanbul',destination:'Cappadocia',currency:'USD',slot:{id:'transfer_1',kind:'transfer',mode:'intercity'}};
+ const row={...c.injectedSemanticResponse.offers[0],kind:'transfer',productTitle:'Istanbul to Cappadocia guide',productQuote:quote,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:30,amountText:'30',currency:'USD',currencyText:'USD',basis:'transfer_oneway_per_person'};
+ const context={input,pages:[{page:{...c.page,title:row.productTitle,markdown:quote,html:''},kinds:['transfer']}],signal:new AbortController().signal};
+ const [offer]=verify(context,JSON.stringify({offers:[row]}));assert.equal(offer.estimatedTotal,60);assert.equal(offer.match,'advertised');assert.equal(offer.fromPrice,true);assert.match(offer.assumptions.join(' '),/guidance range.*lower end.*not a dated supplier quote/);
+ const [unknown]=verify(context,JSON.stringify({offers:[{...row,basis:'unknown'}]}));assert.equal(unknown.estimatedTotal,null);
+ assert.equal(verify(context,JSON.stringify({offers:[{...row,priceRole:'unknown'}]})).length,0);
+});
+
+
+test('one-way flight units require source fare meaning rather than an AI enum or search widget',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),input={...c.input,origin:'Boston',destination:'Istanbul',currency:'USD',slot:{id:'flight_out',kind:'flight',mode:'oneway'}};
+ const make=quote=>({input,pages:[{page:{...c.page,title:'Flights From Boston to Istanbul',markdown:quote,html:''},kinds:['flight']}],signal:new AbortController().signal});
+ const row=quote=>({...c.injectedSemanticResponse.offers[0],kind:'flight',productTitle:'Flights From Boston to Istanbul',productQuote:'Flights From Boston to Istanbul',priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:749,amountText:'749',currency:'USD',currencyText:'USD',basis:'oneway_per_person'});
+ const widget='Flights From Boston to Istanbul Boston - Istanbul flights from USD749 expand_more 1 Passenger, Economy expand_more From To Departure date today Return date today Search flight.';
+ assert.equal(verify(make(widget),JSON.stringify({offers:[row(widget)]})).length,0);
+ const controls='Boston to Istanbul from USD749. One way Round trip 1 passenger Departure date Return date Search flights.';
+ assert.equal(verify(make(controls),JSON.stringify({offers:[row(controls)]})).length,0);
+ for(const quote of ['Boston to Istanbul One Way / Economy USD749 per adult.','Boston to Istanbul single ticket fare USD749 per adult.','Boston to Istanbul USD749 per adult, aller simple.','Boston to Istanbul USD749 per adult, tek yön.','Boston to Istanbul USD749 per adult, Hinflug.'])assert.equal(verify(make(quote),JSON.stringify({offers:[row(quote)]})).length,1,quote);
+ const footnote='Boston to Istanbul fares from USD749. Fares are based on one-way travel. Departure date Return date Search flights.';
+ assert.equal(verify(make(footnote),JSON.stringify({offers:[row(footnote)]})).length,1,'an actual fare condition can coexist with page search controls');
+});
+
+test('actual public double-room rate and nightly units survive a bounded request alongside cheaper generic hotel metadata',()=>{
+ const {page}=JSON.parse(readFileSync(new URL('./fixtures/actual-public-room-window-20261203.json',import.meta.url),'utf8'));
+ const input={origin:'',destination:'London',startDate:'2027-05-23',endDate:'2027-05-24',travelers:2,adults:2,children:0,rooms:1,currency:'USD',categories:['stay'],slot:{id:'stay_3_1',kind:'stay',mode:'room',origin:'',destination:'London',startDate:'2027-05-23',endDate:'2027-05-24',occupancy:2}};
+ const requests=componentRequests({input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal});assert.equal(requests.length,1);
+ const data=JSON.parse(requests[0].messages[1].content.slice('PUBLIC SOURCE DATA\n'.length)),p=data.pages[0];
+ assert.ok(p.spans.some(span=>/Double room[^]*\$520 nightly with fees/.test(span.text)),'the actual double-room card must reach the model instead of only hotel-wide $441 metadata');
+ assert.ok(p.prices.some(price=>price.amount===519.63&&price.currency==='USD'),'retain the exact source currency/amount from the same double-room structured offer');
+ assert.ok(p.spans.some(span=>span.text.includes('London')));assert.equal(p.observedAt,page.observedAt);
+});
+
+
+test('a property transport FAQ price cannot borrow a separate double-room nightly unit',()=>{
+ const {page}=JSON.parse(readFileSync(new URL('./fixtures/actual-public-room-window-20261203.json',import.meta.url),'utf8'));
+ const input={origin:'',destination:'London',startDate:'2027-05-23',endDate:'2027-05-24',travelers:2,adults:2,children:0,rooms:1,currency:'USD',categories:['stay'],slot:{id:'stay_3_1',kind:'stay',mode:'room',occupancy:2}};
+ const request=componentRequests({input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal})[0],data=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length)),p=data.pages[0];
+ const unit=p.spans.find(span=>/Double room[^]*\$520 nightly with fees/.test(span.text));
+ const candidate=price=>({pageRef:'p0',priceRef:price.ref,productRef:null,unitRef:unit.id,applicabilityRef:null,locationRef:null,priceRole:'base_product',relevance:'requested_component',basis:'per_room_night',fromPrice:true,appliesToParty:'general_adult',scope:null});
+ const taxi=p.prices.find(price=>price.amount===110&&price.currency==='GBP');assert.ok(taxi,'actual saved property page contains a separate airport taxi price');
+ assert.equal(verify(request.context,JSON.stringify({offers:[candidate(taxi)]})).length,0);
+ const room=p.prices.find(price=>price.amount===519.63&&price.currency==='USD');assert.ok(room);
+ assert.equal(verify(request.context,JSON.stringify({offers:[candidate(room)]})).length,1,'the real double-room card remains valid despite another transport FAQ on its page');
+});
+
+
+test('a cheapest-one-way header for one price cannot lend its unit to another flight price',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),price='Istanbul offers {"price":731,"priceCurrency":"USD","@type":"Offer"}',heading='Boston to Istanbul: USD319 is the cheapest one-way flight price found by a user in the last five days.';
+ const page={...c.page,title:'Boston to Istanbul flights',markdown:price+' '+heading,html:''};
+ const input={...c.input,origin:'Boston',destination:'Istanbul',currency:'USD',slot:{id:'flight_out',kind:'flight',mode:'oneway'}};
+ const context={input,pages:[{page,kinds:['flight']}],signal:new AbortController().signal};
+ const row={...c.injectedSemanticResponse.offers[0],kind:'flight',productTitle:page.title,productQuote:page.title,priceQuote:price,unitQuote:price,applicabilityQuote:heading,amount:731,amountText:'731',currency:'USD',currencyText:'USD',basis:'oneway_per_person'};
+ // Include the literal page heading as separately retrievable evidence.
+ context.pages[0].page.markdown=page.title+' '+page.markdown;
+ assert.equal(verify(context,JSON.stringify({offers:[row]})).length,0);
+ const correct={...row,priceQuote:heading,unitQuote:heading,amount:319,amountText:'319'};
+ assert.equal(verify(context,JSON.stringify({offers:[correct]})).length,1);
+ const general='All fares are based on one-way travel.';context.pages[0].page.markdown+=' '+general;
+ assert.equal(verify(context,JSON.stringify({offers:[{...row,unitQuote:general,applicabilityQuote:page.title}]})).length,1,'a nonmonetary actual fare condition remains usable');
+});
+
+test('separate literal public town context supports geography only, never a different page price or unit',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),quote='Göreme was little visited by tourists until the 1970s but by 2000 had become the tourist capital of Cappadocia.',room='Cave Hotel Göreme Double room EUR125 per night.',page={...c.page,title:'Cave Hotel Göreme',markdown:room,html:'<script type="application/ld+json">{"@type":"Hotel","name":"Cave Hotel Göreme","address":{"addressLocality":"Göreme"}}</script>'},geo={page:{...c.page,url:'https://en.wikipedia.org/wiki/G%C3%B6reme',title:'Göreme - Wikipedia',markdown:quote,html:''},place:'Göreme',region:'Cappadocia',quote},input={...c.input,destination:'Cappadocia',slot:{id:'stay_2_1',kind:'stay',mode:'room',occupancy:2}},row={...c.injectedSemanticResponse.offers[0],productTitle:'Cave Hotel Göreme',productQuote:room,priceQuote:room,unitQuote:room,applicabilityQuote:room,locationQuote:'Göreme'},context={input,pages:[{page,kinds:['stay']}],signal:new AbortController().signal};
+ assert.equal(verify(context,JSON.stringify({offers:[row]})).length,0);
+ const accepted=verify({...context,locationEvidence:[geo]},JSON.stringify({offers:[row]}));assert.equal(accepted.length,1);assert.equal(accepted[0].semanticProof.geographicContext.sourceUrl,geo.page.url);assert.equal(accepted[0].unitPrice,125);
+ for(const change of [{place:'London'},{region:'London'},{quote:'Göreme is in Cappadocia.'},{page:{...geo.page,title:'Unrelated hotel'}},{quote:'Göreme is outside Cappadocia.',page:{...geo.page,markdown:'Göreme is outside Cappadocia.'}},{quote:'Göreme offers tours of Cappadocia.',page:{...geo.page,markdown:'Göreme offers tours of Cappadocia.'}}])assert.equal(verify({...context,locationEvidence:[{...geo,...change}]},JSON.stringify({offers:[row]})).length,0);
+ const borrowed={...row,unitQuote:quote+' EUR125 per night.'};assert.equal(verify({...context,locationEvidence:[{...geo,page:{...geo.page,markdown:quote+' EUR125 per night.'}}]},JSON.stringify({offers:[borrowed]})).length,0);
+ const request=componentRequests({...context,locationEvidence:[geo]})[0],data=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));assert.equal(data.geographicContext.length,1);assert.equal(data.pages.length,1);assert.equal(data.geographicContext[0].sourceUrl,geo.page.url);
+});
+
+test('actual airport train fare retains airport applicability outside the product title',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),page=JSON.parse(readFileSync(new URL('./fixtures/actual-public-airport-fare-20261203.json',import.meta.url),'utf8')).page,price='a Single in Standard Class is £26 whilst the same ticket in PREMIER+ Class is £32.',app='Choose from a range of Heathrow Express ticket types to suit your journey and your budget. Book your train tickets to Heathrow Airport, or in the opposite direction, with Heathrow Express in minutes.',unit='Pick any train on that day and travel one way either from London to Heathrow, or the opposite direction,',row={...c.injectedSemanticResponse.offers[0],kind:'transfer',productUrl:page.url,productTitle:page.title,productQuote:page.title,priceQuote:price,unitQuote:unit,applicabilityQuote:app,amount:26,amountText:'26',currency:'GBP',currencyText:'£',basis:'transfer_oneway_per_person',fromPrice:false},context={input:{...c.input,destination:'London',currency:'GBP',slot:{id:'airport_departure',kind:'transfer',mode:'airport-departure'}},pages:[{page,kinds:['transfer'],evidenceText:page.markdown}],signal:new AbortController().signal};
+ const rows=verify(context,JSON.stringify({offers:[row]}));assert.equal(rows.length,1);assert.equal(rows[0].estimatedTotal,52);
+ const unsupported='Pick any train on that day and travel one way either from London to Reading.';const without={...page,markdown:page.title+' '+price+' '+unsupported};assert.equal(verify({...context,pages:[{page:without,kinds:['transfer']}]},JSON.stringify({offers:[{...row,unitQuote:unsupported,applicabilityQuote:unsupported}]})).length,0);
+});
+
+test('publisher runtime display currency needs corroborated structured prices, never a default or quoted example',()=>{
+ const {selectedPriceCurrency}=load('web-price-evidence'),page=JSON.parse(readFileSync(new URL('./fixtures/actual-public-display-currency-20261203.json',import.meta.url),'utf8')).page;
+ assert.equal(selectedPriceCurrency(page)?.code,'USD');
+ const base='<script type="application/ld+json">{"@type":"Offer","priceSpecification":{"minPrice":311,"maxPrice":689,"priceCurrency":"USD"}}</script>';
+ for(const runtime of ['<script>window.page={userContext:{currencyCode:"CAD"}};</script>','<script>window.page={userContext:{currencyCode:"USD"},otherUserContext:{currencyCode:"CAD"}};</script>','<script>const example=\'window.page={userContext:{currencyCode:"USD"}};\';</script>','<p>userContext:{currencyCode:"USD"}</p>'])assert.equal(selectedPriceCurrency({...page,html:base+runtime}),null);
+ assert.equal(selectedPriceCurrency({...page,html:'<script>window.page={userContext:{currencyCode:"USD"}};</script>'}),null);
+ assert.equal(selectedPriceCurrency({...page,html:base+'<script type="application/ld+json">{"price":90,"priceCurrency":"CAD"}</script><script>window.page={userContext:{currencyCode:"USD"}};</script>'}),null);
+});
+
+test('airport-only requests preserve actual route coverage and expose its separate reference',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),page=JSON.parse(readFileSync(new URL('./fixtures/actual-public-airport-fare-20261203.json',import.meta.url),'utf8')).page,input={...c.input,destination:'London',slot:{id:'airport_departure',kind:'transfer',mode:'airport-departure'}},request=componentRequests({input,pages:[{page,kinds:['transfer']}],signal:new AbortController().signal})[0],data=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));
+ assert.ok(data.pages[0].spans.some(s=>/tickets to Heathrow Airport/.test(s.text)));assert.ok(request.options.jsonSchema.properties.offers.items.properties.locationRef);assert.ok(data.pages[0].prices.some(p=>p.currency==='GBP'&&p.amount===26));
+});
+
+test('a small multi-page evidence budget preserves actual forward-route FAQ prices before navigation metadata',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),page=JSON.parse(readFileSync(new URL('./fixtures/actual-public-display-currency-20261203.json',import.meta.url),'utf8')).page,input={...c.input,origin:'Cappadocia',destination:'London',slot:{id:'transfer_2',kind:'transfer',mode:'intercity'}},evidence=doc(page,2200,'London');
+ assert.ok(evidence.includes('fastest way to get from Cappadocia to London is to fly'));assert.match(evidence,/\$310/);
+ const pages=[{page,kinds:['transfer']},...Array.from({length:3},(_,i)=>({page:{...c.page,url:'https://example.org/transport-'+i,markdown:'City bus EUR10 per person.'},kinds:['transfer']}))],requests=componentRequests({input,pages,signal:new AbortController().signal});
+ const data=JSON.parse(requests[0].messages[1].content.slice('PUBLIC SOURCE DATA\n'.length)),actual=data.pages.find(p=>p.url===page.url);assert.ok(actual.prices.some(p=>p.amount===310&&p.currency==='USD'));assert.ok(actual.spans.some(s=>s.text.includes('Cappadocia to London is to fly')));
+});
+
+test('unpriced source batches skip impossible inference without suppressing priced candidates',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),empty={...c.page,markdown:'A lovely hotel with views. Contact us for prices.',html:''},traces=[];let calls=0;
+ const input={input:c.input,pages:[{page:empty,kinds:['stay']}],signal:new AbortController().signal,onRead:(_kind,_url,outcome)=>traces.push(outcome)};
+ assert.equal(componentRequests(input).length,0);assert.equal((await extract(input,async()=>{calls++;return {content:'{"offers":[]}'}})).length,0);assert.equal(calls,0);assert.ok(traces.some(t=>t.includes('without inference')));
+ const priced={...input,pages:[{page:c.page,kinds:['stay']},{page:empty,kinds:['stay']}]};await extract(priced,async()=>{calls++;return {content:'{"offers":[]}'}});assert.equal(calls,1,'a priced candidate still reaches central model selection');
+});
+
+test('prioritized fare sentences keep decimal amounts whole rather than stopping at punctuation',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),text='The scheduled journey from Porto to Vigo costs EUR29.99 per adult. The fare is not EUR29.',page={...c.page,title:'Porto to Vigo',markdown:text,html:''},input={...c.input,origin:'Porto',destination:'Vigo',slot:{id:'transfer_1',kind:'transfer',mode:'intercity'}},request=componentRequests({input,pages:[{page,kinds:['transfer']}],signal:new AbortController().signal})[0],data=JSON.parse(request.messages[1].content.slice('PUBLIC SOURCE DATA\n'.length)),price=data.pages[0].prices;
+ assert.ok(price.some(p=>p.amount===29.99));assert.ok(data.pages[0].spans.some(s=>s.text.includes('costs EUR29.99 per adult.')));
+ const exact={...page,markdown:'The scheduled journey from Porto to Vigo costs EUR29.99 per adult.'},evidence=doc(exact,2200,'Vigo');assert.match(evidence,/EUR29\.99/);assert.ok(!load('trip-planner-extract').sourcePriceTokens(evidence).some(p=>p.amount===29));
+});
+
+test('an explicitly multi-day selected fare cannot fit a same-day segment or borrow another alternative duration',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),input={...c.input,origin:'Cappadocia',destination:'London',startDate:'2027-05-23',endDate:'2027-05-23',currency:'USD',slot:{id:'transfer_2',kind:'transfer',mode:'intercity'}},bus='The cheapest way to get from Cappadocia to London is by bus which costs USD200 - USD240 and takes 2 days 4h.',flight='The fastest way to get from Cappadocia to London is to fly which takes 7h 35m and costs USD310 - USD700.',page={...c.page,title:'Cappadocia to London travel options',markdown:'Cappadocia to London travel options. '+bus+' '+flight,html:''},ctx={input,pages:[{page,kinds:['transfer']}],signal:new AbortController().signal},make=(price,quote)=>({...c.injectedSemanticResponse.offers[0],kind:'transfer',productTitle:page.title,productUrl:page.url,productQuote:page.title,priceQuote:quote,unitQuote:quote,applicabilityQuote:quote,amount:price,amountText:String(price),currency:'USD',currencyText:'USD',basis:'transfer_oneway_per_person'});
+ assert.equal(verify(ctx,JSON.stringify({offers:[make(200,bus)]})).length,0);
+ assert.equal(verify(ctx,JSON.stringify({offers:[make(310,flight)]})).length,1);
+ assert.equal(verify(ctx,JSON.stringify({offers:[make(310,bus+' '+flight)]})).length,1,'the bus duration cannot reject the flight in a separate clause');
+ assert.equal(verify({...ctx,input:{...input,endDate:'2027-05-25'}},JSON.stringify({offers:[make(200,bus)]})).length,1,'a three-day window permits a52hour journey');
+ const unknown='A flight from Cappadocia to London costs USD310 per adult.';const noDuration={...ctx,pages:[{page:{...page,markdown:page.title+'. '+unknown},kinds:['transfer']}]};assert.equal(verify(noDuration,JSON.stringify({offers:[make(310,unknown)]})).length,1,'unknown durations stay unknown');
+});
+
+test('an explicit current Currency:$USD button accepts visible code but never hidden text or choices',()=>{
+ const {selectedPriceCurrency}=load('web-price-evidence'),page={...fixture.cases[0].page,html:'<button aria-label="Currency: $ USD"><span>$ USD</span><svg aria-hidden="true"><path d="M0 0"/></svg></button>'};
+ assert.equal(selectedPriceCurrency(page)?.code,'USD');
+ for(const html of ['<button aria-label="Currency: $ USD"><span hidden>USD</span></button>','<button aria-label="Currency: $ USD"><svg aria-hidden="true"><text>USD</text></svg></button>','<button aria-label="Currency: USD CAD">USD CAD</button>',page.html+'<button aria-label="Currency: CAD">CAD</button>'])assert.equal(selectedPriceCurrency({...page,html}),null);
+});
+
+test('a numbered combo component price cannot stand for the whole bundle but a real total remains eligible',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),actual=JSON.parse(readFileSync(new URL('./fixtures/actual-partial-activity-bundle-20261203.json',import.meta.url),'utf8')),q=actual.proof,page={...c.page,url:actual.url,title:actual.title,observedAt:q.observedAt,html:'',markdown:[q.productQuote,q.priceQuote,q.unitQuote,q.applicabilityQuote].join('\n')},input={...c.input,destination:'Istanbul',slot:{id:'activity_1',kind:'activity',mode:'experience'}},ctx={input,pages:[{page,kinds:['activity'],evidenceText:page.markdown}],signal:new AbortController().signal},row={...c.injectedSemanticResponse.offers[0],kind:'activity',productTitle:actual.title,productUrl:actual.url,productQuote:q.productQuote,priceQuote:q.priceQuote,unitQuote:q.unitQuote,applicabilityQuote:q.applicabilityQuote,amount:57.49,amountText:'57.49',currency:'EUR',currencyText:'€',basis:'per_person'};
+ assert.equal(verify(ctx,JSON.stringify({offers:[row]})).length,0);
+ const total='Istanbul complete combo price EUR68.41 per adult total, including both Basilica ticket and Bosphorus cruise.',positive={...page,title:'Istanbul Basilica and Cruise Combo',markdown:total};const good={...row,productTitle:positive.title,productQuote:total,priceQuote:total,unitQuote:total,applicabilityQuote:total,amount:68.41,amountText:'68.41',currencyText:'EUR'};
+ assert.equal(verify({...ctx,pages:[{page:positive,kinds:['activity'],evidenceText:positive.markdown}]},JSON.stringify({offers:[good]})).length,1);
 });

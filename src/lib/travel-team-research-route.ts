@@ -48,10 +48,11 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
     else if(lastUpdate?.specialists.every(s=>s.status==='queued')&&next.view.sourcedOptions?.length)update({...lastUpdate,at:Date.now(),sourcedOptions:next.view.sourcedOptions,specialists:lastUpdate.specialists.map(s=>({...s,summary:next.offers.some(o=>o.kind===s.specialist)?'Source evidence received; specialist comparison is pending.':'Awaiting source evidence.'}))});
    }};
    class RebaseBeforeRecommendation extends Error {}
-   const run=async(saved:PlannerState,snapshot:NonNullable<typeof initial>)=>{
+   const run=async(saved:PlannerState,snapshot:NonNullable<typeof initial>,reuseOnly=false)=>{
+    let sourcePassCompleted=reuseOnly;
     for(let revision=0;revision<3;revision++){
      try{
-      const result=await withSandboxRequest(requestId,()=>plannerTurn({savedState:saved,resumeResearch:true,userTexts:snapshot.acceptedMessages.map(m=>m.content),messages:snapshot.messages,tripId:input.tripId,priorToken:snapshot.conversationToken,requestId,signal:deadline,onProgress:progress,onCheckpoint:retain,onTeamUpdate:update,
+      const result=await withSandboxRequest(requestId,()=>plannerTurn({savedState:saved,resumeResearch:true,userTexts:snapshot.acceptedMessages.map(m=>m.content),messages:snapshot.messages,tripId:input.tripId,priorToken:snapshot.conversationToken,requestId,signal:deadline,reuseSourcedEvidenceOnly:sourcePassCompleted,onProgress:stage=>{if(stage==='building_itinerary')sourcePassCompleted=true;progress(stage);},onCheckpoint:retain,onTeamUpdate:update,
        beforeRecommendation:async()=>{
         const waitUntil=Date.now()+30000;
         while(context.hasActiveTurn()&&Date.now()<waitUntil){deadline.throwIfAborted();await new Promise<void>(resolve=>setTimeout(resolve,150));}
@@ -64,6 +65,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
       const head=context.resume(),latest=head?loadPlannerState(input.tripId,head.conversationToken):null;
       if(!head||!latest?.delegatedDecision||!checkpoint||!compatibleResearch(initialState.view.brief,latest.view.brief))throw error;
       const changedActivities=activitiesChanged(saved,latest);
+      if(changedActivities)sourcePassCompleted=false;
       saved={...latest,offers:checkpoint.offers.filter(o=>!changedActivities||o.kind!=='activity'),teamAssessment:checkpoint.teamAssessment,priceContract:checkpoint.priceContract,sourceTrace:checkpoint.sourceTrace,
        view:{...latest.view,plan:null,pricesReadAt:checkpoint.view.pricesReadAt,researchPending:true},previousPlan:latest.view.plan??latest.previousPlan};
       snapshot=head;
@@ -93,7 +95,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
       const saved:PlannerState={...latest,offers,teamAssessment:result.state.teamAssessment,delegatedDecision:latest.delegatedDecision??initialState.delegatedDecision,
        sourceTrace:result.state.sourceTrace,priceContract:result.state.priceContract,
        view:{...latest.view,plan:null,pricesReadAt:result.state.view.pricesReadAt,researchPending:true},previousPlan:latest.view.plan??latest.previousPlan};
-      basis=head;progress('building_itinerary');result=await run(saved,basis);basis=result.basis;sourceBasis=loadPlannerState(input.tripId,basis.conversationToken)??latest;cacheAdvisorResearch(result.state);
+      basis=head;progress('building_itinerary');result=await run(saved,basis,!requireActivities);basis=result.basis;sourceBasis=loadPlannerState(input.tripId,basis.conversationToken)??latest;cacheAdvisorResearch(result.state);
       continue;
      }
      const token=context.appendFinding({expectedToken:basis.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},deadline);
