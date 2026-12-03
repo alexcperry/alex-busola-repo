@@ -8,7 +8,7 @@ const native=createRequire(import.meta.url), modules=new Map();
 function load(name){if(modules.has(name))return modules.get(name);const exports={};modules.set(name,exports);
  const file=new URL('../src/lib/'+name+'.ts',import.meta.url);const js=ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
  vm.runInNewContext(js,{exports,module:{exports},URL,URLSearchParams,AbortController,AbortSignal,performance,structuredClone,console,setTimeout,clearTimeout,TextDecoder,Uint8Array,require:id=>id.startsWith('node:')||id==='parse5'?native(id):id.endsWith('firecrawl-key')?{getFirecrawlKey(){throw Error('network not permitted');}}:id.endsWith('planner-browser')?{readPlannerPage(){throw Error('Unexpected browser')}}:load(id.split('/').at(-1))});return exports;}
-const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery}=load('trip-planner-sources');
+const {sourceTripComponents,qualifyTripPage,toPlannerOffers,buildTripSourceQuery,prioritizeSourceCandidates}=load('trip-planner-sources');
 const {verifyPlannerBatchExtraction:verifySemantic}=load('trip-planner-extract');
 const {pageFromPublicHtml}=load('trip-planner-public-read');
 test('browser-upgrade control pages cannot consume a real travel product evidence slot',()=>{
@@ -231,4 +231,15 @@ test('bounded source diagnostics preserve late-leg failures instead of truncatin
  assert.ok(bounded.some(t=>t.sourceSlot==='flight_out'&&t.outcome.includes('flight_unit_not_oneway')));assert.ok(bounded.some(t=>t.sourceSlot==='stay_3_1'&&t.outcome.includes('deadline')));
  assert.ok(bounded.some(t=>t.sourceSlot==='flight_out'&&t.phase==='search'));assert.ok(bounded.some(t=>t.sourceSlot==='stay_1_1'&&t.phase==='search'));
  assert.deepEqual(Array.from(boundSourceTraces([])),[],'an empty diagnostic collection does not manufacture a successful source read');
+});
+
+test('verified product survives duplicate unpriced page titles before session candidate cap',()=>{
+ const base={component:'activity',url:'https://example.test/listing',title:'Discovery',unitPrice:null,currency:null,basis:'unknown',estimatedTotal:null,tags:[],assumptions:[],observedAt:new Date().toISOString()};
+ const duplicates=Array.from({length:7},(_,i)=>({...base,title:'Discovery '+i}));
+ const proof={contract:'public-source-semantics-v1',priceRole:'base_product'};
+ const verified={...base,url:'https://example.test/product',title:'Full requested experience',unitPrice:60,currency:'USD',basis:'per_person',estimatedTotal:120,semanticProof:proof};
+ const alternative={...verified,title:'Distinct priced room or ticket',unitPrice:70,estimatedTotal:140};
+ const report={components:{flight:[],stay:[],transfer:[],activity:[...duplicates,verified,alternative]},traces:[],elapsedMs:1,cached:false};
+ const bounded=toPlannerOffers(report).slice(0,4);assert.equal(bounded.length,3);assert.equal(bounded[0].title,verified.title);assert.equal(bounded[1].title,alternative.title);assert.equal(bounded.filter(row=>row.amount===null).length,1);
+ assert.equal(prioritizeSourceCandidates([...duplicates,verified,alternative]).length,3);
 });

@@ -165,6 +165,19 @@ function classify(i:TripSourceInput,l:Lane,text:string,unit:string):PlannerBasis
   return 'unknown';
 }
 const priceIdentity=(v:TripSourceOption)=>[v.component,v.url,v.title,v.unitPrice,v.currency,v.basis,v.cabin].join('|');
+/** Preserve distinct verified products; discovery titles are only one page identity. */
+export function prioritizeSourceCandidates(rows:readonly TripSourceOption[]):TripSourceOption[]{
+ const distinct=[...new Map(rows.map(row=>[priceIdentity(row),row])).values()];
+ const proof=(row:TripSourceOption)=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product';
+ const provenPages=new Set(distinct.filter(proof).map(row=>row.component+'|'+row.url));
+ const seen=new Set<string>();
+ return distinct.sort((a,b)=>Number(proof(b))-Number(proof(a))||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)).filter(row=>{
+  if(proof(row))return true;
+  const key=row.component+'|'+row.url;
+  if(provenPages.has(key)||seen.has(key))return false;
+  seen.add(key);return true;
+ });
+}
 function product(i:TripSourceInput,l:Lane,p:PublicPage,title:string,amount:number,currency:string,unit:string,excerpt:string,from:boolean):TripSourceOption|null {
   if(l.kind==='transfer'&&/zapping|stored.value|top.up|prepaid card/i.test(excerpt))return null;
   if(l.kind==='transfer'&&/metro journey/i.test(excerpt)&&!/bank card|contactless/i.test(excerpt))return null;
@@ -628,7 +641,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const sourcedFlights=components.flight.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1');
   if(!i.slot)components.flight.push(...pairFlights(i,sourcedFlights.filter(row=>row.tags.includes('outbound')),sourcedFlights.filter(row=>row.tags.includes('inbound'))));
   for(const k of categories){
-    const sorted=[...new Map(components[k].map(v=>[priceIdentity(v),v])).values()].sort((a,b)=>Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
+    const sorted=prioritizeSourceCandidates(components[k]).sort((a,b)=>Number(!!b.semanticProof)-Number(!!a.semanticProof)||Number(b.match==='dated')-Number(a.match==='dated')||Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.currency===i.currency)-Number(a.currency===i.currency)||(a.estimatedTotal??Infinity)-(b.estimatedTotal??Infinity));
     // A discovery stub is a page identity, not a separate product. Once this
     // same page supplies a verified price, keep its priced products and retire
     // only the unqualified stub (never merge distinct priced room/fare cards).
@@ -643,7 +656,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   if(deps===transport&&wanted.every(k=>components[k].some(v=>v.estimatedTotal!==null))){reportCache.set(key,{at:Date.now(),report});if(reportCache.size>60)reportCache.delete(reportCache.keys().next().value!);}
   return report;
 }
-export function toPlannerOffers(report:TripSourceReport):PlannerOffer[]{return Object.values(report.components).flat().map(v=>{
+export function toPlannerOffers(report:TripSourceReport):PlannerOffer[]{return prioritizeSourceCandidates(Object.values(report.components).flat()).map(v=>{
   const admitted=v.semanticProof?.contract==='public-source-semantics-v1'&&v.semanticProof.priceRole==='base_product';
   return {id:createHash('sha256').update(priceIdentity(v)).digest('hex').slice(0,22),kind:v.component,title:v.title,url:v.url,observedAt:v.observedAt,amount:admitted?v.unitPrice:null,currency:admitted?v.currency:null,basis:admitted?v.basis:'unknown',matched:admitted&&v.match==='dated',fromPrice:admitted&&v.fromPrice,note:[...v.assumptions,...(admitted&&v.evidenceText?[`Source: ${v.evidenceText}`]:[])].join(' '),tags:v.tags,fare:admitted?v.fare:undefined,relatedUrls:v.relatedUrls,...admitted?{semanticProof:v.semanticProof}:{}};
 });}

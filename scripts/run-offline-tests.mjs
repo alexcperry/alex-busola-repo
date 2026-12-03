@@ -60,6 +60,7 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-travel-team-panel.cjs',
   'scripts/test-travel-team-ui.cjs',
   'scripts/test-trip-details-panel.cjs',
+  'scripts/test-memory-center.cjs',
   'scripts/test-destination-context.cjs',
 ]);
 

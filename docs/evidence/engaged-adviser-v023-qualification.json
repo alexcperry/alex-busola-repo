@@ -1,0 +1,521 @@
+{
+  "version": "0.2.3",
+  "environment": "staging",
+  "status": "independently approved functional staging release",
+  "offline": {
+    "pass": 1083,
+    "fail": 0,
+    "skipped": 0
+  },
+  "requestId": "742a787e-11ff-4604-90d3-aaa4ebd5881a",
+  "researchElapsedSeconds": 75.348,
+  "coordinatorElapsedSeconds": 19.7,
+  "firstFreshTravelerResearchRequestSucceeded": true,
+  "providerCachesCold": "not established",
+  "brief": {
+    "origin": "Boston",
+    "destination": "Istanbul, Cappadocia, London",
+    "startDate": "2027-05-14",
+    "endDate": "2027-05-24",
+    "adults": 2,
+    "children": null,
+    "rooms": 1,
+    "budget": 10000,
+    "currency": "USD",
+    "interests": [
+      "street photography",
+      "relaxed mornings",
+      "vegetarian food"
+    ],
+    "pinnedInterests": [
+      "Bosphorus dinner cruise"
+    ],
+    "preferences": [
+      "Comfortable travel; premium economy or business only if good value, no first class",
+      "Relaxed mornings",
+      "Vegetarian food is important"
+    ],
+    "roomOccupancies": [
+      2
+    ],
+    "stops": [
+      {
+        "city": "Istanbul",
+        "checkIn": "2027-05-14"
+      },
+      {
+        "city": "Cappadocia",
+        "checkIn": "2027-05-18"
+      },
+      {
+        "city": "London",
+        "checkIn": "2027-05-23"
+      }
+    ],
+    "categories": [
+      "flight",
+      "stay",
+      "transfer",
+      "activity"
+    ]
+  },
+  "reply": "Your itinerary includes 4 nights in Istanbul, 5 nights in Cappadocia, and 1 night in London. Your plan keeps mornings open and places the Bosphorus dinner cruise on an evening in Istanbul, with vegetarian-friendly market and mezze stops along the way. Every selected piece has a published price estimate, and the full trip estimate of US$2,697.52 sits under US$10,000.00.",
+  "plan": {
+    "complete": true,
+    "subtotal": 2697.52,
+    "days": [
+      {
+        "date": "2027-05-14",
+        "description": "Planned flight from Boston to Istanbul. Transfer from the airport into Istanbul. Check in to Istanbul \u00b7 Double room."
+      },
+      {
+        "date": "2027-05-15",
+        "description": "Slow start, then photograph the old city lanes and mosque courtyards at your own pace."
+      },
+      {
+        "date": "2027-05-16",
+        "description": "Suggested activity in Istanbul: Standard Bosphorus Dinner Cruise Istanbul | Boat Location."
+      },
+      {
+        "date": "2027-05-17",
+        "description": "Browse a spice market and bakery stalls, then rest before an early vegetarian dinner."
+      },
+      {
+        "date": "2027-05-18",
+        "description": "Check out of Istanbul \u00b7 Double room. Travel from Istanbul to Cappadocia. Check in to Cappadocia \u00b7 Double room."
+      },
+      {
+        "date": "2027-05-19",
+        "description": "Relaxed morning, then a gentle valley walk with plenty of photo stops."
+      },
+      {
+        "date": "2027-05-20",
+        "description": "Visit nearby rock-cut villages and pick a mezze lunch in town."
+      },
+      {
+        "date": "2027-05-21",
+        "description": "Quiet day for a pottery workshop or a terrace afternoon watching the valleys."
+      },
+      {
+        "date": "2027-05-22",
+        "description": "Wander G\u00f6reme's lanes for photography, keeping the afternoon free to rest."
+      },
+      {
+        "date": "2027-05-23",
+        "description": "Check out of Cappadocia \u00b7 Double room. Travel from Cappadocia to London. Check in to London \u00b7 Double room."
+      },
+      {
+        "date": "2027-05-24",
+        "description": "Check out of London \u00b7 Double room. Transfer from London to the airport. Planned flight from London to Boston."
+      }
+    ],
+    "lines": [
+      {
+        "kind": "flight",
+        "label": "Outbound flight: Boston \u2192 Istanbul",
+        "total": 636,
+        "offer": {
+          "id": "flight_out:65f86c8b5e26c9f0ab1eff",
+          "kind": "flight",
+          "title": "$318 Cheap Flights from Boston to Istanbul Airport in 2026/27 | momondo",
+          "url": "https://www.momondo.com/flights/boston/istanbul-atatuerk-airport-ist",
+          "observedAt": "2026-12-03T11:09:37.727Z",
+          "amount": 318,
+          "currency": "USD",
+          "basis": "oneway_per_person",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published source-card estimate; requested dates, party availability and final supplier total are unconfirmed. Source product label, amount, currency and fare/room unit were read from the same product card. Cabin is unconfirmed by this published price; this is not a verified business or premium-economy fare. Source: $318 Cheap Flights from Boston to Istanbul Airport in 2026/27 | momondo | {\"@type\":\"Offer\",\"price\":318,\"priceCurrency\":\"USD\"} | lights, and airports for your flight from Boston to Istanbul Airport #### Best Price Found | $318 | #### Fastest flight time | 9h 20m | #### Direct flights | Every day | The best one-way flight to Istanbul Airport from Boston in the past 72 hours is $318. The best round-tri",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.momondo.com/flights/boston/istanbul-atatuerk-airport-ist",
+            "productUrl": "https://www.momondo.com/flights/boston/istanbul-atatuerk-airport-ist",
+            "observedAt": "2026-12-03T11:09:37.727Z",
+            "priceRole": "base_product",
+            "basis": "oneway_per_person",
+            "amount": 318,
+            "currency": "USD",
+            "productQuote": "$318 Cheap Flights from Boston to Istanbul Airport in 2026/27 | momondo",
+            "priceQuote": "{\"@type\":\"Offer\",\"price\":318,\"priceCurrency\":\"USD\"}",
+            "unitQuote": "lights, and airports for your flight from Boston to Istanbul Airport #### Best Price Found | $318 | #### Fastest flight time | 9h 20m | #### Direct flights | Every day | The best one-way flight to Istanbul Airport from Boston in the past 72 hours is $318. The best round-tri",
+            "applicabilityQuote": "lights, and airports for your flight from Boston to Istanbul Airport #### Best Price Found | $318 | #### Fastest flight time | 9h 20m | #### Direct flights | Every day | The best one-way flight to Istanbul Airport from Boston in the past 72 hours is $318. The best round-tri",
+            "readerProvider": "public-structured-card"
+          },
+          "sourceSlot": "flight_out"
+        }
+      },
+      {
+        "kind": "flight",
+        "label": "Return flight: London \u2192 Boston",
+        "total": 1002,
+        "offer": {
+          "id": "flight_home:58840ab64e9386bed531a0",
+          "kind": "flight",
+          "title": "$501 Cheap Flights from London to Boston in 2026/27 | momondo",
+          "url": "https://www.momondo.com/flights/london/boston",
+          "observedAt": "2026-12-03T11:09:37.873Z",
+          "amount": 501,
+          "currency": "USD",
+          "basis": "oneway_per_person",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published source-card estimate; requested dates, party availability and final supplier total are unconfirmed. Source product label, amount, currency and fare/room unit were read from the same product card. Cabin is unconfirmed by this published price; this is not a verified business or premium-economy fare. Source: $501 Cheap Flights from London to Boston in 2026/27 | momondo | {\"@type\":\"Offer\",\"price\":501,\"priceCurrency\":\"USD\"} | r flight from London to Boston #### Best Price Found | $501 | #### Fastest flight time | 7h 25m | #### Direct flights | Every day | #### Airports in Boston | 1 airport | The best one-way flight to Boston from London in the past 72 hours is $501. The best round-tri",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.momondo.com/flights/london/boston",
+            "productUrl": "https://www.momondo.com/flights/london/boston",
+            "observedAt": "2026-12-03T11:09:37.873Z",
+            "priceRole": "base_product",
+            "basis": "oneway_per_person",
+            "amount": 501,
+            "currency": "USD",
+            "productQuote": "$501 Cheap Flights from London to Boston in 2026/27 | momondo",
+            "priceQuote": "{\"@type\":\"Offer\",\"price\":501,\"priceCurrency\":\"USD\"}",
+            "unitQuote": "r flight from London to Boston #### Best Price Found | $501 | #### Fastest flight time | 7h 25m | #### Direct flights | Every day | #### Airports in Boston | 1 airport | The best one-way flight to Boston from London in the past 72 hours is $501. The best round-tri",
+            "applicabilityQuote": "r flight from London to Boston #### Best Price Found | $501 | #### Fastest flight time | 7h 25m | #### Direct flights | Every day | #### Airports in Boston | 1 airport | The best one-way flight to Boston from London in the past 72 hours is $501. The best round-tri",
+            "readerProvider": "public-structured-card"
+          },
+          "sourceSlot": "flight_home"
+        }
+      },
+      {
+        "kind": "stay",
+        "label": "Istanbul \u00b7 Double room",
+        "total": 114.32,
+        "offer": {
+          "id": "stay_1_1:e8229203c6fbdc8aa7ee6a",
+          "kind": "stay",
+          "title": "New Taksim Hotel from $29. Istanbul Hotel Deals & Reviews - KAYAK",
+          "url": "https://www.kayak.com/Istanbul-Hotels-New-Taksim-Hotel.4967293.ksp",
+          "observedAt": "2026-12-03T11:09:38.529Z",
+          "amount": 28.58,
+          "currency": "USD",
+          "basis": "per_room_night",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published source-card estimate; requested dates, party availability and final supplier total are unconfirmed. Source product label, amount, currency and fare/room unit were read from the same product card. Source: New Taksim Hotel from $29. Istanbul Hotel Deals & Reviews - KAYAK | {\"@type\":\"Offer\",\"price\":28.58,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}} | Double room, bed type unknown $29 nightly with fees Show Prices Show 3 more room rates ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.kayak.com/Istanbul-Hotels-New-Taksim-Hotel.4967293.ksp",
+            "productUrl": "https://www.kayak.com/Istanbul-Hotels-New-Taksim-Hotel.4967293.ksp",
+            "observedAt": "2026-12-03T11:09:38.529Z",
+            "priceRole": "base_product",
+            "basis": "per_room_night",
+            "amount": 28.58,
+            "currency": "USD",
+            "productQuote": "New Taksim Hotel from $29. Istanbul Hotel Deals & Reviews - KAYAK",
+            "priceQuote": "{\"@type\":\"Offer\",\"price\":28.58,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}}",
+            "unitQuote": "Double room, bed type unknown $29 nightly with fees Show Prices Show 3 more room rates ",
+            "applicabilityQuote": "Double room, bed type unknown $29 nightly with fees Show Prices Show 3 more room rates ",
+            "readerProvider": "public-structured-card"
+          },
+          "sourceSlot": "stay_1_1"
+        }
+      },
+      {
+        "kind": "activity",
+        "label": "Experience: Istanbul",
+        "total": 43.42,
+        "offer": {
+          "id": "activity_1:e1789bc5345ad97d6d61f2",
+          "kind": "activity",
+          "title": "Standard Bosphorus Dinner Cruise Istanbul | Boat Location",
+          "url": "https://bosforcruise.com/tour/standard-dinner-cruise/",
+          "observedAt": "2026-12-03T11:09:39.532Z",
+          "amount": 21.71,
+          "currency": "USD",
+          "basis": "per_person",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed. Advertised starting price. Source EUR 20; converted at ECB reference 1.085600 USD/EUR (2026-12-02; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: Standard Bosphorus Dinner Cruise Istanbul | Boat Location | s cruise ## About the Standard Bosphorus Dinner Cruise The standard dinner cruise is the most popular and best-value way to experience Istanbul from the water after dark. From \u20ac20 per person , you take a standard table in the main dining area and spend the evening sailing between the European and Asian shores of the Bosphorus , with dinner, a live show and a DJ set running through the night. ### What you see along the way The boat follo | ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://bosforcruise.com/tour/standard-dinner-cruise/",
+            "productUrl": "https://bosforcruise.com/tour/standard-dinner-cruise/",
+            "observedAt": "2026-12-03T11:09:39.532Z",
+            "priceRole": "base_product",
+            "basis": "per_person",
+            "amount": 20,
+            "currency": "EUR",
+            "productQuote": "Standard Bosphorus Dinner Cruise Istanbul | Boat Location",
+            "priceQuote": "s cruise ## About the Standard Bosphorus Dinner Cruise The standard dinner cruise is the most popular and best-value way to experience Istanbul from the water after dark. From \u20ac20 per person , you take a standard table in the main dining area and spend the evening sailing between the European and Asian shores of the Bosphorus , with dinner, a live show and a DJ set running through the night. ### What you see along the way The boat follo",
+            "unitQuote": "s cruise ## About the Standard Bosphorus Dinner Cruise The standard dinner cruise is the most popular and best-value way to experience Istanbul from the water after dark. From \u20ac20 per person , you take a standard table in the main dining area and spend the evening sailing between the European and Asian shores of the Bosphorus , with dinner, a live show and a DJ set running through the night. ### What you see along the way The boat follo",
+            "applicabilityQuote": "Standard Bosphorus Dinner Cruise Istanbul | Boat Location",
+            "readerProvider": "claude",
+            "readerModel": "claude-opus-5",
+            "conversion": {
+              "originalAmount": 20,
+              "originalCurrency": "EUR",
+              "targetCurrency": "USD",
+              "rate": 1.0856,
+              "date": "2026-12-02",
+              "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+            }
+          },
+          "sourceSlot": "activity_1"
+        }
+      },
+      {
+        "kind": "stay",
+        "label": "Cappadocia \u00b7 Double room",
+        "total": 100.75,
+        "offer": {
+          "id": "stay_2_1:ec967e4909f0c96115cd72",
+          "kind": "stay",
+          "title": "Cappadocia View Hotel from $20. G\u00f6reme Hotel Deals & Reviews - KAYAK",
+          "url": "https://www.kayak.com/Goereme-Hotels-Cappadocia-View-Hotel.2394944.ksp",
+          "observedAt": "2026-12-03T11:09:39.130Z",
+          "amount": 20.15,
+          "currency": "USD",
+          "basis": "per_room_night",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published source-card estimate; requested dates, party availability and final supplier total are unconfirmed. Source product label, amount, currency and fare/room unit were read from the same product card. Source: Cappadocia View Hotel from $20. G\u00f6reme Hotel Deals & Reviews - KAYAK | {\"@type\":\"Offer\",\"price\":20.15,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}} | Double room, bed type unknown $20 nightly with fees Show Prices Show 3 more room rates ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.kayak.com/Goereme-Hotels-Cappadocia-View-Hotel.2394944.ksp",
+            "productUrl": "https://www.kayak.com/Goereme-Hotels-Cappadocia-View-Hotel.2394944.ksp",
+            "observedAt": "2026-12-03T11:09:39.130Z",
+            "priceRole": "base_product",
+            "basis": "per_room_night",
+            "amount": 20.15,
+            "currency": "USD",
+            "productQuote": "Cappadocia View Hotel from $20. G\u00f6reme Hotel Deals & Reviews - KAYAK",
+            "priceQuote": "{\"@type\":\"Offer\",\"price\":20.15,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}}",
+            "unitQuote": "Double room, bed type unknown $20 nightly with fees Show Prices Show 3 more room rates ",
+            "applicabilityQuote": "Double room, bed type unknown $20 nightly with fees Show Prices Show 3 more room rates ",
+            "readerProvider": "public-structured-card",
+            "geographicContext": {
+              "place": "G\u00f6reme",
+              "region": "Cappadocia",
+              "sourceUrl": "https://en.wikipedia.org/wiki/G%C3%B6reme",
+              "observedAt": "2026-12-03T11:09:39.228Z",
+              "quote": "G\u00f6reme was little visited by tourists until the 1970s but by 2000 had become the tourist capital of Cappadocia."
+            }
+          },
+          "sourceSlot": "stay_2_1"
+        }
+      },
+      {
+        "kind": "transfer",
+        "label": "Intercity: Istanbul \u2192 Cappadocia",
+        "total": 60,
+        "offer": {
+          "id": "transfer_1:0a2d90fac133d9dcc3510a",
+          "kind": "transfer",
+          "title": "Istanbul to Cappadocia: Flight Time, Airports & Transfers",
+          "url": "https://turkeyfamilytours.com/istanbul-to-cappadocia/",
+          "observedAt": "2026-12-03T11:09:39.445Z",
+          "amount": 30,
+          "currency": "USD",
+          "basis": "transfer_oneway_per_person",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published guidance range: the lower end is a starting estimate, not a dated supplier quote; actual costs may be higher. Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed. Advertised starting price. Source: Istanbul to Cappadocia: Flight Time, Airports & Transfers | ### A one-way flight from Istanbul to Cappadocia often costs from about USD 30\u201370 when booked a few weeks ahead, and more in the last week. | ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://turkeyfamilytours.com/istanbul-to-cappadocia/",
+            "productUrl": "https://turkeyfamilytours.com/istanbul-to-cappadocia/",
+            "observedAt": "2026-12-03T11:09:39.445Z",
+            "priceRole": "base_product",
+            "basis": "transfer_oneway_per_person",
+            "amount": 30,
+            "currency": "USD",
+            "productQuote": "Istanbul to Cappadocia: Flight Time, Airports & Transfers",
+            "priceQuote": "### A one-way flight from Istanbul to Cappadocia often costs from about USD 30\u201370 when booked a few weeks ahead, and more in the last week.",
+            "unitQuote": "### A one-way flight from Istanbul to Cappadocia often costs from about USD 30\u201370 when booked a few weeks ahead, and more in the last week.",
+            "applicabilityQuote": "Istanbul to Cappadocia: Flight Time, Airports & Transfers",
+            "readerProvider": "claude",
+            "readerModel": "claude-opus-5"
+          },
+          "sourceSlot": "transfer_1"
+        }
+      },
+      {
+        "kind": "stay",
+        "label": "London \u00b7 Double room",
+        "total": 87.45,
+        "offer": {
+          "id": "stay_3_1:e6415e22709afbd34f8664",
+          "kind": "stay",
+          "title": "City London Hotel from $87. London Hotel Deals & Reviews - KAYAK",
+          "url": "https://www.kayak.com/London-Hotels-The-Bridge-Hotel.423258.ksp",
+          "observedAt": "2026-12-03T11:09:39.846Z",
+          "amount": 87.45,
+          "currency": "USD",
+          "basis": "per_room_night",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published source-card estimate; requested dates, party availability and final supplier total are unconfirmed. Source product label, amount, currency and fare/room unit were read from the same product card. Source: City London Hotel from $87. London Hotel Deals & Reviews - KAYAK | {\"@type\":\"Offer\",\"price\":87.45,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}} | Double room, bed type unknown $87 nightly with fees Show Prices Show 1 more room rate ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.kayak.com/London-Hotels-The-Bridge-Hotel.423258.ksp",
+            "productUrl": "https://www.kayak.com/London-Hotels-The-Bridge-Hotel.423258.ksp",
+            "observedAt": "2026-12-03T11:09:39.846Z",
+            "priceRole": "base_product",
+            "basis": "per_room_night",
+            "amount": 87.45,
+            "currency": "USD",
+            "productQuote": "City London Hotel from $87. London Hotel Deals & Reviews - KAYAK",
+            "priceQuote": "{\"@type\":\"Offer\",\"price\":87.45,\"priceCurrency\":\"USD\",\"availability\":\"https://schema.org/InStock\",\"itemOffered\":{\"@type\":\"HotelRoom\",\"name\":\"Double room\"}}",
+            "unitQuote": "Double room, bed type unknown $87 nightly with fees Show Prices Show 1 more room rate ",
+            "applicabilityQuote": "Double room, bed type unknown $87 nightly with fees Show Prices Show 1 more room rate ",
+            "readerProvider": "public-structured-card"
+          },
+          "sourceSlot": "stay_3_1"
+        }
+      },
+      {
+        "kind": "transfer",
+        "label": "Intercity: Cappadocia \u2192 London",
+        "total": 620,
+        "offer": {
+          "id": "transfer_2:8c5c0ef16ed4169be900be",
+          "kind": "transfer",
+          "title": "Cappadocia to London - 10 ways to travel via train, plane, taxi, bus, and car",
+          "url": "https://www.rome2rio.com/s/Cappadocia/London",
+          "observedAt": "2026-12-03T11:09:55.844Z",
+          "amount": 310,
+          "currency": "USD",
+          "basis": "transfer_oneway_per_person",
+          "matched": false,
+          "fromPrice": true,
+          "note": "Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed. Advertised starting price. Source: Cappadocia to London - 10 ways to travel via train, plane, taxi, bus, and car | The fastest way to get from Cappadocia to London is to fly which takes 7h 35m and costs $310 - $700. | ",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.rome2rio.com/s/Cappadocia/London",
+            "productUrl": "https://www.rome2rio.com/s/Cappadocia/London",
+            "observedAt": "2026-12-03T11:09:55.844Z",
+            "priceRole": "base_product",
+            "basis": "transfer_oneway_per_person",
+            "amount": 310,
+            "currency": "USD",
+            "productQuote": "Cappadocia to London - 10 ways to travel via train, plane, taxi, bus, and car",
+            "priceQuote": "The fastest way to get from Cappadocia to London is to fly which takes 7h 35m and costs $310 - $700.",
+            "unitQuote": "The fastest way to get from Cappadocia to London is to fly which takes 7h 35m and costs $310 - $700.",
+            "applicabilityQuote": "The fastest way to get from Cappadocia to London is to fly which takes 7h 35m and costs $310 - $700.",
+            "readerProvider": "claude",
+            "readerModel": "claude-opus-5"
+          },
+          "sourceSlot": "transfer_2"
+        }
+      },
+      {
+        "kind": "transfer",
+        "label": "Istanbul airport \u2192 city",
+        "total": 18.22,
+        "offer": {
+          "id": "airport_arrival:a51bdba7fe32b61913d620",
+          "kind": "transfer",
+          "title": "How to get from Istanbul Airport to City Centre \u2013 Mog and Dog Travels",
+          "url": "https://www.moganddogtravels.com/blogs/istanbul-airport-to-city-centre",
+          "observedAt": "2026-12-03T11:09:44.741Z",
+          "amount": 9.11,
+          "currency": "USD",
+          "basis": "transfer_oneway_per_person",
+          "matched": false,
+          "fromPrice": false,
+          "note": "Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed. Source GBP 7; converted at ECB reference 1.301913 USD/GBP (2026-12-02; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: How to get from Istanbul Airport to City Centre \u2013 Mog and Dog Travels | ### Havaist Bus from Istanbul Airport to Taksim, Galata & Karak\u00f6y The HVL-9 bus to Taksim makes three to four stops and at the time of writing in April 2026 costs 426TL (\u00a37/$9.50) .",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://www.moganddogtravels.com/blogs/istanbul-airport-to-city-centre",
+            "productUrl": "https://www.moganddogtravels.com/blogs/istanbul-airport-to-city-centre",
+            "observedAt": "2026-12-03T11:09:44.741Z",
+            "priceRole": "base_product",
+            "basis": "transfer_oneway_per_person",
+            "amount": 7,
+            "currency": "GBP",
+            "productQuote": "How to get from Istanbul Airport to City Centre \u2013 Mog and Dog Travels",
+            "priceQuote": "### Havaist Bus from Istanbul Airport to Taksim, Galata & Karak\u00f6y The HVL-9 bus to Taksim makes three to four stops and at the time of writing in April 2026 costs 426TL (\u00a37/$9.50) .",
+            "unitQuote": "### Havaist Bus from Istanbul Airport to Taksim, Galata & Karak\u00f6y The HVL-9 bus to Taksim makes three to four stops and at the time of writing in April 2026 costs 426TL (\u00a37/$9.50) .",
+            "applicabilityQuote": "How to get from Istanbul Airport to City Centre \u2013 Mog and Dog Travels",
+            "locationQuote": "### Havaist Bus from Istanbul Airport to Taksim, Galata & Karak\u00f6y The HVL-9 bus to Taksim makes three to four stops and at the time of writing in April 2026 costs 426TL (\u00a37/$9.50) .",
+            "readerProvider": "claude",
+            "readerModel": "claude-opus-5",
+            "conversion": {
+              "originalAmount": 7,
+              "originalCurrency": "GBP",
+              "targetCurrency": "USD",
+              "rate": 1.3019128140552856,
+              "date": "2026-12-02",
+              "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+            }
+          },
+          "sourceSlot": "airport_arrival"
+        }
+      },
+      {
+        "kind": "transfer",
+        "label": "London city \u2192 airport",
+        "total": 15.36,
+        "offer": {
+          "id": "airport_departure:49227bf628f3857f531634",
+          "kind": "transfer",
+          "title": "Airport to city center costs in 60 cities \u2013 TripCosts.app",
+          "url": "https://tripcosts.app/airport-to-city-center-costs/",
+          "observedAt": "2026-12-03T11:09:51.211Z",
+          "amount": 7.68,
+          "currency": "USD",
+          "basis": "transfer_oneway_per_person",
+          "matched": false,
+          "fromPrice": false,
+          "note": "Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed. Source GBP 5.9; converted at ECB reference 1.301913 USD/GBP (2026-12-02; https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml). Card charges and later rate changes excluded. Source: $8) SIT Bus Shuttle to Termini station | \u20ac14 (about $15) Leonardo Express train | \u20ac55 (about $60) flat fare to the center | London Heathrow | \u00a35.90 (about $8) Tube, Piccadilly line | \u00a313.90 (about $18) Elizabeth line | \u2013 | Montreal Montr\u00e9al-Trudeau | CA$11.25 (about $8) bus | ices are per person one way; taxi prices are per car. We compared 60 cities. The cheapest transfer: Mexico City (metro from Terminal A\u00e9rea station, MX$5 (about $0) ). The most expensive budget option: Paris (RER | A\u00e9rea station, MX$5 (about $0) ). The most expensive budget option: Paris (RER train or metro: airport ticket, \u20ac14 (about $15) ). Airport to city center: price per person one way; taxi per car City and airport | Cheapest | More comfortable | Taxi | Mexico City Mexico City (MEX) | MX$5 (about $0) metro from Terminal A\u00e9rea station | MX$30 (about $2) Metrob\u00fas to the center | MX$320 (about $16) authorized sedan taxi to the Centro Hist\u00f3rico",
+          "tags": [],
+          "semanticProof": {
+            "contract": "public-source-semantics-v1",
+            "sourceUrl": "https://tripcosts.app/airport-to-city-center-costs/",
+            "productUrl": "https://tripcosts.app/airport-to-city-center-costs/",
+            "observedAt": "2026-12-03T11:09:51.211Z",
+            "priceRole": "base_product",
+            "basis": "transfer_oneway_per_person",
+            "amount": 5.9,
+            "currency": "GBP",
+            "productQuote": "$8) SIT Bus Shuttle to Termini station | \u20ac14 (about $15) Leonardo Express train | \u20ac55 (about $60) flat fare to the center | London Heathrow | \u00a35.90 (about $8) Tube, Piccadilly line | \u00a313.90 (about $18) Elizabeth line | \u2013 | Montreal Montr\u00e9al-Trudeau | CA$11.25 (about $8) bus",
+            "priceQuote": "$8) SIT Bus Shuttle to Termini station | \u20ac14 (about $15) Leonardo Express train | \u20ac55 (about $60) flat fare to the center | London Heathrow | \u00a35.90 (about $8) Tube, Piccadilly line | \u00a313.90 (about $18) Elizabeth line | \u2013 | Montreal Montr\u00e9al-Trudeau | CA$11.25 (about $8) bus",
+            "unitQuote": "ices are per person one way; taxi prices are per car. We compared 60 cities. The cheapest transfer: Mexico City (metro from Terminal A\u00e9rea station, MX$5 (about $0) ). The most expensive budget option: Paris (RER",
+            "applicabilityQuote": "A\u00e9rea station, MX$5 (about $0) ). The most expensive budget option: Paris (RER train or metro: airport ticket, \u20ac14 (about $15) ). Airport to city center: price per person one way; taxi per car City and airport | Cheapest | More comfortable | Taxi | Mexico City Mexico City (MEX) | MX$5 (about $0) metro from Terminal A\u00e9rea station | MX$30 (about $2) Metrob\u00fas to the center | MX$320 (about $16) authorized sedan taxi to the Centro Hist\u00f3rico",
+            "locationQuote": "$8) SIT Bus Shuttle to Termini station | \u20ac14 (about $15) Leonardo Express train | \u20ac55 (about $60) flat fare to the center | London Heathrow | \u00a35.90 (about $8) Tube, Piccadilly line | \u00a313.90 (about $18) Elizabeth line | \u2013 | Montreal Montr\u00e9al-Trudeau | CA$11.25 (about $8) bus",
+            "readerProvider": "claude",
+            "readerModel": "claude-opus-5",
+            "conversion": {
+              "originalAmount": 5.9,
+              "originalCurrency": "GBP",
+              "targetCurrency": "USD",
+              "rate": 1.3019128140552856,
+              "date": "2026-12-02",
+              "sourceUrl": "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+            }
+          },
+          "sourceSlot": "airport_departure"
+        }
+      }
+    ]
+  },
+  "voice": {
+    "input": "synthetic prerecorded speech through real browser/LiveKit/Krisp/Deepgram",
+    "speechModel": "eleven_v4_turbo",
+    "avatar": "Simli",
+    "clipEndToDecodedSeconds": 12.1547,
+    "sessionSeconds": 150.0874,
+    "interruptObserved": true,
+    "stopObserved": true,
+    "noiseFailureObserved": false,
+    "physicalIPhoneOrAcousticLipSyncTest": false
+  },
+  "memory": {
+    "actualReloadRetainedPlan": true,
+    "visibleLearnedFacts": 3,
+    "tripRetainedVegetarianFood": true
+  },
+  "centralSelection": "Headroom and OmniRoute unchanged; no model pins or exclusions",
+  "priceQualification": "publicly sourced published estimates; exact dates/cabin/availability unconfirmed; no booked inventory"
+}

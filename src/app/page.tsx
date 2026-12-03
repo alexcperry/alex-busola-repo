@@ -1,4 +1,5 @@
 'use client';
+import {advisorEngagementEvent,type AdvisorLedger} from '@/lib/travel-advisor-engagement';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { readChatEventStream } from '@/lib/chat-stream';
@@ -37,7 +38,7 @@ import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
 
 type TabKey = 'search' | 'alerts' | 'admin';
 type ResearchOwner={controller:AbortController;scope?:string;jobId?:string;sequence:number};
-type ResearchCompletion={owner:ResearchOwner;startingToken:string;data:OrchestratorResponse&{basisToken?:string}};
+type ResearchCompletion={owner:ResearchOwner;startingToken:string;data:OrchestratorResponse&{basisToken?:string;assistantBasisTokens?:string[]}};
 
 const PUBLIC_PREVIEW = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1';
 const PUBLIC_VOICE = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE === '1';
@@ -142,8 +143,9 @@ export default function Page() {
   const [travelTeam,setTravelTeam]=useState<TravelTeamUpdate|null>(null);
   const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
   const engagementReady=useRef(true);
+  const [advisorTick,setAdvisorTick]=useState(0);
   const advisorRequest=useRef<{controller:AbortController;scope?:string;jobId:string}|null>(null);
-  const advisorAttempts=useRef(new Set<string>());
+  const advisorAttempts=useRef(new Map<string,AdvisorLedger>());
   const currentTeam=useRef<TravelTeamUpdate|null>(null);currentTeam.current=travelTeam;
   const teamRequest=useRef<ResearchOwner|null>(null);
   const pendingResearchCompletion=useRef<ResearchCompletion|null>(null);
@@ -171,7 +173,9 @@ export default function Page() {
     if(chatRequest.current)return 'waiting' as const;
     pendingResearchCompletion.current=null;
     const basis=data.basisToken??startingToken;
-    if(acceptedConversation.current.token!==basis)return 'discarded' as const;
+    const ancestry=data.assistantBasisTokens;
+    const sameTravelerBasis=Array.isArray(ancestry)&&ancestry.length<=8&&ancestry.every(token=>typeof token==='string')&&ancestry.includes(acceptedConversation.current.token??'');
+    if(acceptedConversation.current.token!==basis&&!sameTravelerBasis)return 'discarded' as const;
     acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:startingToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
     setResponse(data);setPlannerView(data.planner??null);
     publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
@@ -514,31 +518,34 @@ export default function Page() {
   useEffect(()=>()=>{pendingResearchCompletion.current=null;researchRequest.current?.abort();},[]);
   useEffect(()=>{if(travelTeam&&plannerView?.brief&&travelTeamScope(travelTeam.brief)!==travelTeamScope(plannerView.brief))setTravelTeam(null);},[travelTeam,plannerView?.brief]);
 
-  // A real specialist milestone may invite ONE useful, model-written check-in.
+  // Meaningful delegation, traveler answers and findings may invite a bounded consultation.
   // No timer creates chatter and no synthetic traveler message is submitted.
   useEffect(()=>{
-    if(chatLoading||!voiceEngagementReady||voiceInterim?.trim()||input.trim()||travelTeam?.stage!=='researching'){
+    if(chatLoading||!voiceEngagementReady||voiceInterim?.trim()||input.trim()||!travelTeam||!['researching','coordinating'].includes(travelTeam.stage)){
       cancelAdvisor();return;
     }
-    if(!researchRequest.current||!travelTeam.specialists.some(agent=>agent.status==='complete'&&agent.offerIds.length>0))return;
+    if(!researchRequest.current)return;
     if(currentBrief.current&&travelTeamScope(currentBrief.current)!==travelTeamScope(travelTeam.brief))return;
     const last=acceptedConversation.current.messages.at(-1);
     if(last?.role==='assistant'&&/[?？]/.test(last.content))return;
     const token=acceptedConversation.current.token,scope=conversationScope.current;
-    if(!token||advisorRequest.current||advisorAttempts.current.has(travelTeam.jobId))return;
+    const ledger=advisorAttempts.current.get(travelTeam.jobId)??{events:[],published:0};
+    const event=advisorEngagementEvent(travelTeam,acceptedConversation.current.messages,ledger);
+    if(!token||advisorRequest.current||!event)return;
     const owned={controller:new AbortController(),scope,jobId:travelTeam.jobId};
-    advisorAttempts.current.add(owned.jobId);advisorRequest.current=owned;
+    advisorAttempts.current.set(owned.jobId,{...ledger,events:[...ledger.events,event.key]});advisorRequest.current=owned;
     void call<{status:'waiting'|'superseded'|'published';basisToken?:string;conversationToken?:string;reply?:string;requestId?:string}>('/api/advisor',{
       method:'POST',signal:owned.controller.signal,body:JSON.stringify({conversationToken:token,jobId:owned.jobId,...(scope?{tripId:scope}:{})}),
     }).then(data=>{
-      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||chatRequest.current||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||currentTeam.current.stage!=='researching')return;
+      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||chatRequest.current||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||!['researching','coordinating'].includes(currentTeam.current.stage))return;
       if(data.status!=='published'||typeof data.basisToken!=='string'||acceptedConversation.current.token!==data.basisToken||typeof data.conversationToken!=='string'||!data.conversationToken||typeof data.reply!=='string'||!data.reply.trim())return;
+      const publishedLedger=advisorAttempts.current.get(owned.jobId)??ledger;advisorAttempts.current.set(owned.jobId,{...publishedLedger,published:publishedLedger.published+1});
       acceptedConversation.current={token:data.conversationToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
       publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
       setResearchAnnouncement({id:data.requestId||owned.jobId+'-advisor',text:data.reply});
     }).catch(()=>{/* Optional check-in failure never interrupts the traveler or retries automatically. */})
-      .finally(()=>{if(advisorRequest.current===owned)advisorRequest.current=null;});
-  },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,call,cancelAdvisor,publishMessages]);
+      .finally(()=>{if(advisorRequest.current===owned){advisorRequest.current=null;setAdvisorTick(tick=>tick+1);}});
+  },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,advisorTick,call,cancelAdvisor,publishMessages]);
 
 
   const submitTyped = useCallback(() => {

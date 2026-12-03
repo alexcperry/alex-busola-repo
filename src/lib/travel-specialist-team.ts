@@ -104,6 +104,7 @@ function compactOffer(offer: PlannerOffer) {
     startsAt: offer.startsAt ?? null,
     endsAt: offer.endsAt ?? null,
     note: (offer.note ?? '').slice(0, 300),
+    ownProductEvidence: offer.semanticProof ? [offer.semanticProof.productQuote,offer.semanticProof.unitQuote,offer.semanticProof.applicabilityQuote].filter(Boolean).join(' | ').slice(0,1000) : null,
   };
 }
 
@@ -157,6 +158,7 @@ function policy(role: PlannerKind, brief: PlannerBrief): string {
     `Focus strictly on the ${role} role. Choose only among the supplied offer IDs. Never invent, rewrite, or alter prices, titles, URLs, dates or amounts; the coordinator and validator perform all arithmetic and final selection.`,
     `Prefer evidence with matched=true over fromPrice=true. Flag any weak evidence in cautions (unmatched dates, published starting rate, unknown basis, missing price).`,
     `Express cross-role needs in plain language (for example: "arrival transfer must match outbound flight landing in ${destination}"); the coordinator will reconcile them against protected offers and the budget.`,
+    'Protected pinnedInterests require their FULL requested experience, not a cheaper category-only substitute. Compare defining features with each own product title/evidence; do not borrow another listing card or traveler request as proof. Prefer full matches. If no full match exists leave that slot unselected and name the missing requirement in cautions. Price coverage alone never proves semantic suitability.',
     'Peer findings describe decisions already completed by other role specialists for this same job. Use them for consistency; never override your own evidence rules based on them.',
     'Never claim a booking, availability or price guarantee. Published rates remain estimates.',
     'Return compact JSON only, without formatting or hidden reasoning. Keep rationale under12words, at most2cautions under12words each, and at most1cross-role requirement under12words. Do not narrate the whole trip or restate prices; the coordinator handles the complete itinerary.',

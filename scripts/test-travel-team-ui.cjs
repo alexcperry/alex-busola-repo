@@ -8,6 +8,7 @@ let conversation,voice,team,details,controls,fetcher;
 function load(file,custom){const mod=new Module(file),native=Module.createRequire(file);mod.filename=file;mod.paths=Module._nodeModulePaths(path.dirname(file));mod.require=name=>custom?.(name,native)??native(name);mod._compile(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,file);return mod.exports;}
 const teamModule=load(path.resolve(__dirname,'../src/components/TravelTeamPanel.tsx'));
 const Page=load(path.resolve(__dirname,'../src/app/page.tsx'),(name,native)=>{
+ if(name==='@/lib/travel-advisor-engagement')return load(path.resolve(__dirname,'../src/lib/travel-advisor-engagement.ts'));
  if(name==='@/lib/chat-stream')return native('../lib/chat-stream.ts');
  if(name==='@/lib/contract')return{SANDBOX_NOTICE:'Offline test'};
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{hotel:'Hotel'},optionId:o=>o.result.supplierProductId};
@@ -101,7 +102,7 @@ test('a new foreground turn cancels an optional check-in and ignores its late re
   await typed('Plan');await emit(research,'team',milestone());const request=requests.find(x=>x.url==='/api/advisor');assert.ok(request);
   await typed('Cut the budget');assert.equal(request.init.signal.aborted,true);
   await act(async()=>{resolve(response({status:'published',basisToken:'token-1',conversationToken:'late-checkin',reply:'Obsolete check-in'}));await Promise.resolve()});
-  assert.equal(details.brief.budget,5250);assert.ok(!conversation.messages.some(m=>m.content==='Obsolete check-in'));await emit(research,'team',milestone(3));assert.equal(requests.filter(x=>x.url==='/api/advisor').length,1);
+  assert.equal(details.brief.budget,5250);assert.ok(!conversation.messages.some(m=>m.content==='Obsolete check-in'));await emit(research,'team',milestone(3));assert.equal(requests.filter(x=>x.url==='/api/advisor').length,2,'the accepted traveler answer permits a new event, while the stale prior result was ignored');
  }finally{await close()}
 });
 test('stopping voice preserves the independent helper job and its progressive findings',async()=>{
@@ -131,5 +132,25 @@ for(const action of ['Clear','scope change'])test(`${action} drops pending resea
   await act(async()=>{if(action==='Clear')conversation.onClear();else controls.onChange({tripId:'new-trip',title:'New trip',destination:'Prague',components:[],events:[],version:1})});
   await act(async()=>{foreground.release(payload('Old foreground response.','token-2',{...brief,budget:5250}));await Promise.resolve()});
   assert.ok(!conversation.messages.some(m=>/coherent revised itinerary|Old foreground/.test(m.content)));assert.equal(voice.announcement,null);assert.equal(document.querySelector('[aria-label="Your collaborating travel team"]'),null);assert.equal(requests.filter(x=>x.url==='/api/research').length,1);
+ }finally{await close()}
+});
+
+test('a delayed committed adviser reply cannot hide the completed itinerary or roll its token backwards',async()=>{
+ let release;const pending=new Promise(resolve=>release=resolve),{research,requests}=setup({advisorHandler:()=>pending}),close=await mount();try{
+  await typed('Plan');await emit(research,'team',update(1));assert.equal(requests.filter(request=>request.url==='/api/advisor').length,1);
+  await emit(research,'team',update(2,{stage:'complete'}));
+  const final={...finishedResearch('checkin-token'),assistantBasisTokens:['token-1','checkin-token']};
+  await act(async()=>{research.emit('result',{status:200,body:final});research.close();await Promise.resolve()});
+  assert.equal(conversation.messages.at(-1).content,'The coherent revised itinerary is ready.');
+  await act(async()=>{release(response({status:'published',basisToken:'token-1',conversationToken:'checkin-token',reply:'An obsolete optional question?'}));await Promise.resolve()});
+  assert.ok(!conversation.messages.some(message=>message.content==='An obsolete optional question?'));
+  await typed('Thank you');assert.equal(JSON.parse(requests.filter(request=>request.url==='/api/chat').at(-1).init.body).conversationToken,'finished-token');
+ }finally{await close()}
+});
+
+test('a new finding arriving during an optional adviser call drains once when that call chooses wait',async()=>{
+ let release,count=0;const pending=new Promise(resolve=>release=resolve),{research,requests}=setup({advisorHandler:()=>++count===1?pending:Promise.resolve(response({status:'waiting'}))}),close=await mount();try{
+  await typed('Plan');await emit(research,'team',update(1));assert.equal(count,1);await emit(research,'team',milestone(2));await emit(research,'team',milestone(3));assert.equal(count,1);
+  await act(async()=>{release(response({status:'waiting'}));await Promise.resolve()});assert.equal(requests.filter(request=>request.url==='/api/advisor').length,2);await act(async()=>Promise.resolve());assert.equal(count,2,'no timer or same-event retry loop');
  }finally{await close()}
 });

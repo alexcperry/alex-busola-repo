@@ -46,7 +46,14 @@ export async function openNoiseInput({track,signal,onMessage,onFailure}:{track:M
   let readyResolve:()=>void=()=>{},readyReject:(error:Error)=>void=()=>{};
   const ready=new Promise<void>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
   void ready.catch(()=>{});
-  const fail=(message:string)=>{readyReject(Error(message));if(!failed&&!closing){failed=true;onFailure();void close().catch(()=>{});}};
+  const fail=(message:string,reason:'worker_error'|'event_sequence_or_shape'|'room_disconnected'|'worker_disconnected',workerCode?:'speech_input_unavailable'|'voice_isolation_unavailable'|'unknown')=>{
+   readyReject(Error(message));
+   if(!failed&&!closing){failed=true;
+    // Finite reason only: never emit worker payloads, audio or credentials.
+    try{if(typeof window!=='undefined'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('busola-voice-timing',{detail:{stage:'noise_input_failed',at:performance.now(),reason,...(workerCode?{workerCode}:{})}}));}catch{}
+    onFailure();void close().catch(()=>{});
+   }
+  };
   const timeout=setTimeout(()=>readyReject(Error('Noise isolation did not become ready. No replacement session was started.')),20000);
   room.on(RoomEvent.DataReceived,(bytes:Uint8Array,participant:RemoteParticipant|undefined,_kind,topic)=>{
    if(closing||signal.aborted||topic!=='busola-noise-v1'||!participant||bytes.length>12000)return;
@@ -54,12 +61,12 @@ export async function openNoiseInput({track,signal,onMessage,onFailure}:{track:M
     const event=guard.accept(JSON.parse(new TextDecoder().decode(bytes)),participant.identity,participant.kind===ParticipantKind.AGENT);
     if(!event)return;
     if(event.type==='Ready'){readyResolve();return;}
-    if(event.type==='Error'){fail('Noise isolation stopped. Stop and reconnect.');return;}
+    if(event.type==='Error'){fail('Noise isolation stopped. Stop and reconnect.','worker_error',event.code==='speech_input_unavailable'||event.code==='voice_isolation_unavailable'?event.code:'unknown');return;}
     onMessage({data:JSON.stringify(event)});
-   }catch{fail('Noise input could not be verified.');}
+   }catch{fail('Noise input could not be verified.','event_sequence_or_shape');}
   });
-  room.on(RoomEvent.Disconnected,()=>{if(!closing)fail('Noise input disconnected.');});
-  room.on(RoomEvent.ParticipantDisconnected,(participant:RemoteParticipant)=>{if(!closing&&(guard.isAssigned(participant.identity)||participant.kind===ParticipantKind.AGENT))fail('The noise-isolation worker disconnected.');});
+  room.on(RoomEvent.Disconnected,()=>{if(!closing)fail('Noise input disconnected.','room_disconnected');});
+  room.on(RoomEvent.ParticipantDisconnected,(participant:RemoteParticipant)=>{if(!closing&&(guard.isAssigned(participant.identity)||participant.kind===ParticipantKind.AGENT))fail('The noise-isolation worker disconnected.','worker_disconnected');});
   try{await room.connect(grant.url,grant.token,{autoSubscribe:false});signal.throwIfAborted();await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone});await ready;signal.throwIfAborted();}finally{clearTimeout(timeout);}
   return {close};
  }catch(error){await close().catch(()=>{});throw error;}

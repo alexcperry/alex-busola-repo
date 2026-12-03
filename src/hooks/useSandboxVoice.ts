@@ -56,7 +56,13 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const announcement=useRef<string|null>(null);
  const userSpeaking=useRef(false),interimSpeech=useRef(false);
  const pumpRef=useRef<()=>Promise<void>>(async()=>{});
- const mark=(stage:string,correlation:Correlation={})=>{if(diagnosticFlag.current)events.current=[...events.current.slice(-199),{stage,at:performance.now(),...correlation}];};
+ const mark=(stage:string,correlation:Correlation={})=>{
+  if(!diagnosticFlag.current)return;
+  const at=performance.now();events.current=[...events.current.slice(-199),{stage,at,...correlation}];
+  // Timing observers receive no transcript, audio, URL, credentials or profile.
+  // A diagnostic listener must never interfere with the voice lifecycle.
+  try{if(typeof window!=='undefined'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('busola-voice-timing',{detail:{stage,at,...Object.fromEntries(['turnId','requestId'].flatMap(key=>{const value=correlation[key as 'turnId'|'requestId'];return typeof value==='string'&&/^[0-9a-f-]{36}$/i.test(value)?[[key,value]]:[];}))}}));}catch{}
+ };
  useEffect(()=>{if(!diagnostics)events.current=[];},[diagnostics]);
 
  const stop=useCallback(async()=>{
@@ -145,6 +151,9 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   const duplicate=clean===lastSubmitted.current.text&&Date.now()-lastSubmitted.current.at<4000;
   if(duplicate)return;
   lastSubmitted.current={text:clean,at:Date.now()};
+  // Accepted new words supersede an older queued interjection. Noise/VAD alone
+  // does not erase a valid finding; newer reconciled announcements can follow.
+  announcement.current=null;
   clearTimeout(idleTimer.current);interrupt();
   // Speech that continues while the AI is thinking must not cancel the turn
   // that commits its preceding facts. Merge pending fragments, then let the

@@ -8,7 +8,8 @@ let conversation,voice,controls,results,tripPanel,fetcher;
 const file=path.resolve(__dirname,'../src/app/page.tsx'),compiled=new Module(file),native=Module.createRequire(file);
 compiled.filename=file;compiled.paths=Module._nodeModulePaths(path.dirname(file));
 compiled.require=name=>{
- if(name==='@/lib/chat-stream')return native('../lib/chat-stream.ts');
+ if(name==='@/lib/travel-advisor-engagement')return native('../lib/travel-advisor-engagement.ts');
+  if(name==='@/lib/chat-stream')return native('../lib/chat-stream.ts');
  if(name==='@/lib/contract')return{SANDBOX_NOTICE:'Offline test'};
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{hotel:'Hotel'},optionId:o=>o.result.supplierProductId};
  const capture={'@/components/ConversationPanel':p=>conversation=p,'@/components/VoiceAvatarPanel':p=>voice=p,'@/components/LivingTripControls':p=>controls=p,'@/components/TravelOptionsView':p=>results=p,'@/components/TripWorkspacePanel':p=>tripPanel=p};

@@ -1,3 +1,4 @@
+import {sameAcceptedTravelerTurns} from './travel-advisor-engagement';
 /** Genuine specialist research with progressive evidence and bounded latest-brief reconciliation. */
 import {NextResponse} from 'next/server';
 import {withTravelerSession} from './traveler-session';
@@ -49,7 +50,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
    }};
    class RebaseBeforeRecommendation extends Error {}
    const run=async(saved:PlannerState,snapshot:NonNullable<typeof initial>,reuseOnly=false)=>{
-    let sourcePassCompleted=reuseOnly;
+    let sourcePassCompleted=reuseOnly;let assistantBasisTokens=[snapshot.conversationToken];
     for(let revision=0;revision<3;revision++){
      try{
       const result=await withSandboxRequest(requestId,()=>plannerTurn({savedState:saved,resumeResearch:true,userTexts:snapshot.acceptedMessages.map(m=>m.content),messages:snapshot.messages,tripId:input.tripId,priorToken:snapshot.conversationToken,requestId,signal:deadline,reuseSourcedEvidenceOnly:sourcePassCompleted,onProgress:stage=>{if(stage==='building_itinerary')sourcePassCompleted=true;progress(stage);},onCheckpoint:retain,onTeamUpdate:update,
@@ -57,9 +58,10 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
         const waitUntil=Date.now()+30000;
         while(context.hasActiveTurn()&&Date.now()<waitUntil){deadline.throwIfAborted();await new Promise<void>(resolve=>setTimeout(resolve,150));}
         const head=context.resume();
+        if(head&&head.conversationToken!==snapshot.conversationToken&&!context.hasActiveTurn()&&sameAcceptedTravelerTurns(snapshot.messages,head.messages)){assistantBasisTokens.push(head.conversationToken);snapshot=head;return;}
         if(context.hasActiveTurn()||head?.conversationToken!==snapshot.conversationToken)throw new RebaseBeforeRecommendation();
        }}));
-      return {...result,basis:snapshot};
+      return {...result,basis:snapshot,assistantBasisTokens:[...new Set(assistantBasisTokens)].slice(-8)};
      }catch(error){
       if(!(error instanceof RebaseBeforeRecommendation))throw error;
       const head=context.resume(),latest=head?loadPlannerState(input.tripId,head.conversationToken):null;
@@ -68,12 +70,13 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
       if(changedActivities)sourcePassCompleted=false;
       saved={...latest,offers:checkpoint.offers.filter(o=>!changedActivities||o.kind!=='activity'),teamAssessment:checkpoint.teamAssessment,priceContract:checkpoint.priceContract,sourceTrace:checkpoint.sourceTrace,
        view:{...latest.view,plan:null,pricesReadAt:checkpoint.view.pricesReadAt,researchPending:true},previousPlan:latest.view.plan??latest.previousPlan};
-      snapshot=head;
+      snapshot=head;assistantBasisTokens=[head.conversationToken];
      }
     }
     throw new Error('Trip brief is still changing; research remains resumable.');
    };
    try{
+    update({jobId:requestId,sequence:0,at:Date.now(),stage:'researching',brief:initialState.view.brief,sourcedOptions:[],specialists:(['flight','stay','transfer','activity'] as const).map(specialist=>({specialist,status:'queued' as const,summary:'Research delegated; checking the traveler brief.',offerIds:[],cautions:[],elapsedMs:0}))});
     let basis=initial,sourceBasis=initialState,result=await run(initialState,basis);
     basis=result.basis;sourceBasis=loadPlannerState(input.tripId,basis.conversationToken)??sourceBasis;
     if(!stillOwned())return json({superseded:true},409);
@@ -87,6 +90,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
      if(context.hasActiveTurn())return json({superseded:true,sourcesRetained:true,canResumeResearch:true,researchStatus:'resumable'},409);
      deadline.throwIfAborted();if(!stillOwned())return json({superseded:true},409);
      const head=context.resume();if(!head)return json({superseded:true,sourcesRetained:true},409);
+     if(head.conversationToken!==basis.conversationToken&&sameAcceptedTravelerTurns(basis.messages,head.messages)){result.assistantBasisTokens.push(head.conversationToken);basis=head;}
      if(head.conversationToken!==basis.conversationToken){
       const latest=loadPlannerState(input.tripId,head.conversationToken);
       if(!latest||!latest.delegatedDecision||!compatibleResearch(initialState.view.brief,latest.view.brief))return json({superseded:true,sourcesRetained:true,canResumeResearch:true},409);
@@ -99,7 +103,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
       continue;
      }
      const token=context.appendFinding({expectedToken:basis.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},deadline);
-     if(token){savePlannerState(input.tripId,token,result.state);if(lastUpdate){const completed=teamWireUpdate({...lastUpdate,jobId:requestId,sequence:++sequence,stage:'complete',at:Date.now()});if(saveTeamUpdate(completed,input.tripId,generation))emitTeam(completed);}return json({...result.response,basisToken:basis.conversationToken,conversationToken:token,researchResult:true,researchStatus:'completed',priceTrace:result.traces});}
+     if(token){savePlannerState(input.tripId,token,result.state);if(lastUpdate){const completed=teamWireUpdate({...lastUpdate,jobId:requestId,sequence:++sequence,stage:'complete',at:Date.now()});if(saveTeamUpdate(completed,input.tripId,generation))emitTeam(completed);}return json({...result.response,basisToken:basis.conversationToken,assistantBasisTokens:result.assistantBasisTokens,conversationToken:token,researchResult:true,researchStatus:'completed',priceTrace:result.traces});}
      // A foreground writer may own the same token. Do not bypass its active-turn fence.
      await new Promise<void>(resolve=>setTimeout(resolve,150));
     }

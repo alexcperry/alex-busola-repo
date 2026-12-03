@@ -69,6 +69,7 @@ function setBriefDecision(){return decision('search',{briefPatch:brief,evidence:
 function queueModel(values,observed=[]){return async messages=>{
  observed.push(messages);const value=values.shift();assert.ok(value,'Unexpected extra inference request');
  if(value instanceof Error)throw value;
+ if(value?.offerIds&&messages[1].content.startsWith('DATA\n')){const data=JSON.parse(messages[1].content.slice('DATA\n'.length));const pinned=data.brief?.pinnedInterests??[];if(pinned.length){const product=data.executedPublicOffers.find(o=>o.id===value.offerIds.activity);assert.equal(product?.title,'Seville vegetarian food tour','This fixture assessment only supports its actual vegetarian food-tour product');value.protectedExperienceMatches=pinned.map(request=>({request,slotId:'activity',offerId:product.id,evidence:product.title}));}}
  if(value&&typeof value==='object'&&'action' in value&&messages[0].content.includes('profileFacts'))value.profileFacts??=[];
  return {content:typeof value==='string'?value:JSON.stringify(value),provider};
  };}
@@ -185,7 +186,7 @@ test('upgrading legacy price memory retains traveler facts and selected identiti
  const before=JSON.stringify(legacy),key='dialogue:legacy-upgrade:web-plan-v1';
  rows.set(key,structuredClone(legacy));
  const recovered=loadPlannerState('legacy-upgrade','legacy-price-token');
- assert.equal(recovered.priceContract,'public-source-validity-v3');
+ assert.equal(recovered.priceContract,'public-source-validity-v4');
  assert.deepEqual(recovered.view.brief,legacy.view.brief);assert.deepEqual(recovered.view.notes,legacy.view.notes);
  assert.deepEqual(recovered.pendingOperation,legacy.pendingOperation);
  assert.equal(recovered.view.plan,null);assert.equal(recovered.view.pricesReadAt,null);assert.equal(recovered.offers.length,0);
@@ -228,13 +229,14 @@ test('open-jaw sourcing prices both directions, both occupancies per city, each 
   const s=input.slot;seen.push([s.id,input.origin,input.destination,input.startDate,input.endDate,input.travelers]);
   const kind=s.kind, basis={flight:'oneway_per_person',stay:'per_room_night',transfer:'transfer_oneway_per_person',activity:'per_person'}[kind];
   const amount=kind==='stay'?(s.occupancy===2?100:80):kind==='flight'?100:kind==='activity'?50:10;
-  return {components:{flight:[],stay:[],transfer:[],activity:[],[kind]:[option(kind,s.label,amount,basis)]},traces:[],cached:false,elapsedMs:3};
+  return {components:{flight:[],stay:[],transfer:[],activity:[],[kind]:[option(kind,kind==='activity'?'Lisbon food tour':s.label,amount,basis)]},traces:[],cached:false,elapsedMs:3};
  };
  let calls=0;
  const choose=async messages=>{
   if(++calls===1)return {content:JSON.stringify(decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,request]))})),provider};
   const data=JSON.parse(messages[1].content.slice(5)),offerIds=Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id]));
-  return {content:JSON.stringify({offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2&&calls===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Enjoy an unhurried neighborhood walk and time for photography.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
+  const protectedProduct=data.executedPublicOffers.find(o=>o.kind==='activity');assert.match(protectedProduct.title,/Lisbon food tour/);
+  return {content:JSON.stringify({protectedExperienceMatches:[{request:'Lisbon food tour',slotId:protectedProduct.sourceSlot,offerId:protectedProduct.id,evidence:protectedProduct.title}],offerIds,days:Array.from({length:10},(_,i)=>({date:`2027-05-${11+i}`,description:i===2&&calls===2?'Take the bus to Madrid and fly home. The confirmed fare is €123.':'Enjoy an unhurried neighborhood walk and time for photography.'})),reply:'Enjoy a week across both cities.',rationale:'I kept the Lisbon food tour you asked for and selected both room types in each city. The short bus ride connects the two cities.'}),provider};
  };
  const result=await plannerTurn(baseInput([user(request)],{runModel:choose,readSources}));
  const plan=result.response.planner.plan;
@@ -516,7 +518,7 @@ test('a fresh trip receives lasting traveler profile notes without assuming its 
 
 test('research cache carries matching source evidence but never a stale selected plan or budget',()=>{
  rows.clear();const at=Date.now();
- const current={priceContract:'public-source-validity-v3',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
+ const current={priceContract:'public-source-validity-v4',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
  savePlannerState(undefined,'current',current);
  cacheAdvisorResearch({...current,offers:[{id:'source-evidence'}],view:{...current.view,brief:{...brief,budget:9999},plan:{budget:9999},pricesReadAt:at}});
  const loaded=loadPlannerState(undefined,'current');assert.equal(loaded.view.brief.budget,1050);assert.equal(loaded.view.plan,null);assert.equal(loaded.previousPlan,undefined);assert.equal(loaded.offers[0].id,'source-evidence');
@@ -628,4 +630,21 @@ test('every itinerary slot gets coverage before any missing-price refinement and
  assert.equal(out.response.planner.plan.complete,true);assert.equal(out.response.planner.brief.budget,10000);assert.equal(out.response.planner.plan.lines.length,slots.length);
  assert.equal(coverageDone.size,slots.length);assert.ok(maximum<=6);assert.equal(calls.filter(c=>c.phase==='coverage').length,slots.length);assert.equal(calls.filter(c=>c.phase==='refinement').length,4);
  assert.ok(calls.slice(0,slots.length).every(c=>c.phase==='coverage'));
+});
+test('a casual might preference cannot clear an already delegated research job from planner state',async()=>{
+ const initial=await plannerTurn(baseInput([user(first),user(details)],{deferResearch:true,runModel:queueModel([{...setBriefDecision(),profileFacts:[]}]),readSources:async()=>{throw Error('Delegation must not run sources inline.');}}));
+ assert.equal(initial.state.view.researchPending,true);assert.ok(initial.state.delegatedDecision);
+ const text='One double room. Transfers and activities. Keep the budget unchanged. We like comfortable travel. While your team works, help me think about what we might enjoy.';
+ const turn=await plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:{...initial.state,token:'delegated'},deferResearch:true,runModel:queueModel([{action:'answer',briefPatch:{},budgetChange:null,notes:[],profileFacts:[],reply:'The team can keep working while we explore your preferences.',reason:'Continue consultation.',keepOfferIds:[]}]),readSources:async()=>{throw Error('A preference answer does not restart sources.');}}));
+ assert.equal(turn.state.view.researchPending,true);assert.ok(turn.state.delegatedDecision);assert.equal(turn.state.view.brief.budget,initial.state.view.brief.budget);
+ const stopped=await plannerTurn(baseInput([user(first),user(details),user('Pause the research.')],{savedState:{...turn.state,token:'continued'},deferResearch:true,runModel:queueModel([{action:'answer',briefPatch:{},budgetChange:null,notes:[],profileFacts:[],reply:'I will pause the research.',reason:'The traveler requested a pause.',keepOfferIds:[],researchControl:{action:'pause',evidence:2}}])}));
+ assert.equal(stopped.state.view.researchPending,false);assert.equal(stopped.state.delegatedDecision,undefined);
+});
+
+test('v4 migration retires cached JSON-LD-only activity pricing without erasing traveler facts or product identity',async()=>{
+ const report=sourceReport(),base=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const legacy={...structuredClone(base.state),token:'v3-unit-proof',priceContract:'public-source-validity-v3'};legacy.view.brief.budget=1050;legacy.view.notes=['Vegetarian food','Quiet rooms'];const activity=legacy.view.plan.lines.find(line=>line.kind==='activity');activity.offer.semanticProof.unitQuote='{"@type":"Offer","price":"80","priceCurrency":"EUR"}';
+ const key='dialogue:v3-unit-migration:web-plan-v1';rows.set(key,structuredClone(legacy));const before=JSON.stringify(legacy),migrated=loadPlannerState('v3-unit-migration',legacy.token);
+ assert.equal(migrated.priceContract,'public-source-validity-v4');assert.equal(migrated.view.brief.budget,1050);assert.equal(migrated.view.brief.startDate,brief.startDate);assert.equal(migrated.view.brief.endDate,brief.endDate);assert.deepEqual(Array.from(migrated.view.notes),['Vegetarian food','Quiet rooms']);assert.equal(migrated.offers.length,0);assert.equal(migrated.view.sourcedOptions.length,0);assert.equal(migrated.view.pricesReadAt,null);assert.equal(migrated.view.plan,null);
+ const retained=migrated.previousPlan.lines.find(line=>line.kind==='activity');assert.equal(retained.offer.id,activity.offer.id);assert.equal(retained.offer.url,activity.offer.url);assert.equal(retained.offer.amount,null);assert.equal(retained.total,null);assert.equal(migrated.previousPlan.complete,false);assert.equal(JSON.stringify(legacy),before);
 });

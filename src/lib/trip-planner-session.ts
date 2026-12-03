@@ -22,20 +22,20 @@ export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
-const SOURCE_CONTRACT='public-source-validity-v3';
+const SOURCE_CONTRACT='public-source-validity-v4';
 /** Keep traveler memory and product identities, while retiring old unqualified prices. */
 function refreshLegacyPrices(value:PlannerState):PlannerState {
  if(value.priceContract===SOURCE_CONTRACT)return value;
  const prior=value.view.plan??value.previousPlan;
  const previousPlan:TripPlan|null=prior?{
   tripKey:prior.tripKey,budget:value.view.brief.budget,currency:prior.currency,
-  lines:prior.lines.map(line=>({kind:line.kind,label:line.label,locked:line.locked,total:null,calculation:'Needs a fresh source read.',offer:line.offer?{
-   id:line.offer.id,kind:line.offer.kind,title:line.offer.title,url:line.offer.url,observedAt:line.offer.observedAt,
+  lines:prior.lines.map(line=>({kind:line.kind,sourceSlot:line.sourceSlot,label:line.label,locked:line.locked,total:null,calculation:'Needs a fresh source read.',offer:line.offer?{
+   id:line.offer.id,kind:line.offer.kind,sourceSlot:line.offer.sourceSlot,title:line.offer.title,url:line.offer.url,observedAt:line.offer.observedAt,
    amount:null,currency:null,basis:'unknown',matched:false,fromPrice:true,tags:line.offer.tags,
    note:'Previously selected product identity; its price and applicability require a fresh source read.'
   }:null})),days:[],subtotal:0,complete:false,remaining:null,withinBudget:null,changes:[],optionalUpgrade:null,reply:''
  }:null;
- return {...value,priceContract:SOURCE_CONTRACT,key:'',offers:[],previousPlan,view:{...value.view,plan:null,pricesReadAt:null,reused:false}};
+ return {...value,priceContract:SOURCE_CONTRACT,key:'',offers:[],previousPlan,view:{...value.view,plan:null,pricesReadAt:null,reused:false,sourcedOptions:[]}};
 }
 export function loadPlannerState(tripId:string|undefined,token:unknown):PlannerState|null {
  const value=store.getConversation<PlannerState>(keyFor(tripId));
@@ -119,7 +119,7 @@ export async function plannerTurn(input:{
  }
  let decisionFeedback:string|undefined;
  let intakeElapsedMs=0;
- let decisionMemory:AITravelMemory|null=old?{brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory??null;
+ let decisionMemory:AITravelMemory|null=old?{researchInProgress:Boolean(old.delegatedDecision&&old.view.researchPending),brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory?{...input.sharedMemory,researchInProgress:false}:null;
  if(input.advisorNotes?.length){decisionMemory=decisionMemory?{...decisionMemory,notes:[...input.advisorNotes,...(decisionMemory.notes??[])]}:{brief:emptyAITravelBrief(),notes:input.advisorNotes};}
  for(let attempt=0;!decision&&attempt<2;attempt++){
   const attemptStart=performance.now();

@@ -173,6 +173,19 @@ test('Stop discards a queued research announcement',async()=>{
  const close=await mount();
  try{await act(async()=>hook.start());spoken.length=0;await act(async()=>{hook.announce('Stale findings');hook.cutOff();await new Promise(r=>setTimeout(r,400));});assert.equal(spoken.length,0);}finally{await close();}
 });
+test('accepted new traveler words supersede an older queued interjection without dropping newer findings',async()=>{
+ setup();const pending=deferred(),spoken=[];turnHandler=()=>pending.promise;
+ const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init);};
+ const close=await mount();
+ try{
+  await act(async()=>hook.start());spoken.length=0;
+  await act(async()=>{hook.announce('Older question that has been answered.');hook.submit('I always enjoy photography.');});
+  await act(async()=>{pending.resolve({text:'I will keep that in mind.'});await new Promise(r=>setTimeout(r,700));});
+  assert.deepEqual(spoken,['I will keep that in mind.']);
+  await act(async()=>{hook.announce('Your newly reconciled itinerary is ready.');await new Promise(r=>setTimeout(r,400));});
+  assert.deepEqual(spoken,['I will keep that in mind.','Your newly reconciled itinerary is ready.']);
+ }finally{pending.resolve({text:'Done'});await close();}
+});
 
 function fakeSpeechGraceClock(){
  const originalSet=globalThis.setTimeout,originalClear=globalThis.clearTimeout,timers=new Map();let now=0,next=10_000_000;

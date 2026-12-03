@@ -233,7 +233,9 @@ async function respond(request: Request) {
         const memoryOptions={tripId:parsed.tripId,signal:workSignal};
         // SQLite owns working checkpoints and prices; One Brain is read each turn
         // for newer shared facts. It never supplies quotes or itinerary selections.
+        const sharedReadStarted=performance.now();
         const shared=brain&&memoryScope?await brain.readSharedBrief(memoryScope,memoryOptions):null;
+        if(brain&&memoryScope)console.info(JSON.stringify({event:'busola_memory_timing',requestId,operation:'brief_read',status:shared?.status,elapsedMs:Math.round((performance.now()-sharedReadStarted)*100)/100}));
         const {activeClientProfileNotes,currentClientProfileSnapshot}=await import('@/lib/client-profile-repository.mjs');
         const advisorNotes=activeClientProfileNotes(profile.clientProfile);
         if(process.env.BUSOLA_SPECIALIST_TEAM==='1')advisorNotes.push(...(await import('@/lib/travel-team-state')).teamAdvisorNotes(parsed.tripId,loadPlannerState(parsed.tripId,effectivePriorToken)?.view.brief));
@@ -245,8 +247,10 @@ async function respond(request: Request) {
         }
         const persistShared=async(view:import('@/lib/trip-planner-session').PlannerView)=>{
           if(!brain||!memoryScope||workSignal.aborted||!store.getProfile().memoryEnabled)return null;
+          const sharedWriteStarted=performance.now();
           const outcome=await brain.saveSharedBrief(memoryScope,{brief:view.brief,notes:view.notes??view.preferences,updatedAt:sharedMemoryTurnAt,
             ...(view.plan?{summary:{complete:view.plan.complete,selectedOfferIds:view.plan.lines.flatMap(line=>line.offer?[line.offer.id]:[]),sourceUrls:view.plan.lines.flatMap(line=>line.offer?[line.offer.url]:[])}}:{})},memoryOptions);
+          console.info(JSON.stringify({event:'busola_memory_timing',requestId,operation:'brief_write_readback',status:outcome.status,elapsedMs:Math.round((performance.now()-sharedWriteStarted)*100)/100}));
           console.info(JSON.stringify({event:'busola_shared_memory',requestId,status:outcome.status,recordId:outcome.recordId,version:'version' in outcome?outcome.version:undefined,diagnostic:'diagnostic' in outcome?outcome.diagnostic:undefined}));
           return {status:outcome.status,recordId:outcome.recordId,...('version' in outcome?{version:outcome.version}:{})};
         };

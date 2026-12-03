@@ -31,6 +31,7 @@ export function travelDecisionSchema(priorOfferIds:readonly string[]=[],traveler
   briefPatch:patchSchema(quote),
   stayAllocation:nullable(obj({stays:{type:'array',minItems:2,maxItems:5,items:obj({city:text(100),nights:{type:'integer',minimum:1,maximum:365}},['city','nights'])}},['stays'])),
   budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:quote()},['kind','amount','currency','evidence'])),
+  researchControl:nullable(obj({action:{type:'string',enum:['continue','pause','stop']},evidence:quote()},['action','evidence'])),
   notes:list(),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
   reply:text(700),reason:text(300),action:{type:'string',enum:['ask','search','revise','answer']},
  },['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
@@ -52,5 +53,6 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const dayIds=projectDatedDays?eligible.filter(offer=>offer.kind==='activity').map(offer=>offer.id):ids;
  const day=obj({...dayFields,offerIds:{type:'array',items:dayIds.length?{type:'string',enum:dayIds}:{type:'string'},maxItems:Math.min(dayIds.length,12)}},['date','description','offerIds']);
  const optionalUpgrade=ids.length&&!brief.noExtras?nullable(obj({offerId:{type:'string',enum:ids},reason:text(1500)},['offerId','reason'])):{type:'null'};
- return obj({offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(500),reply:text(700),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade']);
+ const protectedExperienceMatches:Record<string,Schema>=brief.pinnedInterests?.length?{protectedExperienceMatches:{type:'array',minItems:brief.pinnedInterests.length,maxItems:brief.pinnedInterests.length,items:obj({request:text(300),slotId:{type:'string',enum:keys},offerId:{type:['string','null'],enum:[...ids,null]},evidence:text(800)},['request','slotId','offerId','evidence'])}}:{};
+ return obj({...protectedExperienceMatches,offerIds,days:{type:'array',items:day,minItems:dates.length||1,maxItems:dates.length||366},rationale:text(500),reply:text(700),optionalUpgrade},['offerIds','days','rationale','reply','optionalUpgrade',...(brief.pinnedInterests?.length?['protectedExperienceMatches']:[])]);
 }

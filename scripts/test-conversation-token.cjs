@@ -19,6 +19,7 @@ const output = ts.transpileModule(source, { fileName: file, compilerOptions: { m
 const compiled = new Module(file); compiled.filename = file; compiled.paths = [path.join(root, 'node_modules')];
 const native = Module.createRequire(file);
 compiled.require = name => {
+  if(name==='@/lib/travel-advisor-engagement')return native('../lib/travel-advisor-engagement.ts');
   if(name==='@/lib/chat-stream') return native('../lib/chat-stream.ts');
   if (name === '@/lib/contract') return { SANDBOX_NOTICE: 'Offline fixture' };
   if (name === '@/components/OptionCard') return { CATEGORY_TEXT: { hotel: 'Hotel' }, optionId: option => option.result.supplierProductId };

@@ -1,0 +1,22 @@
+{
+  "notice": "Actual public source price proof and separately read individual unit; offline regression only, not inventory.",
+  "url": "https://www.viator.com/tours/Istanbul/All-Inclusive-Bosphorus-Dinner-Cruise-and-Turkish-Night-Show/d585-5560185P5",
+  "title": "Luxury Bosphore Dinner Cruise and Turkish Night Show(All+transfr) 2027 - Istanbul - BOOK NOW",
+  "proof": {
+    "contract": "public-source-semantics-v1",
+    "sourceUrl": "https://www.viator.com/tours/Istanbul/All-Inclusive-Bosphorus-Dinner-Cruise-and-Turkish-Night-Show/d585-5560185P5",
+    "productUrl": "https://www.viator.com/tours/Istanbul/All-Inclusive-Bosphorus-Dinner-Cruise-and-Turkish-Night-Show/d585-5560185P5",
+    "observedAt": "2026-12-03T10:22:56.694Z",
+    "priceRole": "base_product",
+    "basis": "per_person",
+    "amount": 62.85,
+    "currency": "USD",
+    "productQuote": "Luxury Bosphore Dinner Cruise and Turkish Night Show(All+transfr) 2027 - Istanbul - BOOK NOW",
+    "priceQuote": "d/4d.jpg\"],\"brand\":{\"@id\":\"https://www.viator.com/#organization\"},\"provider\":{\"@id\":\"https://www.viator.com/#organization\"},\"offers\":{\"@type\":\"Offer\",\"price\":\"62.85\",\"priceCurrency\":\"USD\",\"url\":\"https://www.viator.com/tours/Istanbul/All-Inclusive-Bosphorus-Dinner-Cruise-and-Turkish-Night-Show/d585-5560185P5\",\"availability\":\"https://schema.org/InStock\",\"priceValidUntil\":\"2027-12-03\"},\"aggregateRating\":{\"@type\":\"AggregateRating\",\"ratingValue\":4,\"be",
+    "unitQuote": "d/4d.jpg\"],\"brand\":{\"@id\":\"https://www.viator.com/#organization\"},\"provider\":{\"@id\":\"https://www.viator.com/#organization\"},\"offers\":{\"@type\":\"Offer\",\"price\":\"62.85\",\"priceCurrency\":\"USD\",\"url\":\"https://www.viator.com/tours/Istanbul/All-Inclusive-Bosphorus-Dinner-Cruise-and-Turkish-Night-Show/d585-5560185P5\",\"availability\":\"https://schema.org/InStock\",\"priceValidUntil\":\"2027-12-03\"},\"aggregateRating\":{\"@type\":\"AggregateRating\",\"ratingValue\":4,\"be",
+    "applicabilityQuote": "Luxury Bosphore Dinner Cruise and Turkish Night Show(All+transfr) 2027 - Istanbul - BOOK NOW",
+    "readerProvider": "claude",
+    "readerModel": "claude-opus-5"
+  },
+  "individualUnit": "From $62.85 per person"
+}

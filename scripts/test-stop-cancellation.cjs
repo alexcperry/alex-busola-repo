@@ -15,7 +15,7 @@ function compile(relative, resolve) {
   const output = ts.transpileModule(fs.readFileSync(source, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } });
   const module = new Module(file); module.filename = file; module.paths = [path.join(root, 'node_modules')];
   const native = Module.createRequire(file);
-  module.require = name => name==='@/lib/chat-stream' ? native(path.join(root,'src/lib/chat-stream.ts')) : resolve?.(name) ?? native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
+  module.require = name => name==='@/lib/travel-advisor-engagement' ? native(path.join(root,'src/lib/travel-advisor-engagement.ts')) : name==='@/lib/chat-stream' ? native(path.join(root,'src/lib/chat-stream.ts')) : resolve?.(name) ?? native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
   module._compile(output.outputText, file); return module.exports;
 }
 let conversation, voiceProps, panelCallbacks, hookValue, fakeVoice, adminProps, tripProps, resultProps;

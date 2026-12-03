@@ -220,12 +220,14 @@ export async function requestSandboxLLM(
   if (reasoningEffort !== undefined && reasoningEffort !== 'low' && reasoningEffort !== 'none') throw new SandboxReplyError('gateway_config');
 
   const policyStart = performance.now();
+  const transportTiming = {policyMs:0,headersMs:0,bodyMs:0};
   let token;
   try {
     token = authorize();
   } catch (error) {
     throw error instanceof SandboxReplyError ? error : new SandboxReplyError('gateway_policy');
   } finally {
+    transportTiming.policyMs=Math.round((performance.now()-policyStart)*100)/100;
     recordSandboxPhase('policyMs', policyStart);
   }
 
@@ -269,7 +271,7 @@ export async function requestSandboxLLM(
     .catch(() => {
       throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
     })
-    .finally(() => recordSandboxPhase('headersMs', headersStart));
+    .finally(() => {transportTiming.headersMs=Math.round((performance.now()-headersStart)*100)/100;recordSandboxPhase('headersMs', headersStart);});
 
   if (!response.ok) {
     void response.body?.cancel().catch(() => {});
@@ -294,7 +296,7 @@ export async function requestSandboxLLM(
       if(streamResponse&&/^stream_(?:body|limit|after_done|json|shape|error|model|choice|delta|after_finish|content|tools|finish|incomplete|transport)$/.test(error?.message??''))console.warn(JSON.stringify({event:'busola_stream_rejected',reason:error.message,shapes:error.streamShapes??[]}));
       throw new SandboxReplyError('gateway_json');
     })
-    .finally(() => recordSandboxPhase('bodyMs', bodyStart));
+    .finally(() => {transportTiming.bodyMs=Math.round((performance.now()-bodyStart)*100)/100;recordSandboxPhase('bodyMs', bodyStart);});
 
   const qualityReceipt=response.headers.get('x-omniroute-quality-receipt');
   let qualitySent=false;
@@ -393,6 +395,7 @@ export async function requestSandboxLLM(
       model: typeof model === 'string' && /^[a-z0-9._:/-]{1,100}$/i.test(model) ? model : undefined,
       requestId: upstreamId && /^[0-9a-f-]{36}$/i.test(upstreamId) ? upstreamId : undefined,
       appRequestId: sandboxRequestId(),
+      transportTiming,
     }),
   );
   return { content, provider: canonicalProvider, model, route, requestId: upstreamId || undefined,...(streamResponse?{providerReported,modelReported:!!model}:{}),...(reportQuality?{reportQuality}:{}) };

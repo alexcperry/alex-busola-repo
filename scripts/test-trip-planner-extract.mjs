@@ -648,3 +648,30 @@ test('a numbered combo component price cannot stand for the whole bundle but a r
  const total='Istanbul complete combo price EUR68.41 per adult total, including both Basilica ticket and Bosphorus cruise.',positive={...page,title:'Istanbul Basilica and Cruise Combo',markdown:total};const good={...row,productTitle:positive.title,productQuote:total,priceQuote:total,unitQuote:total,applicabilityQuote:total,amount:68.41,amountText:'68.41',currencyText:'EUR'};
  assert.equal(verify({...ctx,pages:[{page:positive,kinds:['activity'],evidenceText:positive.markdown}]},JSON.stringify({offers:[good]})).length,1);
 });
+test('an actual activity JSON-LD amount cannot imply per-person pricing without its own individual-ticket unit',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),actual=JSON.parse(readFileSync(new URL('./fixtures/actual-public-activity-individual-unit-20261203.json',import.meta.url),'utf8')),q=actual.proof,page={...c.page,url:actual.url,title:actual.title,observedAt:q.observedAt,html:'',markdown:[actual.title,q.priceQuote,actual.individualUnit].join('\n')},input={...c.input,destination:'Istanbul',slot:{id:'activity_1',kind:'activity',mode:'experience'}},ctx={input,pages:[{page,kinds:['activity'],evidenceText:page.markdown}],signal:new AbortController().signal},row={...c.injectedSemanticResponse.offers[0],kind:'activity',productTitle:actual.title,productUrl:actual.url,productQuote:actual.title,priceQuote:q.priceQuote,unitQuote:q.unitQuote,applicabilityQuote:actual.title,amount:62.85,amountText:'62.85',currency:'USD',currencyText:'USD',basis:'per_person'};
+ assert.equal(verify(ctx,JSON.stringify({offers:[row]})).length,0,'Product/Offer price alone is not an individual ticket unit');
+ const good={...row,unitQuote:actual.individualUnit};const rows=verify(ctx,JSON.stringify({offers:[good]}));assert.equal(rows.length,1);assert.equal(rows[0].basis,'per_person');assert.equal(rows[0].estimatedTotal,62.85*input.travelers);
+ const other='Another tour costs USD88.21 per person.',wrongPage={...page,markdown:page.markdown+'\n'+other};assert.equal(verify({...ctx,pages:[{page:wrongPage,kinds:['activity'],evidenceText:wrongPage.markdown}]},JSON.stringify({offers:[{...row,unitQuote:other}]})).length,0,'a neighboring different amount cannot lend its individual unit');
+ const crowded={...page,html:'<script type="application/ld+json">'+JSON.stringify({'@type':'Product',name:actual.title,description:'Metadata '.repeat(800),offers:{'@type':'Offer',price:'62.85',priceCurrency:'USD'}})+'</script>'};const req=componentRequests({input,pages:[{page:crowded,kinds:['activity']}],signal:new AbortController().signal});const data=JSON.parse(req[0].messages[1].content.split('\n').slice(1).join('\n'));assert.ok(data.pages[0].spans.some(span=>span.text.includes(actual.individualUnit)),'individual unit survives the bounded analyst context before large metadata');
+});
+
+test('batch acceptance diagnostics name the accepted product page rather than the first candidate',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');const traces=[];
+ const first={...c.page,url:'https://unselected.example.org/room'};
+ const rows=await extract({input:c.input,pages:[{page:first,kinds:['stay']},{page:c.page,kinds:['stay']}],signal:new AbortController().signal,onRead:(kind,url,outcome)=>traces.push({kind,url,outcome})},async messages=>{
+  assert.match(messages[0].content,/FULL requested product experience/);assert.match(messages[0].content,/cheaper partial alternative/);
+  return {provider:'offline-reader',content:JSON.stringify({offers:[{...c.injectedSemanticResponse.offers[0],pageRef:'p1',productUrl:c.page.url}]})};
+ });
+ assert.equal(rows.length,1);const accepted=traces.filter(t=>t.outcome.startsWith('Verified own source evidence'));assert.equal(accepted.length,1);assert.equal(accepted[0].url,c.page.url);assert.doesNotMatch(accepted[0].url,/unselected/);assert.match(accepted[0].outcome,/basis=per_room_night; comparableTotal=priced/);
+});
+test('model-rejected partial products do not suppress queued full requested experience sources',async()=>{
+ const c=fixture.cases.find(c=>c.id==='adult-food-tour-basis-in-context');let calls=0;
+ const pages=Array.from({length:13},(_,n)=>({page:{...c.page,url:`https://candidate${n}.example.org/experience`},kinds:['activity']}));
+ const rows=await extract({input:{...c.input,pinnedInterests:['adult food tour'],slot:{id:'activity_1',kind:'activity',mode:'experience'}},pages,signal:new AbortController().signal},async messages=>{
+  calls++;const data=JSON.parse(messages[1].content.slice('PUBLIC SOURCE DATA\n'.length));
+  assert.match(messages[0].content,/continue evaluating the other supplied pages/);
+  return {provider:'offline-model-semantic-decision',content:JSON.stringify({offers:calls<=2?[]:[{...c.injectedSemanticResponse.offers[0],productUrl:data.pages[0].url}]})};
+ });
+ assert.ok(calls>2,'partial/no-match judgments must leave later evidence batches available');assert.ok(rows.length>0);assert.ok(rows.every(row=>row.component==='activity'));
+});

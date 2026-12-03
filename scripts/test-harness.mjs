@@ -632,3 +632,14 @@ test('an actual empty OmniRoute footer preserves the real content model without 
  const unknown=await invoke([{...content,model:'omniroute'},{...stop,model:'omniroute'},'data: [DONE]\n\n']);assert.equal(unknown.model,undefined);assert.equal(unknown.modelReported,false);
  for(const changed of [{...footer,model:'competing-real-model'},{...footer,choices:[{index:0,delta:{content:'unrelated'},finish_reason:null}]},{...footer,choices:[{index:0,delta:{reasoning_content:'private'},finish_reason:null}]}])await assert.rejects(invoke([content,changed,stop,'data: [DONE]\n\n']),error=>sandboxFailureCode(error)==='gateway_json');
 });
+
+test('gateway timing telemetry is correlated and excludes credentials and conversation content',async()=>{
+ const {withSandboxRequest}=await import('../src/lib/sandbox-request-context.mjs');
+ const info=console.info,logs=[];console.info=value=>logs.push(String(value));
+ try{
+  await withSandboxRequest('timing-request-fixture',()=>requestSandboxLLM([{role:'user',content:'private-traveler-phrase'}],undefined,{env:{DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},authorize:()=> 'private-fixture-token',fetcher:async()=>Response.json({model:FIXTURE_MODEL,choices:[{finish_reason:'stop',message:{role:'assistant',content:'private-answer-phrase'}}]},{headers:{'x-omniroute-provider':'ollama','x-omniroute-model':FIXTURE_MODEL}})}));
+ }finally{console.info=info;}
+ const event=logs.map(value=>JSON.parse(value)).find(value=>value.event==='busola_gateway_reply');assert.equal(event.appRequestId,'timing-request-fixture');
+ for(const key of ['policyMs','headersMs','bodyMs'])assert.ok(Number.isFinite(event.transportTiming[key])&&event.transportTiming[key]>=0);
+ assert.doesNotMatch(logs.join('\n'),/private-traveler-phrase|private-fixture-token|private-answer-phrase/);
+});
