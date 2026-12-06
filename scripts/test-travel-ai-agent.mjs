@@ -1149,3 +1149,48 @@ test('speech-reference guidance still allows genuine new interests and natural c
 test('an evidenced new protected experience remains a genuine change despite complete-selection retention',async()=>{
  const seed=compactRetentionFixture({}),request='Keep the pottery class too.';const changed=await decideTravelTurn({...seed,messages:[msg(request)],runModel:async()=>({provider:'offline',content:JSON.stringify({decision:{action:'answer',keepCurrentSelection:true,briefPatch:{interests:{value:['food tour','pottery class'],evidence:0},pinnedInterests:{value:['pottery class'],evidence:0}},reply:'I understand that additional priority.'}})})});assert.ok(changed.brief.interests.includes('pottery class'));assert.ok(changed.brief.pinnedInterests.includes('pottery class'));
 });
+
+test('budget operation prose cannot claim an applied edit when no amount changed',async()=>{
+ const state={brief:{...brief,budget:5500},notes:[]};
+ const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:null,reply:'I have updated your budget to {{budget}}.',reason:'Budget updated.'};
+ for(const [utterance,change] of [['Cut to 100 €50 keeping everything.',{kind:'reduce_by',amount:250,currency:'EUR',evidence:'Cut to 100 €50 keeping everything.'}],['Keep the budget at EUR 5500.',{kind:'set',amount:5500,currency:'EUR',evidence:'Keep the budget at EUR 5500.'}],['Reduce the budget by zero euros.',{kind:'reduce_by',amount:0,currency:'EUR',evidence:'Reduce the budget by zero euros.'}]]){
+  await assert.rejects(decideTravelTurn({messages:[msg(utterance)],savedState:state,signal:signal(),runModel:model({...proposal,budgetChange:change})}),e=>e.code==='model_evidence_invalid');
+ }
+});
+test('ambiguous spoken money can be clarified naturally without literal prices or a fake edit',async()=>{
+ const proposal={action:'ask',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:null,reply:'How much would you like me to reduce the budget by?',reason:'The spoken amount is unclear; keep the existing budget until clarified.'};
+ const r=await decideTravelTurn({messages:[msg('Cut to 100 €50 keeping everything.')],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model(proposal)});
+ assert.equal(r.brief.budget,5500);assert.equal(r.reply,proposal.reply);
+});
+test('actual budget reduction permits truthful completion prose and preserves price guard',async()=>{
+ const utterance='Reduce our budget by EUR 250.';
+ const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:utterance},reply:'I have reduced your budget to {{budget}}.',reason:'The requested reduction is applied.'};
+ const r=await decideTravelTurn({messages:[msg(utterance)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model(proposal)});
+ assert.equal(r.brief.budget,5250);
+ await assert.rejects(decideTravelTurn({messages:[msg('What does a hotel cost?')],savedState:{brief},signal:signal(),runModel:model({...proposal,budgetChange:null,reply:'The hotel costs EUR 50.'})}),e=>e.code==='model_price_invalid');
+});
+test('budget clarification may truthfully negate an update or discuss a future edit',async()=>{
+ for(const reply of ["I haven't updated your budget; how much should I reduce it by?",'Before I change your budget, is that a new total or a reduction?','Your budget remains {{budget}}.']){
+ const r=await decideTravelTurn({messages:[msg('Cut to 100 €50 keeping everything.')],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Clarify the amount.',budgetChange:null})});assert.equal(r.reply,reply);assert.equal(r.brief.budget,5500);
+ }
+});
+test('unrelated negative or future prose cannot hide a false completed budget operation',async()=>{
+ for(const reply of ['I updated your budget and can keep the tour.','I updated your budget; no products were changed.']){
+ await assert.rejects(decideTravelTurn({messages:[msg('Cut to 100 €50.')],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Keep the selection.',budgetChange:null})}),e=>e.code==='model_evidence_invalid');
+ }
+});
+test('future and conditional contractions do not claim a completed budget operation',async()=>{
+ for(const reply of ["I'll cut your budget after you confirm the amount.","We’ll adjust the budget once you clarify the reduction.","I'd set your budget only after confirming the total.","You’d cut the budget if that amount is a reduction."]){
+ const r=await decideTravelTurn({messages:[msg('Cut to 100 €50.')],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Clarify the amount.',budgetChange:null})});assert.equal(r.reply,reply);assert.equal(r.brief.budget,5500);
+ }
+});
+test('clear current relative budget operation repairs only a wrong history evidence link',async()=>{
+ const first='Our total budget is EUR 5500.';const latest='Reduce our budget by €250 and keep the same tour.';let calls=0;
+ const r=await decideTravelTurn({messages:[msg(first),msg(latest)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:async()=>{calls++;return model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},reply:'I have reduced your budget by €250 to {{budget}}.',reason:'The requested reduction is applied.'})();}});
+ assert.equal(r.brief.budget,5250);assert.equal(calls,1);
+});
+test('evidence relinking never authorizes wrong amount, kind, negation or hypothetical operation',async()=>{
+ for(const [latest,kind,amount] of [['Reduce our budget by €250.','reduce_by',300],['Reduce our budget by €250.','increase_by',250],["Do not reduce our budget by €250.",'reduce_by',250],['If we reduce our budget by €250, what happens?','reduce_by',250],['Cut to 100 €50 keeping everything.','reduce_by',250]]){
+ await assert.rejects(decideTravelTurn({messages:[msg('Our budget is EUR 5500.'),msg(latest)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind,amount,currency:'EUR',evidence:0},reply:'I have reduced your budget to {{budget}}.',reason:'Budget updated.'})}));
+ }
+});

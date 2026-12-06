@@ -71,7 +71,9 @@ function operation(options,defaultMs){
  const deadline=AbortSignal.timeout(ms);const signal=options.signal?AbortSignal.any([options.signal,deadline]):deadline;
  const fetcher=options.fetcher??fetch,authorization=options.authorize??token;
  return async(path,body)=>{
-  signal.throwIfAborted();const response=await fetcher(API+path,{method:'POST',redirect:'error',cache:'no-store',signal,headers:{'Content-Type':'application/json',Authorization:'Bearer '+authorization()},body:stable(body)});
+  signal.throwIfAborted();const headers={'Content-Type':'application/json',Authorization:'Bearer '+authorization()};let response;
+  try{response=await fetcher(API+path,{method:'POST',redirect:'error',cache:'no-store',signal,headers,body:stable(body)});}
+  catch(error){if(error instanceof TypeError&&error.message==='fetch failed')throw Error('brain_network');throw error;}
   if(!response.ok){const e=Error('brain_http');e.status=response.status;throw e;}
   const raw=await response.text();if(raw.length>64000)throw Error('brain_shape');const data=JSON.parse(raw);signal.throwIfAborted();return data;
  };
@@ -92,8 +94,16 @@ export async function readSharedBrief(scope,options={}){
 export async function saveSharedBrief(scope,input,options={}){
  let recordId,writeAttempted=false;
  try{
-  recordId=brainRecordId(scope,options.tripId);const memory=cleanMemory(input),text=stable(memory),post=operation(options,1500);
-  const current=decode(await post('/get',{namespace:NAMESPACE,id:recordId}),recordId);
+  recordId=brainRecordId(scope,options.tripId);const memory=cleanMemory(input),text=stable(memory);let post=operation(options,1500),current;
+  try{current=decode(await post('/get',{namespace:NAMESPACE,id:recordId}),recordId);}
+  catch(error){
+   // Only a failed pre-write transport read is replayable. A new internal
+   // deadline never replaces the caller's cancellation or repeats an upsert.
+   options.signal?.throwIfAborted();
+   if(!(error?.name==='TimeoutError'||error?.message==='brain_network'||error?.status===503))throw error;
+   post=operation(options,1500);
+   current=decode(await post('/get',{namespace:NAMESPACE,id:recordId}),recordId);
+  }
   if(current&&stable(current.memory)===text)return {status:'unchanged',recordId,version:current.version,updatedAt:current.memory.updatedAt};
   // Clear wins a same-millisecond tie; ordinary late writes cannot undo it.
   if(current&&current.memory.updatedAt>=memory.updatedAt&&!(memory.cleared===true&&current.memory.cleared!==true&&current.memory.updatedAt===memory.updatedAt))return {status:'superseded',recordId,version:current.version,updatedAt:current.memory.updatedAt};
