@@ -682,7 +682,7 @@ test('sparse consultation never persists read-only profile or runtime team conte
   const runtime='Current team state: '+JSON.stringify({jobId:'team-'+turn,stage:'researching',findings:Array.from({length:8},(_,i)=>({specialist:'stay',summary:`Ephemeral finding ${turn}-${i}: `+'runtime detail '.repeat(30)}))});
   assert.ok(runtime.length>500,'this recreates the captured overlong runtime note');
   const advisory=['Existing profile: I love photography.',runtime],calls=[];
-  const output=turn===3?{action:'revise',reply:'I’ll keep your food tour within {{budget}}.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:history.length-1}}:{action:'answer',reply:'That gives us a useful sense of the pace you enjoy.',...(turn===2?{addNotes:['Avoid early starts']}:{} )};
+  const output=turn===3?{action:'revise',reply:'I’ll retain your food tour and use the revised cap {{budget}}.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:history.length-1}}:{action:'answer',reply:'That gives us a useful sense of the pace you enjoy.',...(turn===2?{addNotes:['Avoid early starts']}:{} )};
   const result=await plannerTurn(baseInput(history,{deferResearch:true,savedState:state,advisorNotes:advisory,runModel:queueModel([output],calls),readSources:async()=>{throw Error('Consultation cannot restart sources.');}}));
   const data=JSON.parse(calls[0][1].content.slice('DATA\n'.length));
   assert.deepEqual(data.advisoryContext,advisory);assert.deepEqual(data.savedNotes,Array.from(state.view.notes));

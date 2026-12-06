@@ -573,6 +573,13 @@ test('compact tool facts distinguish published estimates from exact-date confirm
  assert.equal(data.sourcePass.status,'completed');assert.equal(data.sourcePass.activeResearchers,false);assert.equal(data.appliedBudget.before,2050);assert.equal(data.appliedBudget.after,1800);assert.equal(data.appliedBudget.alreadyApplied,true);
  const room=data.offers.find(offer=>offer.id==='quiet-hotel');assert.equal(room.publishedEstimatedTotal,420);assert.equal(room.exactDatePartyQuote,false);assert.equal(room.advertisedStartingRate,true);assert.equal(Object.hasOwn(room,'matched'),false);
 });
+test('both recommendation paths tell the model about intercity-flight airport dependencies without forcing a transport choice',async()=>{
+ for(const compactRequest of [false,true]){
+  let policy;await recommendTravelPlan({messages:[msg('Plan the trip from the supplied sources.')],brief,offers,compactRequest,signal:signal(),runModel:async messages=>{policy=messages[0].content;return model(selection)();}});
+  assert.match(policy,/intercity flight.*sourced airport access at both ends/i);assert.match(policy,/whole trip remains incomplete and cannot be claimed to fit the budget/i);assert.match(policy,/bus or train only when appropriate/i);assert.match(policy,/never force a transport change/i);
+  if(compactRequest){assert.ok(!policy.includes('When every selected component has a numeric publishedEstimatedTotal'));assert.match(policy,/every required component and ground dependency/);}
+ }
+});
 
 test('positive exact-date guarantees remain rejected when the predicate follows the date phrase',async()=>{
  await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates')],brief,offers,signal:signal(),runModel:model({...selection,reply:'Availability for your exact travel dates is guaranteed.'})}),error=>error.code==='model_evidence_invalid');
@@ -904,6 +911,40 @@ test('only actual current stop or pause revokes delegated research, and a cited 
  await assert.rejects(decideTravelTurn({messages:[msg('We might enjoy museums.')],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal(),runModel:model({...output,researchControl:{action:'stop',evidence:0}})}),error=>error.code==='model_evidence_invalid');
 });
 
+test('explicit no-research commands inside a compound traveler turn validate once without losing the budget cut',async()=>{
+ const first='We are traveling from Brussels to Prague and Vienna with a EUR3200 budget. Please remember this without researching.';
+ const captured="September 4–11, 2027: four nights in Prague, three in Vienna. One double room. Reduce that budget by €250, keep everything else, and don't research yet.";
+ const saved={...brief,origin:'Brussels',destination:'Prague, Vienna',budget:3200,startDate:'2027-09-04',endDate:'2027-09-11',adults:2,rooms:1,roomOccupancies:[2],stops:[{city:'Prague',checkIn:'2027-09-04'},{city:'Vienna',checkIn:'2027-09-08'}]};
+ const output={action:'answer',briefPatch:{},budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:1},notes:[],reply:'I’ll remember the revised {{budget}} and wait before researching.',reason:'Apply the budget change and honor the current pause.',keepOfferIds:[],researchControl:{action:'pause',evidence:1}};
+ let calls=0;const result=await decideTravelTurn({messages:[msg(first),msg(captured)],savedState:{brief:saved,researchInProgress:true},backgroundResearch:true,signal:signal(),runModel:async()=>{calls++;return model(output)();}});
+ assert.equal(calls,1);assert.equal(result.researchAllowed,false);assert.equal(result.brief.budget,2950);assert.equal(result.brief.currency,'EUR');assert.deepEqual(Array.from(result.brief.stops,stop=>({...stop})),saved.stops);assert.equal(result.brief.rooms,1);
+});
+
+test('compound direct research commands preserve negation and the final explicit correction',async()=>{
+ const output={action:'answer',briefPatch:{},notes:[],reply:'Understood.',reason:'Respect the current instruction.',keepOfferIds:[]};
+ for(const content of ["Keep our room preferences, and don't research yet.","Keep our room preferences and do not search yet.",'Keep the trip, but please don’t start research yet.',"Continue planning, but don't research yet.",'If it rains, we can stay inside, but don’t research yet.']){
+  const result=await decideTravelTurn({messages:[msg(content)],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal(),runModel:model({...output,researchControl:{action:'pause',evidence:0}})});assert.equal(result.researchAllowed,false,content);
+ }
+ for(const content of ["Keep our preferences, and don't stop researching.","Don't research yet, but actually continue the research."]){
+  const result=await decideTravelTurn({messages:[msg(content)],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal(),runModel:model({...output,researchControl:{action:'continue',evidence:0}})});assert.equal(result.researchAllowed,true,content);
+ }
+});
+
+test('hypothetical and quoted no-research commands do not become current lifecycle instructions',async()=>{
+ const output={action:'answer',briefPatch:{},notes:[],reply:'We can discuss that.',reason:'Discuss the hypothetical without stopping work.',keepOfferIds:[]};
+ for(const content of ["What if I said don't research yet?","Example: keep the details, and don't research yet.","Example: stay inside, but don't research yet.","If it rains, don't research yet.",'The phrase "keep the details, and don\'t research yet" is an example.',"The phrase 'keep the details, and don't research yet' is an example.",'Would we stop researching if I changed the dates?']){
+  const input={messages:[msg(content)],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal()};
+  const result=await decideTravelTurn({...input,runModel:model(output)});assert.equal(result.researchAllowed,true,content);
+  await assert.rejects(decideTravelTurn({...input,runModel:model({...output,researchControl:{action:'pause',evidence:0}})}),error=>error.code==='model_evidence_invalid',content);
+ }
+});
+for(const content of ['What if I said we stay inside but don’t research yet?','Suppose I said stay inside, but don’t research yet.','Would we say stay inside, but don’t research yet?'])test('reported research command stays hypothetical: '+content,async()=>{
+ const output={action:'answer',briefPatch:{},notes:[],reply:'We can discuss that hypothetical.',reason:'A reported command is not a current pause.',keepOfferIds:[]};
+ const input={messages:[msg(content)],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal()};
+ const result=await decideTravelTurn({...input,runModel:model(output)});assert.equal(result.researchAllowed,true);
+ await assert.rejects(decideTravelTurn({...input,runModel:model({...output,researchControl:{action:'pause',evidence:0}})}),error=>error.code==='model_evidence_invalid');
+});
+
 test('fresh research authorization depends on planning modality rather than casual maybe experience words',async()=>{
  const output={action:'search',briefPatch:{},budgetChange:null,notes:[],reply:'I will research the trip.',reason:'The traveler requested the plan.',keepOfferIds:[]};
  for(const content of ['Please plan our trip. Maybe a balloon ride would be fun.','Build our fully specified itinerary; help me think about what we might enjoy.','Please search now. We are considering museums as an activity.','Plan our trip. No more questions while planning.']){
@@ -1068,10 +1109,58 @@ test('compact whole-selection flag normalizes exact prior IDs while preserving e
  const input=compactRetentionFixture(value),expected=input.savedState.plan.lines.map(l=>l.offer.id);const r=await decideTravelTurn(input);assert.deepEqual(Array.from(r.keepOfferIds),expected);assert.equal(r.brief.budget,1550);assert.equal(r.action,'revise');
  const redundant=await decideTravelTurn(compactRetentionFixture({...value,keepOfferIds:[...expected].reverse()}));assert.deepEqual(Array.from(redundant.keepOfferIds),expected);
 });
-test('compact retention rejects conflicting IDs, wrong flag types and incomplete or absent selections',async()=>{
+test('compact retention rejects conflicting IDs and wrong flag types',async()=>{
  const base={action:'revise',reply:'I will retain your choices.',keepCurrentSelection:true};
  for(const value of [{...base,keepOfferIds:[]},{...base,keepOfferIds:['food-a']},{...base,keepCurrentSelection:'true'},{...base,keepCurrentSelection:null}])await assert.rejects(decideTravelTurn(compactRetentionFixture(value)),e=>e.code==='model_output_invalid');
- for(const plan of [null,{complete:false,lines:[]},{complete:true,lines:[]}])await assert.rejects(decideTravelTurn(compactRetentionFixture(base,plan)),e=>e.code==='model_output_invalid');
+});
+test('keep-current-selection before any sourced offer is a harmless no-op that retains the actual edit',async()=>{
+ const value={action:'answer',reply:'The revised cap is {{budget}}; I will wait before researching.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},researchControl:{action:'pause',evidence:0},keepCurrentSelection:true};
+ for(const plan of [null,{complete:false,lines:[]},{complete:false,lines:[{offer:null,kind:'transfer',label:'Missing airport access',sourceSlot:'airport_missing',total:null}]}])for(const extra of [{},{keepOfferIds:[]}]){
+  const input=compactRetentionFixture({...value,...extra},plan);input.messages=[msg("Reduce our budget by EUR250, keep everything else, and don't research yet.")];const before=JSON.parse(JSON.stringify(input.savedState));
+  const result=await decideTravelTurn(input);assert.equal(result.brief.budget,1550);assert.equal(result.researchAllowed,false);assert.deepEqual(Array.from(result.keepOfferIds),[]);assert.equal(result.reply,value.reply);assert.deepEqual(JSON.parse(JSON.stringify(input.savedState)),before);
+ }
+});
+test('a no-selection retention flag cannot invent source IDs or disguise malformed saved IDs',async()=>{
+ const value={action:'answer',reply:'Keep the saved preferences.',keepCurrentSelection:true};
+ for(const plan of [null,{complete:false,lines:[]}])for(const keepOfferIds of [['invented-offer'],'invented-offer'])await assert.rejects(decideTravelTurn(compactRetentionFixture({...value,keepOfferIds},plan)),error=>error.code==='model_output_invalid');
+ await assert.rejects(decideTravelTurn(compactRetentionFixture(value,{complete:false,lines:[{offer:{id:''}}]})),error=>error.code==='model_output_invalid');
+});
+test('whole-selection flag retains only existing sourced IDs in an incomplete plan without inventing coverage',async()=>{
+ const value={action:'revise',reply:'I will keep the selected options; airport access still needs pricing.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};
+ const seed=compactRetentionFixture(value),missing={kind:'transfer',label:'Airport access not priced',offer:null,total:null,sourceSlot:'airport_missing',calculation:'Missing source',locked:false};
+ const partial={...seed.savedState.plan,complete:false,withinBudget:null,remaining:null,lines:[...seed.savedState.plan.lines,missing]},before=JSON.parse(JSON.stringify(partial));let data,policy;
+ const input=compactRetentionFixture(value,partial);input.runModel=async messages=>{policy=messages[0].content;data=JSON.parse(messages[1].content.slice('DATA\n'.length));return {content:JSON.stringify({decision:value}),provider:'offline-injected-model'};};
+ const result=await decideTravelTurn(input),ids=partial.lines.filter(line=>line.offer).map(line=>line.offer.id);
+ assert.deepEqual(Array.from(result.keepOfferIds),ids);assert.equal(result.brief.budget,1550);assert.equal(data.currentPlan.complete,false);assert.equal(data.currentPlan.lines.at(-1).offer,null);assert.deepEqual(JSON.parse(JSON.stringify(partial)),before);assert.equal(partial.withinBudget,null);assert.equal(partial.remaining,null);assert.match(policy,/partial (?:plan|selection|itinerary)/i);assert.match(policy,/never fills missing components/i);
+ for(const bad of [{...value,keepOfferIds:[...ids,'invented-airport']},{...value,keepOfferIds:[]}])await assert.rejects(decideTravelTurn(compactRetentionFixture(bad,partial)),error=>error.code==='model_output_invalid');
+});
+test('partial whole-selection flags still reject duplicate or malformed saved offer identities',async()=>{
+ const value={action:'revise',reply:'Keep the sourced options; some prices are still missing.',keepCurrentSelection:true},seed=compactRetentionFixture(value),base=seed.savedState.plan;
+ for(const lines of [[...base.lines,base.lines[0]],base.lines.map((line,index)=>index?line:{...line,offer:{...line.offer,id:''}})])await assert.rejects(decideTravelTurn(compactRetentionFixture(value,{...base,complete:false,remaining:null,withinBudget:null,lines})),error=>error.code==='model_output_invalid');
+});
+test('an unsupported whole-budget fit never releases a foreground core from a partial retained plan',{timeout:2000},async()=>{
+ const core={action:'revise',reply:'The plan fits your budget.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};
+ const seed=compactRetentionFixture(core),partial={...seed.savedState.plan,complete:false,remaining:null,withinBudget:null,lines:[...seed.savedState.plan.lines,{offer:null,total:null,kind:'transfer',label:'Airport access not priced'}]};
+ const f=incrementalFixture(core,JSON.stringify({decision:core,profileFacts:[]}),{messages:seed.messages,savedState:{...seed.savedState,plan:partial}});
+ const waiting=decideTravelTurn(f.input);const released=await f.entered.promise;f.tail.resolve();assert.equal(released,false);await assert.rejects(waiting,error=>error.code==='model_price_invalid');assert.equal(f.calls(),1);
+});
+test('whole-budget fit needs current complete prices matching the effective trip and edited cap',async()=>{
+ const core={action:'revise',reply:'The plan fits your budget.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};
+ const fresh=compactRetentionFixture(core);assert.equal((await decideTravelTurn(fresh)).reply,core.reply);
+ const stale=compactRetentionFixture(core);stale.savedState.pricesReadAt=Date.now()-20*60_000-1;await assert.rejects(decideTravelTurn(stale),error=>error.code==='model_price_invalid');
+ const excessive=compactRetentionFixture({...core,budgetChange:{kind:'reduce_by',amount:1000,currency:'EUR',evidence:0}});excessive.messages=[msg('Cut our budget by EUR1000 and keep the current choices.')];await assert.rejects(decideTravelTurn(excessive),error=>error.code==='model_price_invalid');
+ const shifted={action:'answer',briefPatch:{adults:{value:3,evidence:0}},reply:'The plan fits your budget.'};const party=compactRetentionFixture(shifted);party.messages=[msg('We are now three adults.')];await assert.rejects(decideTravelTurn(party),error=>error.code==='model_price_invalid');
+ const noPrices=compactRetentionFixture({...core,keepCurrentSelection:true},null);await assert.rejects(decideTravelTurn(noPrices),error=>error.code==='model_price_invalid');
+});
+test('partial-price uncertainty and a negated fit remain ordinary valid foreground replies',async()=>{
+ for(const reply of ['The plan does not fit your budget yet.','I cannot say whether the plan fits your budget until airport access is priced.', 'I’ll look for options that fit your budget.', 'We need to find a plan within your budget.']){
+  const value={action:'answer',reply,keepCurrentSelection:true},seed=compactRetentionFixture(value),partial={...seed.savedState.plan,complete:false,remaining:null,withinBudget:null};const result=await decideTravelTurn(compactRetentionFixture(value,partial));assert.equal(result.reply,reply);
+ }
+});
+test('a future search clause cannot hide a current unsupported budget-fit assertion',async()=>{
+ for(const reply of ['The current plan fits your budget, and I’ll look for better options.', 'I’ll look for options that fit your budget, but the current plan fits your budget.']){
+  const value={action:'answer',reply},seed=compactRetentionFixture(value),partial={...seed.savedState.plan,complete:false,remaining:null,withinBudget:null};await assert.rejects(decideTravelTurn(compactRetentionFixture(value,partial)),error=>error.code==='model_price_invalid');
+ }
 });
 test('false or omitted whole-selection flag preserves legacy subset IDs without implicit full retention',async()=>{
  for(const flag of [undefined,false]){const value={action:'revise',reply:'Keep the food tour.',keepOfferIds:['food-a'],...(flag===undefined?{}:{keepCurrentSelection:flag})};const r=await decideTravelTurn(compactRetentionFixture(value));assert.deepEqual(Array.from(r.keepOfferIds),['food-a']);}

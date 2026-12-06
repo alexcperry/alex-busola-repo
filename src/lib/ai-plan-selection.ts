@@ -226,15 +226,46 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const missingDates:string[]=[];
   for(let ms=Date.parse(b.startDate+'T12:00:00Z'),end=Date.parse(b.endDate+'T12:00:00Z');ms<=end;ms+=86400000){const date=new Date(ms).toISOString().slice(0,10);if(!seenDates.has(date))missingDates.push(date);}
   if(missingDates.length)issue('missing_calendar_days',`Write a suggested day for every calendar date of this trip. Missing: ${missingDates.slice(0,8).join(', ')}${missingDates.length>8?'…':''}. Do not fill dates outside the trip.`);
+  const coherenceNotes=coherenceNotesFor(b,lines);
   const subtotal=lines.reduce((total,l)=>total+(l.total===null?0:cents(l.total)),0)/100;
   const complete=lines.length===wantedKeys.length&&lines.every(l=>l.total!==null);
   const budget=typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0?b.budget:null,currency=(b.currency??'').toUpperCase();
+  if(!complete&&[s.reply,s.rationale].some(copy=>typeof copy==='string'&&unsupportedBudgetFit(copy)))issue('partial_budget_claim','The trip has unpriced required connections/components. Describe only a partial sourced subtotal and name the missing components; do not claim the full trip fits its budget.');
   const remaining=complete&&budget!==null?(cents(budget)-cents(subtotal))/100:null;
   if(budget!==null&&subtotal>budget&&!x.allowOverBudget)issue('budget_exceeded',`The selected components total ${currency} ${subtotal.toFixed(2)}, exceeding the ${currency} ${budget.toFixed(2)} budget by ${((cents(subtotal)-cents(budget))/100).toFixed(2)}. Choose alternatives, request another search, or explain that no supported plan fits; do not claim this fits.`);
   const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency,b.stops??null,b.roomOccupancies??null]);
-  const plan:AISelectedPlan={tripKey,budget,currency,lines,days:(slots.length?datedSchedule(days,s.days,slots,lines):days).sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[],optionalUpgrade:null,reply:typeof s.reply==='string'?s.reply.trim():'',decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
+  const plan:AISelectedPlan={tripKey,budget,currency,lines,days:(slots.length?datedSchedule(days,s.days,slots,lines):days).sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[...coherenceNotes],optionalUpgrade:null,reply:[typeof s.reply==='string'?s.reply.trim():'',...coherenceNotes].filter(Boolean).join(' '),decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
   plan.optionalUpgrade=upgradeFor(x,plan,pool,issues);
   return issues.length?{ok:false,issues}:{ok:true,plan};
+}
+
+export function unsupportedBudgetFit(copy:string):boolean {
+ return copy.split(/[.!?;\n]|,?\s+\b(?:but|and)\b\s+(?=(?:the|this|our|your|we|I)\b)/i).some(sentence=>/\b(?:fits?|within|under|affordable)\b[^.!?]*\bbudget\b|\bbudget\b[^.!?]*\b(?:fits?|sufficient|enough)\b/i.test(sentence)&&!/\b(?:not|cannot|can't|can’t|unknown|unconfirmed|whether|if|until)\b/i.test(sentence)&&!/^\s*(?:I[’']ll|I will|we[’']ll|we will|we need to|I need to|let[’']s)\s+(?:look for|search for|find|seek|compare)\b/i.test(sentence));
+}
+function coherenceNotesFor(b:PlannerBrief,lines:PlannerLine[]):string[]{
+ const coherenceNotes:string[]=[];
+ const slots=sourceSlots(b);
+  for(const slot of slots.filter(slot=>slot.mode==='intercity')){
+    const selected=lines.find(line=>line.sourceSlot===slot.id)?.offer;
+    if(!selected||sourcedTransportMode(selected)!=='flight')continue;
+    for(const [suffix,label] of [['to_airport',`${slot.origin} hotel → airport for intercity flight`],['from_airport',`${slot.destination} airport → hotel after intercity flight`]]){
+      if(!lines.some(line=>line.sourceSlot===`${slot.id}_${suffix}`))lines.push({sourceSlot:`${slot.id}_${suffix}`,kind:'transfer',label,offer:null,total:null,calculation:'Airport access for the selected intercity flight has not been sourced or priced.',locked:false});
+    }
+    coherenceNotes.push(`Airport access in ${slot.origin} and ${slot.destination} for the intercity flight still needs sourcing; the displayed amount is a partial subtotal.`);
+  }
+  for(const stop of b.stops??[]){
+    const roomLines=slots.filter(slot=>slot.mode==='room'&&slot.destination===stop.city&&slot.startDate===stop.checkIn).flatMap(slot=>lines.filter(line=>line.sourceSlot===slot.id&&line.offer));
+    if(roomLines.length>1&&new Set(roomLines.map(line=>line.offer!.semanticProof?.productUrl??line.offer!.url)).size>1)coherenceNotes.push(`Room options in ${stop.city} use separate listings. Staying together at one property is not verified.`);
+  }
+ return coherenceNotes;
+}
+/** Read-only projection also repairs completeness metadata of older saved plans. */
+export function projectPlanCoherence(brief:PlannerBrief,original:TripPlan):TripPlan {
+ const lines=structuredClone(original.lines),notes=coherenceNotesFor(brief,lines);
+ if(!notes.length)return original;
+ const complete=original.complete&&lines.every(line=>line.total!==null);
+ const changes=[...new Set([...original.changes,...notes])];
+ return {...original,lines,complete,remaining:complete?original.remaining:null,withinBudget:complete?original.withinBudget:null,optionalUpgrade:complete?original.optionalUpgrade:null,changes,reply:[complete?original.reply:original.reply.split(/(?<=[.!?])\s+/).filter(sentence=>!unsupportedBudgetFit(sentence)).join(' '),...notes.filter(note=>!original.reply.includes(note))].filter(Boolean).join(' ')};
 }
 
 /** The agent receives trusted prices and already-calculated component totals.
@@ -250,13 +281,13 @@ export function aiOfferCatalog(brief:PlannerBrief,offers:readonly PlannerOffer[]
  * Tools revalidate every selection and recompute totals; they never choose products. */
 export function retainAISelectedPlan(input:{previousBrief:PlannerBrief;brief:PlannerBrief;previousPlan:TripPlan|null;offers:readonly PlannerOffer[];keepOfferIds:readonly string[];reply:string;reason:string;pricesReadAt:number|null;now:number;priceLifetime:number}):AISelectedPlan|null {
  const {previousBrief,brief,previousPlan:prior}=input;
- if(!prior?.complete||!('selectedOfferIds' in prior)||brief.budget===previousBrief.budget||brief.budget===null||input.pricesReadAt===null||input.now-input.pricesReadAt>input.priceLifetime)return null;
+ if(!prior||!('selectedOfferIds' in prior)||brief.budget===previousBrief.budget||brief.budget===null||input.pricesReadAt===null||input.now-input.pricesReadAt>input.priceLifetime)return null;
  if(JSON.stringify({...previousBrief,budget:null})!==JSON.stringify({...brief,budget:null}))return null;
  const ids=prior.lines.flatMap(line=>line.offer?[line.offer.id]:[]);
  if(!ids.length||new Set(input.keepOfferIds).size!==ids.length||ids.some(id=>!input.keepOfferIds.includes(id)))return null;
- if(prior.lines.some(line=>!line.offer||!input.offers.some(offer=>offer.id===line.offer!.id&&Number.isFinite(Date.parse(offer.observedAt))&&input.now-Date.parse(offer.observedAt)<=input.priceLifetime)))return null;
+ if(prior.lines.some(line=>line.offer&&!input.offers.some(offer=>offer.id===line.offer!.id&&Number.isFinite(Date.parse(offer.observedAt))&&input.now-Date.parse(offer.observedAt)<=input.priceLifetime)))return null;
  const checked=validateAIPlanSelection({brief,offers:input.offers,previousPlan:prior,protectedOfferIds:input.keepOfferIds,selection:{offerIds:(prior as AISelectedPlan).selectedOfferIds,days:prior.days,reply:input.reply,rationale:input.reason,optionalUpgrade:null}});
- if(!checked.ok||!checked.plan.complete||!checked.plan.withinBudget)return null;
+ if(!checked.ok||checked.plan.subtotal>brief.budget)return null;
  // The existing AI schedule was already calendar-checked. Do not append its
  // flight/check-in annotations twice when retaining it.
  checked.plan.days=structuredClone(prior.days);

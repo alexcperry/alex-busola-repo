@@ -127,3 +127,34 @@ test('one paid activity follows its explicit AI day rather than appearing on a d
  const duplicate={...selection,days:days.map(day=>day.date==='2027-05-15'?{...day,offerIds:['paid-cruise']}:day)};fails(validate({brief:b,offers:pool,selection:duplicate}),'activity_day_duplicate');
  const outside={...selection,days:days.map(day=>({...day,offerIds:day.date==='2027-05-20'?['paid-cruise']:[]}))};fails(validate({brief:b,offers:pool,selection:outside}),'activity_day_outside_slot');
 });
+test('intercity flight exposes unpriced airport access rather than a complete trip total',()=>{
+ const result=transportCase({reply:'Fly between the cities.',rationale:'The flight links the two stops.'},'Flight Berlin to Hamburg');
+ const p=pass(result);assert.equal(p.complete,false);assert.equal(p.withinBudget,null);assert.equal(p.remaining,null);assert.equal(p.lines.filter(l=>l.total===null&&/airport/i.test(l.label)).length,2);assert.equal(p.subtotal,20);
+ assert.match(p.reply,/airport/i);
+});
+test('separately sourced room properties are disclosed without blocking the itinerary',()=>{
+ const b={...brief,destination:'Tallinn, Helsinki',adults:3,rooms:2,roomOccupancies:[2,1],categories:['stay'],stops:[{city:'Tallinn',checkIn:'2027-05-13'},{city:'Helsinki',checkIn:'2027-05-15'}]};
+ const pool=['stay_1_1','stay_1_2','stay_2_1','stay_2_2'].map((slot,index)=>offer('room'+index,'stay',40,'per_room_night',{title:'Property '+index,sourceSlot:slot}));
+ const p=pass(validate({brief:b,offers:pool,selection:{offerIds:Object.fromEntries(pool.map(o=>[o.sourceSlot,o.id])),days:['13','14','15','16'].map(day=>({date:'2027-05-'+day,description:'Explore locally.'})),reply:'Here are your accommodation options.',rationale:'Sourced room rates.'}}));
+ assert.equal(p.complete,true);assert.match(p.reply,/Staying together at one property is not verified/);assert.equal(p.changes.length,2);
+});
+test('saved pre-fix air plan is projected partial idempotently without changing its sourced subtotal',()=>{
+ const {projectPlanCoherence}=load('ai-plan-selection');
+ const b={...brief,destination:'Berlin, Hamburg',stops:[{city:'Berlin',checkIn:'2027-05-13'},{city:'Hamburg',checkIn:'2027-05-15'}],categories:['transfer']};
+ const flight=offer('intercity','transfer',20,'transfer_oneway_party',{title:'Flight Berlin to Hamburg',sourceSlot:'transfer_1'});
+ const original={lines:[{sourceSlot:'transfer_1',kind:'transfer',label:'Intercity flight',offer:flight,total:20,locked:false,calculation:'Published estimate'}],complete:true,withinBudget:true,remaining:980,subtotal:20,budget:1000,currency:'EUR',changes:[],reply:'Saved plan.',days:[],optionalUpgrade:null,tripKey:'fixture'};
+ const projected=projectPlanCoherence(b,original);assert.equal(projected.complete,false);assert.equal(projected.withinBudget,null);assert.equal(projected.subtotal,20);assert.equal(projected.lines.length,3);assert.equal(original.lines.length,1);assert.deepEqual(JSON.parse(JSON.stringify(projectPlanCoherence(b,projected))),JSON.parse(JSON.stringify(projected)));
+});
+test('budget-only partial air selection retains fresh sourced IDs without inventing completeness',()=>{
+ const {retainAISelectedPlan}=load('ai-plan-selection');
+ const previousBrief={...brief,destination:'Berlin, Hamburg',stops:[{city:'Berlin',checkIn:'2027-05-13'},{city:'Hamburg',checkIn:'2027-05-15'}],categories:['transfer']};
+ const flight=offer('intercity','transfer',20,'transfer_oneway_party',{title:'Flight Berlin to Hamburg',sourceSlot:'transfer_1'});
+ const days=['13','14','15','16'].map(day=>({date:'2027-05-'+day,description:'Explore locally.'}));
+ const prior=pass(validate({brief:previousBrief,offers:[flight],selection:{offerIds:{transfer_1:'intercity'},days,reply:'Fly between the cities.',rationale:'Selected flight.'}}));
+ const now=Date.parse(flight.observedAt)+1000;
+ const retained=retainAISelectedPlan({previousBrief,brief:{...previousBrief,budget:750},previousPlan:prior,offers:[flight],keepOfferIds:['intercity'],reply:'The sourced choices are retained; airport access is still unpriced.',reason:'Preserve the selection.',pricesReadAt:now-100,now,priceLifetime:1200000});
+ assert.ok(retained);assert.equal(retained.complete,false);assert.equal(retained.withinBudget,null);assert.equal(retained.lines.length,3);assert.equal(retained.subtotal,20);assert.equal(retained.lines.filter(line=>line.offer).length,1);
+});
+test('missing intercity airport prices reject an affirmative whole-budget fit claim',()=>{
+ fails(transportCase({reply:'The plan fits your budget.',rationale:'Fly between the cities.'},'Flight Berlin to Hamburg'),'partial_budget_claim');
+});

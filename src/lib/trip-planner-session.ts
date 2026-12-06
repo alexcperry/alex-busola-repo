@@ -6,7 +6,7 @@ import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,boundSourceTraces,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
-import {validateAIPlanSelection,retainAISelectedPlan,type AISelectedPlan} from './ai-plan-selection';
+import {validateAIPlanSelection,retainAISelectedPlan,projectPlanCoherence,type AISelectedPlan} from './ai-plan-selection';
 import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory,type ProfileTail} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
@@ -40,7 +40,8 @@ function refreshLegacyPrices(value:PlannerState):PlannerState {
 export function loadPlannerState(tripId:string|undefined,token:unknown):PlannerState|null {
  const value=store.getConversation<PlannerState>(keyFor(tripId));
  if(typeof token!=='string'||value?.token!==token)return null;
- const current=refreshLegacyPrices(value);
+ const loaded=refreshLegacyPrices(value);
+ const current={...loaded,view:{...loaded.view,plan:loaded.view.plan?projectPlanCoherence(loaded.view.brief,loaded.view.plan):null},previousPlan:loaded.previousPlan?projectPlanCoherence(loaded.previousBrief??loaded.view.brief,loaded.previousPlan):loaded.previousPlan};
  const cached=store.getConversation<{contract:string;key:string;offers:PlannerOffer[];sourceTrace?:SourceTrace[];pricesReadAt:number}>(researchCacheKey(current.key));
  if(cached?.contract===SOURCE_CONTRACT&&cached.key===current.key&&Number.isFinite(cached.pricesReadAt)&&Date.now()-cached.pricesReadAt>=0&&Date.now()-cached.pricesReadAt<=priceLifetime){
   return {...current,offers:cached.offers,sourceTrace:cached.sourceTrace,view:{...current.view,pricesReadAt:cached.pricesReadAt}};
@@ -183,6 +184,7 @@ export async function plannerTurn(input:{
  // Retain the same priced selection while the AI replans, but project the
  // current constraint immediately. Never mutate the previously saved snapshot.
  if(plan){
+  plan=projectPlanCoherence(brief,plan);
   const remaining=plan.complete&&brief.budget!==null?Math.round((brief.budget-plan.subtotal)*100)/100:null;
   plan={...plan,budget:brief.budget,remaining,withinBudget:remaining===null?null:remaining>=0,
    optionalUpgrade:plan.optionalUpgrade&&brief.budget!==null&&plan.optionalUpgrade.estimatedNewTotal>brief.budget?null:plan.optionalUpgrade};
@@ -353,8 +355,9 @@ export async function plannerTurn(input:{
     .replace(/\ba airport\b/gi,match=>match[0]==='A'?'An airport':'an airport')
     .trim();
    const rationale='selectionRationale' in plan?(plan as AISelectedPlan).selectionRationale:'';
-   const commentary=withoutDuration(reply)||withoutDuration(renderTravelReply(rationale,plan,brief,operationBudgetBefore,operationCurrencyBefore));
-   reply=[summary,commentary,plan.complete?'':'Some components still need prices before I can confirm the trip fits your budget.'].filter(Boolean).join(' ');
+   const modelCopy=plan.changes.reduce((copy,note)=>copy.replace(note,''),reply);
+   const commentary=withoutDuration(modelCopy)||withoutDuration(renderTravelReply(rationale,plan,brief,operationBudgetBefore,operationCurrencyBefore));
+   reply=[summary,commentary,...plan.changes.filter(note=>/Airport access .*still needs sourcing|Staying together at one property is not verified/.test(note)),plan.complete?'':'Some components still need prices before I can confirm the trip fits your budget.'].filter(Boolean).join(' ');
   }
   plan.reply=reply;
   plan.days=plan.days.map(day=>({...day,description:renderTravelReply(day.description,plan,brief,operationBudgetBefore,operationCurrencyBefore)}));
