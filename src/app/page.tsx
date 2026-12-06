@@ -2,7 +2,8 @@
 import {advisorEngagementEvent,type AdvisorLedger} from '@/lib/travel-advisor-engagement';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readChatEventStream } from '@/lib/chat-stream';
+import { readChatEventStream, type ConsultationEvent } from '@/lib/chat-stream';
+import type {VoiceTurnReceipt} from '@/lib/voice-turn-journal';
 import type {
   AdminConfig,
   BookingHandoffEvent,
@@ -139,6 +140,7 @@ export default function Page() {
   const [researchTick, setResearchTick] = useState(0);
   const [researchStage,setResearchStage]=useState<string|null>(null);
   const [researchError,setResearchError]=useState<string|null>(null);
+  const [pendingClarification,setPendingClarification]=useState<string|null>(null);
   const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string}|null>(null);
   const [travelTeam,setTravelTeam]=useState<TravelTeamUpdate|null>(null);
   const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
@@ -157,8 +159,16 @@ export default function Page() {
   const conversationRecovery = useRef<{ tripId?: string; promise: Promise<void>; failed: boolean } | null>(null);
   const conversationTransition = useRef<Promise<unknown> | null>(null);
   const bootstrap = useRef<Promise<TripWorkspace | null | undefined> | null>(null);
+  const consultationFirstAvailable=useRef(false);
   const acceptedConversation = useRef<{ token?: string; messages: ChatMessage[] }>({ messages: [] });
-  const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice' } | null>(null);
+  const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice';committed?:boolean } | null>(null);
+  const voiceAcceptance=useRef<Promise<void>>(Promise.resolve());
+  const voiceReceipt=useRef<{turnId:string;scope?:string}|null>(null);
+  const unsavedVoice=useRef<{turnId:string;text:string;scope?:string;source:'typed'|'voice'}[]>([]);
+  const lastVoiceInput=useRef<{turnId:string;text:string;scope?:string}|null>(null);
+  const voiceStopGeneration=useRef(0);
+  const voiceCallControllers=useRef(new Map<AbortController,'typed'|'voice'>());
+  const lastVoiceAcceptance=useRef<{turnId:string;text:string;supersedes?:string;scope?:string;fragmentIds:string[];pending:boolean}|null>(null);
 
   const publishMessages = useCallback((next: ChatMessage[]) => { visibleConversation.current = next; setMessages(next); }, []);
 
@@ -170,16 +180,19 @@ export default function Page() {
     if(!pending)return 'none' as const;
     const {owner,data,startingToken}=pending;
     if(owner.controller.signal.aborted||teamRequest.current!==owner||conversationScope.current!==owner.scope){pendingResearchCompletion.current=null;return 'discarded' as const;}
-    if(chatRequest.current)return 'waiting' as const;
+    if(chatRequest.current&&!chatRequest.current.committed)return 'waiting' as const;
     pendingResearchCompletion.current=null;
     const basis=data.basisToken??startingToken;
     const ancestry=data.assistantBasisTokens;
     const sameTravelerBasis=Array.isArray(ancestry)&&ancestry.length<=8&&ancestry.every(token=>typeof token==='string')&&ancestry.includes(acceptedConversation.current.token??'');
     if(acceptedConversation.current.token!==basis&&!sameTravelerBasis)return 'discarded' as const;
-    acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:startingToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+    const silentUpdate=data.researchPresentation==='silent_update';
+    acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:startingToken,messages:silentUpdate?acceptedConversation.current.messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
     setResponse(data);setPlannerView(data.planner??null);
-    publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
-    setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+    if(!silentUpdate){
+      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+      setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+    }
     return 'applied' as const;
   },[publishMessages]);
   useEffect(()=>{if(!chatLoading)reconcileResearchCompletion();},[chatLoading,reconcileResearchCompletion]);
@@ -231,7 +244,7 @@ export default function Page() {
    * reaches the operator as text rather than as a blank panel.
    */
   const call = useCallback(
-    async <T,>(endpoint: string, init?: RequestInit, events?:{onTeamUpdate?:(update:TravelTeamUpdate)=>void}): Promise<T> => {
+    async <T,>(endpoint: string, init?: RequestInit, events?:{onTeamUpdate?:(update:TravelTeamUpdate)=>void;onAcceptedResult?:(body:unknown)=>void;onConsultationResult?:(event:ConsultationEvent)=>void}): Promise<T> => {
       const started = performance.now();
       try {
         const res = await fetch(endpoint, {
@@ -240,7 +253,7 @@ export default function Page() {
         });
         if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
         if (res.headers.get('content-type')?.includes('text/event-stream')) {
-          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onTeamUpdate:events?.onTeamUpdate,onProgress:stage=>{
+          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onTeamUpdate:events?.onTeamUpdate,onAcceptedResult:events?.onAcceptedResult,onConsultationResult:events?.onConsultationResult,onProgress:stage=>{
             const labels:Record<string,string>={understanding_request:'Understanding your trip and preferences',searching_sources:'Finding and checking real public prices',building_itinerary:'Putting your itinerary and budget together',answering:'Preparing your reply'};
             if(endpoint==='/api/chat'&&labels[stage])setStatusLine(labels[stage]);
             if(endpoint==='/api/research'&&labels[stage])setResearchStage(labels[stage]);
@@ -335,16 +348,20 @@ export default function Page() {
     }
   }, [call]);
 
-  const loadConversation = useCallback((tripId?: string): Promise<void> => {
+  const loadConversation = useCallback((tripId?: string,force=false): Promise<void> => {
+    consultationFirstAvailable.current=false;
     const revision = conversationRevision.current;
     const recovery = { tripId, promise: Promise.resolve(), failed: false };
     conversationRecovery.current = recovery;
     recovery.promise = (async () => {
       try {
-        const recovered = await call<{ conversationToken: string; messages: ChatMessage[]; acceptedMessages: ChatMessage[]; planner?:PlannerView } | null>(tripId ? `/api/chat?tripId=${encodeURIComponent(tripId)}` : '/api/chat');
-        if (conversationRecovery.current === recovery && revision === conversationRevision.current && acceptedConversation.current.messages.length === 0) {
+        const recovered = await call<{ conversationToken?: string; messages: ChatMessage[]; acceptedMessages: ChatMessage[]; planner?:PlannerView;consultationFirst?:boolean;pendingClarification?:string;pendingVoice?:{turnId:string;text:string;consultation?:ConsultationEvent;pendingClarification?:string} } | null>(tripId ? `/api/chat?tripId=${encodeURIComponent(tripId)}` : '/api/chat');
+        if (conversationRecovery.current === recovery && revision === conversationRevision.current && (force||acceptedConversation.current.messages.length === 0)) {
+          consultationFirstAvailable.current=recovered?.consultationFirst===true;
           acceptedConversation.current = recovered ? { token: recovered.conversationToken, messages: recovered.acceptedMessages } : { messages: [] };
-          publishMessages(recovered?.messages ?? []);
+          voiceReceipt.current=recovered?.pendingVoice?{turnId:recovered.pendingVoice.turnId,scope:tripId}:null;
+          publishMessages([...(recovered?.messages ?? []),...(recovered?.pendingVoice?[{role:'user' as const,content:recovered.pendingVoice.text},...(recovered.pendingVoice.consultation?[{role:'assistant' as const,content:recovered.pendingVoice.consultation.reply}]:[])]:[])]);
+          setPendingClarification(recovered?.pendingClarification??recovered?.pendingVoice?.pendingClarification??null);
           setPlannerView(recovered?.planner??null);
         }
       } catch (error) {
@@ -397,6 +414,8 @@ export default function Page() {
 
   const chooseTrip = useCallback((next: TripWorkspace | null) => {
     if (!next || next.tripId !== conversationScope.current) {
+      for(const controller of voiceCallControllers.current.keys())controller.abort();
+      voiceStopGeneration.current+=1;voiceReceipt.current=null;lastVoiceInput.current=null;lastVoiceAcceptance.current=null;unsavedVoice.current=[];
       cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchAnnouncement(null);
       cancelChat(); conversationRevision.current += 1;
       conversationScope.current = next?.tripId;
@@ -425,13 +444,16 @@ export default function Page() {
   }, [chatLoading]);
 
   const runChat = useCallback(
-    async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
+    async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice';signal?:AbortSignal;voiceReceipt?:VoiceTurnReceipt;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void } = {}): Promise<OrchestratorResponse> => {
       cancelAdvisor();cancelChat();
-      const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const };
+      const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const,committed:false };
       chatRequest.current = pending;
+      const cancelOwned=()=>pending.controller.abort();
+      options.signal?.addEventListener('abort',cancelOwned,{once:true});
+      if(options.signal?.aborted)pending.controller.abort();
       lastRequestRef.current = text;
       setChatLoading(true);
-      setChatError(null);
+      setChatError(null);setPendingClarification(null);
       try {
         if (bootstrap.current) await waitForConversation(bootstrap.current, pending.controller.signal);
         if (conversationTransition.current) await waitForConversation(conversationTransition.current, pending.controller.signal);
@@ -439,13 +461,25 @@ export default function Page() {
         if (recovery) await waitForConversation(recovery.failed ? loadConversation(recovery.tripId) : recovery.promise, pending.controller.signal);
         if (chatRequest.current !== pending) throw new DOMException('Request cancelled.', 'AbortError');
         conversationRevision.current += 1;
-        const visible = visibleConversation.current;
+        const visible = options.voiceReceipt?.base.messages??visibleConversation.current;
         const baseMessages = options.replaceLastUser
           ? visible.filter((message, index) => !(index === visible.length - 1 && message.role === 'user')) : visible;
         const outgoing: ChatMessage[] = [...baseMessages, { role: 'user', content: text }];
-        const accepted = acceptedConversation.current;
+        const accepted = options.voiceReceipt?{token:options.voiceReceipt.base.token,messages:options.voiceReceipt.base.userTexts.map(content=>({role:'user' as const,content}))}:acceptedConversation.current;
         const requestMessages: ChatMessage[] = [...accepted.messages, { role: 'user', content: text }];
         publishMessages(outgoing);
+        let early:OrchestratorResponse|undefined,consultation:ConsultationEvent|undefined;
+        const revision=conversationRevision.current;
+        const applyAccepted=(data:OrchestratorResponse)=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted)return;
+          const delivered=consultation&&data.consultationDeliveryId===consultation.deliveryId;
+          acceptedConversation.current={token:data.conversationToken,messages:[...requestMessages,{role:'assistant',content:delivered?consultation!.reply:data.reply}]};
+          if(options.source!=='voice'){voiceReceipt.current=null;lastVoiceInput.current=null;}
+          setResponse(data);setPlannerView(data.planner??null);
+          publishMessages(delivered?[...outgoing,{role:'assistant',content:consultation!.reply},...(data.consultationFollowup==='failure'?[{role:'assistant' as const,content:data.reply}]:[])]:[...outgoing,{role:'assistant',content:data.reply}]);
+          setPendingClarification(data.pendingClarification??null);
+          if(data.trip)setTrip(data.trip);setCompareIds([]);
+        };
         const data = await call<OrchestratorResponse>('/api/chat', {
           method: 'POST',
           headers: {Accept:'text/event-stream'},
@@ -453,25 +487,41 @@ export default function Page() {
           body: JSON.stringify({
             plannerMode: 'guided',
             channel:options.source??'typed',
+            ...(options.voiceReceipt?{voiceTurn:{turnId:options.voiceReceipt.turnId,revision:options.voiceReceipt.revision}}:{}),
             ...(options.retryItinerary ? { retryItinerary: true } : {}),
             messages: requestMessages.map((message) => ({ role: message.role, content: message.content })),
             ...(accepted.token ? { conversationToken: accepted.token } : {}),
             ...(conversationScope.current ? { tripId: conversationScope.current } : {}),
           }),
-        });
+        },{onConsultationResult:event=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted||conversationRevision.current!==revision||consultation)return;
+          if(options.voiceReceipt&&(event.turnId!==options.voiceReceipt.turnId||event.revision!==options.voiceReceipt.revision))return;
+          consultation=event;publishMessages([...outgoing,{role:'assistant',content:event.reply}]);
+          // An actual journaled question can be answered while its decision
+          // tail is pending; this does not accept any trip facts or token.
+          setChatLoading(false);
+          options.onConsultationReply?.(event.reply);
+        },onAcceptedResult:body=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted)return;
+          early=body as OrchestratorResponse;applyAccepted(early);pending.committed=true;setChatLoading(false);
+          if(!consultation)options.onCommittedReply?.(early.spokenReply||early.reply);
+        }});
         if (chatRequest.current !== pending || pending.controller.signal.aborted) {
           throw new DOMException('Request cancelled.', 'AbortError');
         }
-        acceptedConversation.current = {
-          token: typeof data.conversationToken === 'string' && data.conversationToken ? data.conversationToken : undefined,
-          messages: [...requestMessages, { role: 'assistant', content: data.reply }],
-        };
-        setResponse(data);
+        if(options.voiceReceipt&&(data as OrchestratorResponse&{voicePending?:boolean}).voicePending){
+          setResponse(data);setPlannerView(data.planner??null);
+          publishMessages([...outgoing,...(consultation?[{role:'assistant' as const,content:consultation.reply}]:[]),{role:'assistant',content:data.reply}]);
+          return data;
+        }
+        if(early){
+          // The committed core is already displayed/spoken. Tail receipts may
+          // refresh the profile, but must not replay the answer or planner.
+          if((data as OrchestratorResponse&{profileLearning?:unknown}).profileLearning)void loadProfile();
+          return data;
+        }
+        applyAccepted(data);
         if ((data as OrchestratorResponse & {profileLearning?:unknown}).profileLearning) void loadProfile();
-        setPlannerView(data.planner??null);
-        publishMessages([...outgoing, { role: 'assistant', content: data.reply }]);
-        if (data.trip) setTrip(data.trip);
-        setCompareIds([]);
         return data;
       } catch (error) {
         if (chatRequest.current !== pending || pending.controller.signal.aborted) {
@@ -481,6 +531,7 @@ export default function Page() {
         setChatError(message);
         throw error instanceof Error ? error : new Error(message);
       } finally {
+        options.signal?.removeEventListener('abort',cancelOwned);
         if (chatRequest.current === pending) {
           chatRequest.current = null;
           setChatLoading(false);
@@ -496,7 +547,7 @@ export default function Page() {
   useEffect(() => {
     if(pendingResearchCompletion.current&&reconcileResearchCompletion()!=='discarded')return;
     const token=acceptedConversation.current.token;
-    if(chatLoading||!plannerView?.researchPending||!token||researchRequest.current||researchAttempt.current===token)return;
+    if(chatLoading||(chatRequest.current&&!chatRequest.current.committed)||!plannerView?.researchPending||!token||researchRequest.current||researchAttempt.current===token)return;
     const controller=new AbortController(),scope=conversationScope.current;
     researchRequest.current=controller;researchAttempt.current=token;setResearchError(null);setTravelTeam(null);setResearchStage('Research delegated to the travel team');
     const ownedTeam={controller,scope,sequence:0,jobId:undefined as string|undefined};teamRequest.current=ownedTeam;pendingResearchCompletion.current=null;
@@ -548,31 +599,106 @@ export default function Page() {
   },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,advisorTick,call,cancelAdvisor,publishMessages]);
 
 
+  const handleVoiceTurn = useCallback(
+    async (text: string,options?:{signal?:AbortSignal;turnId?:string;source?:'typed'|'voice';onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void}): Promise<string> => {
+      const owned=new AbortController();voiceCallControllers.current.set(owned,options?.source??'voice');
+      const signal=options?.signal?AbortSignal.any([owned.signal,options.signal]):owned.signal;
+      if(options?.source==='typed')setChatLoading(true);
+      try{
+      if(bootstrap.current)await waitForConversation(bootstrap.current,signal);
+      if(conversationTransition.current)await waitForConversation(conversationTransition.current,signal);
+      const reopening=conversationRecovery.current;
+      if(reopening)await waitForConversation(reopening.failed?loadConversation(reopening.tripId):reopening.promise,signal);
+      signal.throwIfAborted();
+      const scope=conversationScope.current,turnId=options?.turnId??crypto.randomUUID(),stopGeneration=voiceStopGeneration.current;
+      const fragment={turnId,text,scope,source:options?.source??'voice' as const};
+      const retry=lastVoiceInput.current?.turnId===turnId&&lastVoiceInput.current.scope===scope;
+      const previousVoice=lastVoiceInput.current;
+      if(!retry)unsavedVoice.current.push(fragment);
+      lastVoiceInput.current=fragment;
+      let receipt:VoiceTurnReceipt|undefined;
+      // Serialize only the inexpensive acceptance/readback, never model work.
+      // Acceptance is not cancelled with an obsolete inference: words already
+      // spoken must remain recoverable even when a continuation arrives.
+      const acceptance=voiceAcceptance.current.catch(()=>{}).then(async()=>{
+        if(conversationScope.current!==scope)throw new DOMException('Conversation changed.','AbortError');
+        if(bootstrap.current)await waitForConversation(bootstrap.current,signal);
+        if(conversationTransition.current)await waitForConversation(conversationTransition.current,signal);
+        const recovery=conversationRecovery.current;if(recovery)await waitForConversation(recovery.failed?loadConversation(recovery.tripId):recovery.promise,signal);
+        signal.throwIfAborted();
+        if(conversationScope.current!==scope)throw new DOMException('Conversation changed.','AbortError');
+        const unfinished=lastVoiceAcceptance.current;
+        if(unfinished?.pending&&unfinished.scope===scope){
+          // An acceptance may have committed even if its HTTP receipt was lost.
+          // Read it back with exactly the same idempotent request before adding
+          // newer words; never guess whether the first fragment was saved.
+          const recovered=await call<VoiceTurnReceipt>('/api/voice/turn',{method:'POST',body:JSON.stringify({turnId:unfinished.turnId,text:unfinished.text,...(unfinished.supersedes?{supersedes:unfinished.supersedes}:{}),...(scope?{tripId:scope}:{})})});
+          voiceReceipt.current={turnId:recovered.turnId,scope};unfinished.pending=false;
+          const ids=new Set(unfinished.fragmentIds);unsavedVoice.current=unsavedVoice.current.filter(v=>!ids.has(v.turnId));
+        }
+        const index=unsavedVoice.current.findIndex(v=>v.turnId===turnId);
+        const pieces=index>=0?unsavedVoice.current.slice(0,index+1).filter(v=>v.scope===scope):[];
+        const last=voiceReceipt.current;
+        const requestText=retry?(lastVoiceAcceptance.current?.turnId===turnId?lastVoiceAcceptance.current.text:previousVoice!.text):pieces.map(v=>v.text).join(' ');
+        // A retry reuses the exact accepted fragment and parent identity.
+        const supersedes=retry?(lastVoiceAcceptance.current?.turnId===turnId?lastVoiceAcceptance.current.supersedes:undefined):last&&last.scope===scope?last.turnId:undefined;
+        const accepting={turnId,text:requestText,supersedes,scope,fragmentIds:pieces.map(v=>v.turnId),pending:true};lastVoiceAcceptance.current=accepting;
+        receipt=await call<VoiceTurnReceipt>('/api/voice/turn',{method:'POST',body:JSON.stringify({turnId,text:requestText,...(supersedes?{supersedes}:{}),...(scope?{tripId:scope}:{})})});
+        accepting.pending=false;
+        voiceReceipt.current={turnId:receipt.turnId,scope};
+        const acceptedIds=new Set(pieces.map(v=>v.turnId));unsavedVoice.current=unsavedVoice.current.filter(v=>!acceptedIds.has(v.turnId));
+      });
+      voiceAcceptance.current=acceptance;
+      await waitForConversation(acceptance,signal);signal.throwIfAborted();
+      if(stopGeneration!==voiceStopGeneration.current||scope!==conversationScope.current)throw new DOMException('Voice stopped or conversation changed.','AbortError');
+      if(receipt?.appliedReply){
+        acceptedConversation.current={token:receipt.base.token,messages:receipt.base.userTexts.map(content=>({role:'user',content}))};
+        publishMessages(receipt.base.messages);await loadConversation(scope,true);return receipt.appliedReply;
+      }
+      const data = await runChat(receipt!.text, { source: options?.source??'voice',signal,voiceReceipt:receipt,onCommittedReply:options?.onCommittedReply,onConsultationReply:options?.onConsultationReply });
+      return data.spokenReply || data.reply || 'No reply was returned.';
+      }finally{voiceCallControllers.current.delete(owned);if(!chatRequest.current&&![...voiceCallControllers.current.values()].includes('typed'))setChatLoading(false);}
+    },
+    [runChat,call,loadConversation,publishMessages],
+  );
+
   const submitTyped = useCallback(() => {
     const text = input.trim();
     if (!text) return;
-    setInput('');
-    setTab('search');
-    void runChat(text).catch(() => undefined);
-  }, [input, runChat]);
+    setInput('');setTab('search');
+    // Typing after unfinished spoken words continues the same accepted work;
+    // it must not orphan that budget/date fragment or leave voice stuck.
+    const owned=new AbortController();voiceCallControllers.current.set(owned,'typed');setChatLoading(true);
+    void (async()=>{
+      if(bootstrap.current)await waitForConversation(bootstrap.current,owned.signal);
+      if(conversationTransition.current)await waitForConversation(conversationTransition.current,owned.signal);
+      const recovery=conversationRecovery.current;
+      if(recovery)await waitForConversation(recovery.failed?loadConversation(recovery.tripId):recovery.promise,owned.signal);
+      owned.signal.throwIfAborted();
+      const scope=conversationScope.current;
+      if(consultationFirstAvailable.current||(voiceReceipt.current&&voiceReceipt.current.scope===scope)||unsavedVoice.current.some(v=>v.scope===scope))await handleVoiceTurn(text,{source:'typed',signal:owned.signal});
+      else await runChat(text,{signal:owned.signal});
+    })().catch(error=>{if(!owned.signal.aborted)setChatError(error instanceof Error?error.message:'The request failed.');}).finally(()=>{
+      voiceCallControllers.current.delete(owned);
+      if(!chatRequest.current&&![...voiceCallControllers.current.values()].includes('typed'))setChatLoading(false);
+    });
+  }, [input, runChat,handleVoiceTurn,loadConversation]);
 
   const retryLast = useCallback(() => {
     if(plannerView?.researchPending){researchAttempt.current=undefined;setResearchError(null);setResearchTick(t=>t+1);return;}
     const resume = plannerView?.canResumeItinerary === true;
+    const voice=lastVoiceInput.current;
+    if(!resume&&voice&&voice.scope===conversationScope.current){void handleVoiceTurn(voice.text,{turnId:voice.turnId}).catch(()=>undefined);return;}
     const text = resume ? acceptedConversation.current.messages.filter(m=>m.role==='user').at(-1)?.content : lastRequestRef.current;
-    if (!text) return;
-    void runChat(text, { replaceLastUser: true, retryItinerary: resume }).catch(() => undefined);
-  }, [plannerView, runChat]);
-
-  const handleVoiceTurn = useCallback(
-    async (text: string): Promise<string> => {
-      const data = await runChat(text, { source: 'voice' });
-      return data.spokenReply || data.reply || 'No reply was returned.';
-    },
-    [runChat],
-  );
+    if (text)void runChat(text, { replaceLastUser: true, retryItinerary: resume }).catch(() => undefined);
+  }, [plannerView, runChat,handleVoiceTurn]);
 
   const handleVoiceStop = useCallback(() => {
+    voiceStopGeneration.current+=1;
+    for(const [controller,source] of voiceCallControllers.current)if(source==='voice')controller.abort();
+    const uncertain=new Set(lastVoiceAcceptance.current?.pending?lastVoiceAcceptance.current.fragmentIds:[]);
+    unsavedVoice.current=unsavedVoice.current.filter(v=>v.source==='typed'||uncertain.has(v.turnId));
+    if(lastVoiceInput.current&&!voiceReceipt.current&&!uncertain.has(lastVoiceInput.current.turnId))lastVoiceInput.current=null;
     cancelAdvisor();setResearchAnnouncement(null);
     setVoiceInterim(null);
     if (cancelChat(true)) {
@@ -977,6 +1103,8 @@ export default function Page() {
                 onRetry={lastRequestRef.current || plannerView?.canResumeItinerary ? retryLast : undefined}
                 canResumeItinerary={(plannerView?.canResumeItinerary||Boolean(plannerView?.researchPending&&researchError))&&!chatLoading}
                 onClear={() => {
+                  for(const controller of voiceCallControllers.current.keys())controller.abort();
+                  voiceStopGeneration.current+=1;
                   cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchRequest.current=null;researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchStage(null);setResearchAnnouncement(null);
                   cancelChat();
                   conversationRevision.current += 1;
@@ -984,7 +1112,7 @@ export default function Page() {
                   acceptedConversation.current = { messages: [] };
                   lastRequestRef.current = '';
                   setChatLoading(false);
-                  setStatusLine(null);
+                  setStatusLine(null);setPendingClarification(null);
                   setVoiceInterim(null);
                   publishMessages([]);
                   setResponse(null);
@@ -992,16 +1120,18 @@ export default function Page() {
                   setCompareIds([]);
                   const clearing = { tripId: conversationScope.current, promise: Promise.resolve(), failed: false };
                   conversationRecovery.current = clearing;
-                  clearing.promise = call(conversationScope.current ? `/api/chat?tripId=${encodeURIComponent(conversationScope.current)}` : '/api/chat', { method: 'DELETE' }).then(() => undefined);
+                  const clearingScope=conversationScope.current;
+                  clearing.promise = voiceAcceptance.current.catch(()=>{}).then(()=>call(clearingScope ? `/api/chat?tripId=${encodeURIComponent(clearingScope)}` : '/api/chat', { method: 'DELETE' })).then(()=>{voiceReceipt.current=null;lastVoiceInput.current=null;lastVoiceAcceptance.current=null;unsavedVoice.current=[];});
                   void clearing.promise.catch(error => { clearing.failed = true; setChatError(`The saved conversation could not be cleared: ${error.message}`); });
                 }}
                 statusLine={statusLine}
                 voiceInterim={voiceInterim}
               />
 
+              {pendingClarification&&<p role="note" className="bu-sub">Still needed for your trip: {pendingClarification}</p>}
               {travelTeam&&(!plannerView||travelTeamScope(travelTeam.brief)===travelTeamScope(plannerView.brief))&&<TravelTeamPanel update={travelTeam} showOptions={!plannerView?.plan?.complete}/> }
               {plannerView && <TripPlannerPanel view={plannerView} />}
-              <ConciergeSuggestions guidance={response?.conciergeGuidance} busy={chatLoading} onExplore={text => { setTab('search'); void runChat(text).catch(() => undefined); }} />
+              <ConciergeSuggestions guidance={response?.conciergeGuidance} busy={chatLoading} onExplore={text => { setTab('search'); void (consultationFirstAvailable.current?handleVoiceTurn(text,{source:'typed'}):runChat(text)).catch(() => undefined); }} />
 
               <AgentStrip
                 agents={response?.activeAgents ?? []}

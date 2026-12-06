@@ -45,6 +45,7 @@ const failureCodes = new Set([
   'gateway_model',
   'gateway_shape',
   'gateway_json',
+  'gateway_stream_retryable',
   'reply_json',
   'reply_schema',
 ]);
@@ -202,13 +203,15 @@ export function coalesceAdjacentMessages(messages){
 export async function requestSandboxLLM(
   messages,
   signal,
-  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0, taskPurpose = /** @type {'foreground' | 'background'} */ ('background'), streamResponse = false } = {},
+  { env = process.env, fetcher = fetch, authorize = authorizeGateway, maxTokens = 900, jsonSchema = /** @type {Record<string, unknown> | undefined} */ (undefined), reasoningEffort = /** @type {'low' | 'none' | undefined} */ (undefined), headroomDepth = 0, taskPurpose = /** @type {'foreground' | 'background'} */ ('background'), streamResponse = false,onContentSnapshot = /** @type {((snapshot:{content:string;provider:string;model:string})=>boolean|Promise<boolean>)|undefined} */ (undefined) } = {},
 ) {
   if (env.DEMO_ENV !== 'sandbox' || env.LOCAL_LLM_URL !== SANDBOX_GATEWAY || env.LOCAL_LLM_MODEL !== SANDBOX_ROUTE) {
     throw new SandboxReplyError('gateway_config');
   }
   if (taskPurpose !== 'foreground' && taskPurpose !== 'background') throw new SandboxReplyError('gateway_config');
+  if (env.BUSOLA_INTERACTIVE_REASONING !== undefined && !['0','1'].includes(env.BUSOLA_INTERACTIVE_REASONING)) throw new SandboxReplyError('gateway_config');
   if(typeof streamResponse!=='boolean'||streamResponse&&taskPurpose!=='foreground')throw new SandboxReplyError('gateway_config');
+  if(onContentSnapshot!==undefined&&(typeof onContentSnapshot!=='function'||!streamResponse))throw new SandboxReplyError('gateway_config');
   const inferenceController=taskPurpose==='foreground'?new AbortController():undefined;
   const inferenceTimer=inferenceController?setTimeout(()=>inferenceController.abort(new DOMException('Inference deadline reached','TimeoutError')),31000):undefined;
   if(inferenceController)signal=signal?AbortSignal.any([signal,inferenceController.signal]):inferenceController.signal;
@@ -240,6 +243,11 @@ export async function requestSandboxLLM(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      // Default-off, request-scoped execution preference. The gateway consumes
+      // this protocol header after central selection; it is not a model pin,
+      // eligibility constraint or Headroom bypass. Background work is unchanged.
+      ...(env.BUSOLA_INTERACTIVE_REASONING === '1' && taskPurpose === 'foreground' && reasoningEffort === 'low'
+        ? { 'X-OmniRoute-Claude-Low-Effort': 'no-thinking' } : {}),
       // Headroom owns context processing. Do not force passthrough merely
       // because the requested answer uses a JSON schema. Preserve that schema
       // and let the central stack process and select the model normally.
@@ -289,14 +297,52 @@ export async function requestSandboxLLM(
     throw new SandboxReplyError('gateway_provider');
   }
 
+  const providerAlias = { 'ollama-local': 'ollama', gh: 'github', cc: 'claude', cx: 'codex' };
+  const canonicalProvider = providerAlias[provider] || provider;
+  const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
+  const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(value) ? value : undefined;
+  const placeholders = new Set([SANDBOX_ROUTE, FOREGROUND_ROUTE,'omniroute']);
+  const headerModel = response.headers.get('x-omniroute-model');
+  const parsedHeaderIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
+  if(headerModel!==null&&!parsedHeaderIdentity){await response.body?.cancel();throw new SandboxReplyError('gateway_model');}
+  const headerIdentity = parsedHeaderIdentity && !placeholders.has(parsedHeaderIdentity) ? parsedHeaderIdentity : undefined;
+  const reconcileIdentity=value=>{
+    const parsed=value===undefined?undefined:validModelIdentity(value);
+    if(value!==undefined&&!parsed)throw new SandboxReplyError('gateway_model');
+    const bodyIdentity=parsed&&!placeholders.has(parsed)?parsed:undefined;
+    if(!headerIdentity||!bodyIdentity||headerIdentity===bodyIdentity)return headerIdentity||bodyIdentity;
+    const withoutTransportPrefix=identity=>{const slash=identity.indexOf('/');return slash>0&&providerPrefixes.has(identity.slice(0,slash))?identity.slice(slash+1)||undefined:undefined;};
+    const headerSuffix=withoutTransportPrefix(headerIdentity),bodySuffix=withoutTransportPrefix(bodyIdentity);
+    if(headerSuffix===bodyIdentity)return bodyIdentity;
+    if(bodySuffix===headerIdentity)return headerIdentity;
+    if(headerSuffix&&bodySuffix&&headerSuffix===bodySuffix)return headerSuffix;
+    throw new SandboxReplyError('gateway_model');
+  };
+  let acceptedContent=false;
+  // In consultation-first mode the first published frame is dialogue, not a
+  // validated trip decision. It seals replay, but must not inflate core timing.
+  const publicationMetric=env.BUSOLA_CONSULTATION_FIRST==='1'?'publishedFrameMs':'validatedCoreMs';
+  const observeContent=streamResponse?async snapshot=>{
+    if(transportTiming.firstContentMs===undefined&&typeof snapshot.content==='string'&&snapshot.content.trim())transportTiming.firstContentMs=Math.round((performance.now()-headersStart)*100)/100;
+    if(!onContentSnapshot)return false;
+    const model=reconcileIdentity(snapshot.model);
+    // The authenticated central gateway is the honest attribution when an
+    // upstream provider header is absent, just as for a complete response.
+    // An actual reconciled model identity is still required before publication.
+    if(!model)return false;
+    acceptedContent=(await onContentSnapshot({content:snapshot.content,model,provider:canonicalProvider}))===true||acceptedContent;
+    if(acceptedContent&&transportTiming[publicationMetric]===undefined)transportTiming[publicationMetric]=Math.round((performance.now()-headersStart)*100)/100;
+    return acceptedContent;
+  }:undefined;
   const bodyStart = performance.now();
-  const result = await (streamResponse&&/text\/event-stream/i.test(response.headers.get('content-type')??'')?collectSandboxSSE(response,signal):response.json())
+  const result = await (streamResponse&&/text\/event-stream/i.test(response.headers.get('content-type')??'')?collectSandboxSSE(response,signal,{onContentSnapshot:observeContent,validateModel:onContentSnapshot?reconcileIdentity:undefined}):response.json())
     .catch(error => {
       if (signal?.aborted) throw new SandboxReplyError('gateway_unavailable', transportDiagnostic(signal));
       if(streamResponse&&/^stream_(?:body|limit|after_done|json|shape|error|model|choice|delta|after_finish|content|tools|finish|incomplete|transport)$/.test(error?.message??''))console.warn(JSON.stringify({event:'busola_stream_rejected',reason:error.message,shapes:error.streamShapes??[]}));
+      if(error?.retryableUpstreamStatus===503&&!acceptedContent)throw new SandboxReplyError('gateway_stream_retryable',{kind:'http',status:503});
       throw new SandboxReplyError('gateway_json');
     })
-    .finally(() => {transportTiming.bodyMs=Math.round((performance.now()-bodyStart)*100)/100;recordSandboxPhase('bodyMs', bodyStart);});
+    .finally(() => {transportTiming.bodyMs=Math.round((performance.now()-bodyStart)*100)/100;recordSandboxPhase('bodyMs', bodyStart);if(streamResponse)console.info(JSON.stringify({event:'busola_stream_timing',appRequestId:sandboxRequestId(),route,...(env.BUSOLA_CONSULTATION_FIRST==='1'?{framePublished:acceptedContent}:{coreAccepted:acceptedContent}),aborted:signal?.aborted===true,transportTiming}));});
 
   const qualityReceipt=response.headers.get('x-omniroute-quality-receipt');
   let qualitySent=false;
@@ -317,6 +363,7 @@ export async function requestSandboxLLM(
   // provider SDKs return the tool name in CamelCase. Complete only this known,
   // read-only tool through Headroom, then let the central stack select again.
   const retrieveCalls=message?.tool_calls;
+  if(acceptedContent&&Array.isArray(retrieveCalls)&&retrieveCalls.length)throw new SandboxReplyError('gateway_shape');
   if(headroomDepth<2&&Array.isArray(retrieveCalls)&&retrieveCalls.length>0&&retrieveCalls.length<=2&&retrieveCalls.every(call=>call?.type==='function'&&['headroom_retrieve','HeadroomRetrieve'].includes(call.function?.name)&&typeof call.id==='string'&&/^[a-zA-Z0-9_-]{1,200}$/.test(call.id))){
     const normalized=[],results=[];
     for(const call of retrieveCalls){
@@ -331,7 +378,7 @@ export async function requestSandboxLLM(
     }
     await reportQuality?.(true);
     console.info(JSON.stringify({event:'busola_headroom_retrieval',count:results.length,depth:headroomDepth+1}));
-    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,taskPurpose,streamResponse,headroomDepth:headroomDepth+1});
+    return requestSandboxLLM([...messages,{role:'assistant',content:typeof message.content==='string'?message.content:'',tool_calls:normalized},...results],signal,{env,fetcher,authorize,maxTokens,jsonSchema,reasoningEffort,taskPurpose,streamResponse,onContentSnapshot,headroomDepth:headroomDepth+1});
   }
   // Some JSON-mode providers hit their token limit while emitting trailing
   // whitespace after a complete object. Accept only a fully parsed object;
@@ -355,36 +402,8 @@ export async function requestSandboxLLM(
   if (!content) throw new SandboxReplyError('gateway_shape');
 
   const upstreamId = response.headers.get('x-omniroute-request-id');
-  const headerModel = response.headers.get('x-omniroute-model');
-  const providerAlias = { 'ollama-local': 'ollama', gh: 'github', cc: 'claude', cx: 'codex' };
-  const canonicalProvider = providerAlias[provider] || provider;
-  const providerPrefixes = new Set([provider, canonicalProvider, ...Object.keys(providerAlias).filter(alias => providerAlias[alias] === canonicalProvider)]);
-  const validModelIdentity = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,199}$/i.test(value) ? value : undefined;
-  const parsedHeaderIdentity = headerModel == null ? undefined : validModelIdentity(headerModel);
-  const parsedBodyIdentity = result.model === undefined ? undefined : validModelIdentity(result.model);
-  // A central combo alias is a request placeholder, not the actual selected
-  // model. Accept the other, genuine identity if supplied; never treat either
-  // reserved combo alias by itself as proof that inference selected a model.
-  const placeholders = new Set([SANDBOX_ROUTE, FOREGROUND_ROUTE]);
-  const headerIdentity = parsedHeaderIdentity && !placeholders.has(parsedHeaderIdentity) ? parsedHeaderIdentity : undefined;
-  const bodyIdentity = parsedBodyIdentity && !placeholders.has(parsedBodyIdentity) ? parsedBodyIdentity : undefined;
-  if ((headerModel !== null && !parsedHeaderIdentity) || (result.model !== undefined && !parsedBodyIdentity) ||
-      (!streamResponse && !headerIdentity && !bodyIdentity)) throw new SandboxReplyError('gateway_model');
-  let model = headerIdentity || bodyIdentity;
-  if (headerIdentity && bodyIdentity && headerIdentity !== bodyIdentity) {
-    const withoutTransportPrefix = value => {
-      const slash = value.indexOf('/');
-      return slash > 0 && providerPrefixes.has(value.slice(0, slash)) ? value.slice(slash + 1) || undefined : undefined;
-    };
-    const headerSuffix = withoutTransportPrefix(headerIdentity);
-    const bodySuffix = withoutTransportPrefix(bodyIdentity);
-    // Preserve native namespaces (for example nvidia/nemotron). Only reconcile
-    // an extra known transport prefix when the two supplied identities differ.
-    if (headerSuffix === bodyIdentity) model = bodyIdentity;
-    else if (bodySuffix === headerIdentity) model = headerIdentity;
-    else if (headerSuffix && bodySuffix && headerSuffix === bodySuffix) model = headerSuffix;
-    else throw new SandboxReplyError('gateway_model');
-  }
+  const model=reconcileIdentity(result.model);
+  if(!streamResponse&&!model)throw new SandboxReplyError('gateway_model');
   recordSandboxPhase('gatewayValidationMs', validationStart);
   console.info(
     JSON.stringify({

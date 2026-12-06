@@ -154,3 +154,11 @@ test('a new finding arriving during an optional adviser call drains once when th
   await act(async()=>{release(response({status:'waiting'}));await Promise.resolve()});assert.equal(requests.filter(request=>request.url==='/api/advisor').length,2);await act(async()=>Promise.resolve());assert.equal(count,2,'no timer or same-event retry loop');
  }finally{await close()}
 });
+
+test('retained budget completion updates the itinerary without repeating foreground chat or speech',async()=>{
+ const {research}=setup(),close=await mount();try{
+  await typed('Cut my budget');const before=conversation.messages.length;const foreground=conversation.messages.at(-1).content;
+  const result=payload('Your itinerary includes four Lisbon nights. '+foreground,'token-1',{...brief,budget:5250});result.researchPresentation='silent_update';result.basisToken='token-1';result.planner.researchPending=false;
+  await act(async()=>{research.emit('result',{status:200,body:result});research.close();await Promise.resolve()});assert.equal(details.brief.budget,5250);assert.equal(conversation.messages.length,before);assert.equal(conversation.messages.at(-1).content,foreground);assert.equal(voice.announcement,null);
+ }finally{await close()}
+});

@@ -123,23 +123,25 @@ test('ordinary playback recovery still invokes the current audio element after a
   assert.equal(playCalls, before + 1); assert.equal(hook.soundBlocked, false);
  } finally { await close(); }
 });
-test('continued speech is merged without aborting the preceding AI turn or dropping fragments',async()=>{
- setup();const pending=deferred(),calls=[];let stops=0;turnHandler=text=>{calls.push(text);return calls.length===1?pending.promise:Promise.resolve({text:'Accepted next details.'});};stopHandler=()=>{stops++;};const close=await mount();
+test('continued speech supersedes obsolete foreground work without stopping the voice session',async()=>{
+ setup();const pending=deferred(),calls=[],signals=[];let stops=0;turnHandler=(text,_retry,_action,_id,options)=>{calls.push(text);signals.push(options.signal);return calls.length===1?pending.promise:Promise.resolve({text:'Accepted next details.'});};stopHandler=()=>{stops++;};const close=await mount();
  try{await act(async()=>hook.start());const before=stops;await act(async()=>{hook.submit('May 11 to 20, 2027. Three adults, two rooms.');});
  for(const text of ['One double and one single.','Our budget is 5500 euros.','Include flights and hotels.','Include transfers and activities.','Keep a separate meal allowance.'])await act(async()=>{hook.submit(text);});
- assert.equal(calls.length,1,'only one model turn may be in flight');assert.equal(stops,before,'a continuation must not cancel accepted-history creation');
- await act(async()=>{pending.resolve({text:'Accepted earlier details.'});await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,2);assert.equal(calls[1],'One double and one single. Our budget is 5500 euros. Include flights and hotels. Include transfers and activities. Keep a separate meal allowance.');
+ assert.equal(calls.length,6,'new accepted words must not wait for the obsolete unresolved callback');assert.equal(signals[0].aborted,true);assert.equal(stops,before,'supersession does not stop microphone, research or renderer');
+ assert.deepEqual(calls.slice(1),['One double and one single.','Our budget is 5500 euros.','Include flights and hotels.','Include transfers and activities.','Keep a separate meal allowance.']);
+ await act(async()=>{pending.resolve({text:'Accepted earlier details.'});await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,6,'late old completion never relaunches a turn');
  }finally{pending.resolve({text:'Accepted earlier details.'});await close();}
 });
 test('long spoken details are sent in bounded pieces without silent truncation',async()=>{
  setup();const calls=[];turnHandler=async text=>{calls.push(text);return {text:'Saved.'};};const close=await mount();
  try{await act(async()=>hook.start());const text=Array.from({length:850},(_,n)=>'detail'+n).join(' ');await act(async()=>{hook.submit(text);await new Promise(r=>setTimeout(r,0));});assert.equal(calls.join(' '),text);assert.ok(calls.every(t=>t.length<=4000));}finally{await close();}
 });
-test('failed voice turns retain every fragment without automatically replaying the failed request',async()=>{
+test('a superseded failed voice callback never replays or overwrites the newer turn',async()=>{
  setup();const pending=deferred(),calls=[];turnHandler=text=>{calls.push(text);return calls.length===1?pending.promise:Promise.resolve({text:'Accepted the whole request.'});};const close=await mount();
  try{await act(async()=>hook.start());await act(async()=>{hook.submit('Depart London on May 11.');});await act(async()=>{hook.submit('Three adults in two rooms.');});
- await act(async()=>{pending.resolve(undefined);await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,1,'a failed request must not trigger automatic model replay');
- await act(async()=>{hook.submit('Our budget is 5500 euros.');await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,2);assert.equal(calls[1],'Depart London on May 11. Three adults in two rooms. Our budget is 5500 euros.');
+ assert.equal(calls.length,2,'a new explicit fragment supersedes the old callback');
+ await act(async()=>{pending.resolve(undefined);await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,2,'the obsolete failure must not trigger automatic replay');
+ await act(async()=>{hook.submit('Our budget is 5500 euros.');await new Promise(r=>setTimeout(r,0));});assert.equal(calls.length,3);assert.deepEqual(calls,['Depart London on May 11.','Three adults in two rooms.','Our budget is 5500 euros.']);
  }finally{pending.resolve(undefined);await close();}
 });
 test.after(() => dom.window.close());
@@ -290,4 +292,27 @@ test('an unclear final endpoint releases empty VAD busy state without submitting
   await act(async()=>{result('uncertain words',true,.3,true);socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})});await new Promise(r=>setTimeout(r,80))});
   assert.deepEqual(calls,['Remember our budget.']);assert.deepEqual(spoken,['Your budget is unchanged.']);
  }finally{pending.resolve(undefined);await close()}
+});
+
+test('consultation speech starts while facts are pending and final acknowledgement cannot speak twice',async()=>{
+ setup();const pending=deferred(),spoken=[];let consult;
+ turnHandler=(_text,_retry,_action,_turn,options)=>{consult=text=>options.onConsultationReply({text});return pending.promise};
+ const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init)};
+ const close=await mount();try{
+  await act(async()=>hook.start());spoken.length=0;await act(async()=>hook.submit('A relaxed trip please'));
+  await act(async()=>{consult('What do you enjoy doing on holiday?');consult('Duplicate question?');await new Promise(r=>setTimeout(r,20))});
+  assert.deepEqual(spoken,['What do you enjoy doing on holiday?']);
+  await act(async()=>{pending.resolve({text:'Silent final acknowledgement'});await new Promise(r=>setTimeout(r,20))});
+  assert.equal(hook.phase,'listening');assert.equal(spoken.length,1);
+ }finally{pending.resolve({text:'Done'});await close()}
+});
+
+test('Stop invalidates a late consultation callback and its final reply',async()=>{
+ setup();const pending=deferred(),spoken=[];let consult;
+ turnHandler=(_text,_retry,_action,_turn,options)=>{consult=text=>options.onConsultationReply({text});return pending.promise};
+ const baseFetch=fetcher;fetcher=async(url,init)=>{if(url==='/api/voice/speech')spoken.push(JSON.parse(init.body).text);return baseFetch(url,init)};
+ const close=await mount();try{
+  await act(async()=>hook.start());spoken.length=0;await act(async()=>hook.submit('Plan please'));await act(async()=>hook.cutOff());
+  await act(async()=>{consult('Stale consultation');pending.resolve({text:'Stale final'});await new Promise(r=>setTimeout(r,20))});assert.deepEqual(spoken,[]);
+ }finally{pending.resolve({text:'Done'});await close()}
 });

@@ -23,7 +23,7 @@ function patchSchema(quote:()=>Schema){const fields:Record<string,Schema>={
  categories:{type:'array',items:{type:'string',enum:KINDS},minItems:1,maxItems:4},
  };return obj(Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,obj({value,evidence:quote()},['value','evidence'])])),[]);}
 
-export function travelDecisionSchema(priorOfferIds:readonly string[]=[],travelerMessages?:readonly string[]):Schema {
+export function travelDecisionSchema(priorOfferIds:readonly string[]=[],travelerMessages?:readonly string[],incremental=false):Schema {
  const ids=[...new Set(priorOfferIds)],messageCount=travelerMessages?.length;
  const quote=():Schema=>({type:'integer',minimum:0,...(messageCount===undefined?{maximum:79}:{enum:Array.from({length:messageCount},(_,index)=>index)})});
  return obj({
@@ -32,9 +32,13 @@ export function travelDecisionSchema(priorOfferIds:readonly string[]=[],traveler
   stayAllocation:nullable(obj({stays:{type:'array',minItems:2,maxItems:5,items:obj({city:text(100),nights:{type:'integer',minimum:1,maximum:365}},['city','nights'])}},['stays'])),
   budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:quote()},['kind','amount','currency','evidence'])),
   researchControl:nullable(obj({action:{type:'string',enum:['continue','pause','stop']},evidence:quote()},['action','evidence'])),
-  notes:list(),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
-  reply:text(700),reason:text(300),action:{type:'string',enum:['ask','search','revise','answer']},
- },['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
+  notes:list(),...(incremental?{addNotes:list(),keepCurrentSelection:{type:'boolean'}}:{}),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
+  reply:text(700),reason:text(incremental?100:300),action:{type:'string',enum:['ask','search','revise','answer']},
+ },incremental?['action','reply']:['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
+}
+
+export function travelDecisionEnvelopeSchema(decision:Schema,profileFacts:Schema,consultationFirst=false):Schema {
+ return obj({...consultationFirst?{consultation:obj({mode:{type:'string',enum:['consult','wait_for_decision']},reply:nullable(text(240))},['mode','reply'])}:{},decision,profileFacts},consultationFirst?['consultation','decision']:['decision']);
 }
 
 function calendarDates(brief:PlannerBrief):string[]{

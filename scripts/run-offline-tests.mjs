@@ -7,6 +7,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Deliberate allowlist: never discover HTTP/provider tests with a filename glob.
 export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-harness.mjs',
+  'scripts/test-travel-calendar.mjs',
   'scripts/test-browserbase-page.mjs',
   'scripts/test-busola-brain-memory.mjs',
   'scripts/test-trusted-assistant-persona.mjs',
@@ -32,6 +33,11 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-voice-service.mjs',
   'scripts/test-stop-cancellation.cjs',
   'scripts/test-voice-lifecycle.cjs',
+  'scripts/test-voice-turn-journal.cjs',
+  'scripts/test-voice-decision-envelope.mjs',
+  'scripts/test-voice-accepted-stream.cjs',
+  'scripts/test-voice-continuation-ui.cjs',
+  'scripts/test-voice-chat-route.cjs',
   'scripts/test-test-isolation.mjs',
   'scripts/test-travel-adviser.mjs',
   'scripts/test-traveler-foundation.mjs',

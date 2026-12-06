@@ -10,7 +10,7 @@ export interface VoiceAvatarPanelProps {
    * avatar should speak. Throwing surfaces as a voice error rather than
    * silence.
    */
-  onVoiceTurn: (text: string) => Promise<string>;
+  onVoiceTurn: (text: string,options?:{signal?:AbortSignal;turnId?:string;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void}) => Promise<string>;
   /** First sentence spoken once the renderer connects. */
   greeting: string;
   /** Called when the hook cancels a turn or the session stops. */
@@ -93,17 +93,27 @@ export default function VoiceAvatarPanel({
       _retry?: boolean,
       _action?: unknown,
       turnId?: string,
+      options?:{signal:AbortSignal;onCommittedReply?:(answer:{text:string;trace?:{turnId?:string}})=>void;onConsultationReply?:(answer:{text:string;trace?:{turnId?:string}})=>void},
     ): Promise<VoiceTurnResponse> => {
       const generation = ++turnGeneration.current;
       setTurnError('');
       setTranscript((prior) => [...prior.slice(-19), `Traveler: ${text}`]);
       activityAt.current = Date.now();
       try {
-        const reply = await turnRef.current(text);
+        let early=false;
+        const reply = await turnRef.current(text,{signal:options?.signal,turnId,onConsultationReply:reply=>{
+          if(generation!==turnGeneration.current||early)return;
+          early=true;setTranscript(prior=>[...prior.slice(-19),`Busola: ${reply}`]);
+          options?.onConsultationReply?.({text:reply,trace:{turnId}});
+        },onCommittedReply:reply=>{
+          if(generation!==turnGeneration.current||early)return;
+          early=true;setTranscript(prior=>[...prior.slice(-19),`Busola: ${reply}`]);
+          options?.onCommittedReply?.({text:reply,trace:{turnId}});
+        }});
         if (generation !== turnGeneration.current) return undefined;
         activityAt.current = Date.now();
         setLastActivityAt(activityAt.current);
-        setTranscript((prior) => [...prior.slice(-19), `Busola: ${reply}`]);
+        if(!early)setTranscript((prior) => [...prior.slice(-19), `Busola: ${reply}`]);
         activityAt.current = Date.now();
         return { text: reply, trace: { turnId }, timing: {} };
       } catch (error) {

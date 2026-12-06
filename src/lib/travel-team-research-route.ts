@@ -102,7 +102,7 @@ export async function handleTeamResearch(request:Request):Promise<Response>{
       basis=head;progress('building_itinerary');result=await run(saved,basis,!requireActivities);basis=result.basis;sourceBasis=loadPlannerState(input.tripId,basis.conversationToken)??latest;cacheAdvisorResearch(result.state);
       continue;
      }
-     const token=context.appendFinding({expectedToken:basis.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},deadline);
+     const token=result.response.researchPresentation==='silent_update'?basis.conversationToken:context.appendFinding({expectedToken:basis.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},deadline);
      if(token){savePlannerState(input.tripId,token,result.state);if(lastUpdate){const completed=teamWireUpdate({...lastUpdate,jobId:requestId,sequence:++sequence,stage:'complete',at:Date.now()});if(saveTeamUpdate(completed,input.tripId,generation))emitTeam(completed);}return json({...result.response,basisToken:basis.conversationToken,assistantBasisTokens:result.assistantBasisTokens,conversationToken:token,researchResult:true,researchStatus:'completed',priceTrace:result.traces});}
      // A foreground writer may own the same token. Do not bypass its active-turn fence.
      await new Promise<void>(resolve=>setTimeout(resolve,150));

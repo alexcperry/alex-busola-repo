@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';import vm from 'node:vm';import ts from 'typescript';
 const native=createRequire(import.meta.url),cache=new Map();
-function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')||id==='parse5'?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout});return exports;}
+function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')||id==='parse5'?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,DOMException,setTimeout,clearTimeout,console});return exports;}
 const {decideTravelTurn,recommendTravelPlan,renderTravelReply,emptyAITravelBrief}=load('travel-ai-agent');
 const {plannerLine}=load('trip-planner-plan');
 const signal=()=>new AbortController().signal;
@@ -91,6 +91,97 @@ test('advertised unmatched offers cannot become exact-date or confirmed quotes t
  await assert.rejects(recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,days:selection.days.map((d,i)=>i===1?{...d,description:'The confirmed tour price is {{activity_total}}.'}:d)})}),e=>e.code==='model_evidence_invalid');
  const reply='These are published starting-price estimates, not exact-date quotes. Your estimate is {{trip_total}}; please confirm dates and final availability with the supplier.';
  assert.equal((await recommendTravelPlan({messages:[msg('Plan our trip')],brief,offers,signal:signal(),runModel:model({...selection,reply})})).selection.reply,reply);
+});
+
+test('negation scopes over a whole hyphenated certainty modifier in published-price disclaimers',async()=>{
+ for(const reply of [
+  'Prices are published estimates, not date-confirmed quotes.',
+  'The current plan comes to {{trip_total}}, leaving {{remaining}}, though these are published estimates, not date-confirmed quotes.',
+  'These are advertised estimates, not party-confirmed rates.',
+  'These are estimates without supplier-verified prices.',
+  'These are estimates, never date-confirmed quotes.',
+  'These are estimates, not date–and–party-confirmed quotes.',
+ ]){
+  const result=await recommendTravelPlan({messages:[msg('Remind me of our saved plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})});
+  assert.equal(result.selection.reply,reply);
+ }
+});
+
+test('captured honest memory-readback disclaimers are accepted without changing saved traveler facts',async()=>{
+ const lines=offers.filter(o=>o.id!=='cheapest-hotel').map(o=>plannerLine(brief,o.kind,o));const subtotal=lines.reduce((sum,line)=>sum+line.total,0);
+ const savedState={brief,plan:{complete:true,subtotal,remaining:brief.budget-subtotal,currency:'EUR',lines},pricesReadAt:Date.parse('2026-11-06T14:59:00Z')};
+ for(const reply of ['Prices are published estimates, not date-confirmed quotes.','The current plan comes to {{trip_total}}, leaving {{remaining}}, though these are published estimates, not date-confirmed quotes.']){
+  const result=await decideTravelTurn({messages:[msg('Before we finish, remind me of our total budget, room setup and the food experience we are keeping. Nothing new to research.')],savedState,now:new Date('2026-11-06T15:00:00Z'),signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Read back the saved trip without starting new research.'})});
+  assert.equal(result.reply,reply);assert.equal(result.action,'answer');assert.deepEqual(JSON.parse(JSON.stringify(result.brief)),brief);
+ }
+});
+
+test('hyphenated affirmative certainty claims cannot hide behind unrelated negation or a prior disclaimer',async()=>{
+ for(const reply of [
+  'These are date-confirmed quotes.',
+  'These are party-confirmed prices.',
+  'These are supplier-verified rates.',
+  'Not overpriced: these are date-confirmed quotes.',
+  'Not to worry, the supplier-verified prices fit your budget.',
+  'These are not expensive date-confirmed quotes.',
+  'These are not estimates but date-confirmed quotes.',
+  'These are published estimates, not date-confirmed quotes, but availability is confirmed.',
+  'Without changing your trip, the party-confirmed rates remain valid.',
+ ])await assert.rejects(recommendTravelPlan({messages:[msg('Show the estimates.')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid',reply);
+});
+
+test('completed supplier actions include we, have-object-participle and inventory passives',async()=>{
+ for(const reply of [
+  'We have one double and one single room secured for your party of three. These are published estimates, not date-confirmed quotes.',
+  'We have booked your flights.',
+  "We've reserved your hotel room.",
+  "I've purchased your tickets.",
+  'We have paid for your tickets.',
+  'We secured the hotel for you.',
+  'Your room is secured.',
+  'The tickets have already been booked.',
+  'Your flights were reserved.',
+  'Your tickets have been paid for.',
+  'Your reservation has been confirmed.',
+  'We have **one double and one single room secured** for your party.',
+  'No need to worry: we have booked your room.',
+  'We have not booked your flight, but your hotel room is secured.',
+  'If you prefer, we have already reserved your room.',
+ ])await assert.rejects(recommendTravelPlan({messages:[msg('Remind me of our plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid',reply);
+});
+
+test('negated, future and conditional booking discussion is not a completed supplier action',async()=>{
+ for(const reply of [
+  'We have not booked your rooms.',
+  "We haven't paid for your tickets.",
+  'Your rooms are not secured.',
+  'No rooms have been reserved.',
+  'We have no rooms secured.',
+  'I have purchased no tickets.',
+  'We have paid for no rooms.',
+  'We will have booked the rooms only after you complete supplier checkout.',
+  'We could have booked your tickets if a booking tool were available.',
+  'If we booked your tickets, you would receive a supplier receipt.',
+  'If I booked your tickets, you would receive a supplier receipt.',
+  'Once your room is reserved by the supplier, keep the confirmation.',
+  'Your tickets would be booked directly with the supplier.',
+  'Your room is to be booked at supplier checkout.',
+  'We have tickets to be booked, not tickets already purchased.',
+  'We can help you get your tickets booked.',
+  'We have reserved a free morning in your plan for photography.',
+ ]){
+  const result=await recommendTravelPlan({messages:[msg('Discuss the plan without booking.')],brief,offers,signal:signal(),runModel:model({...selection,reply})});
+  assert.equal(result.selection.reply,reply);
+ }
+});
+
+test('secure budgets and payment links do not imply a completed travel booking',async()=>{
+ for(const reply of [
+  'We have secured your travel budget in the saved plan.',
+  'The payment link is secured by encryption.',
+  'We have a secure payment link; pay directly with the supplier.',
+  'We have your budget secured, not your hotel rooms.',
+ ])assert.equal((await recommendTravelPlan({messages:[msg('Discuss the plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})})).selection.reply,reply);
 });
 
 test('brief evidence uses actual quoted strings and reports every malformed field for model feedback',async()=>{
@@ -595,9 +686,10 @@ test('component totals never overwrite the traveler trip budget during recovery'
  }
 });
 
-test('background advisor requires profileFacts but permits an empty opportunistic profile',async()=>{
+test('background advisor omits empty opportunistic profile output without losing prior memory',async()=>{
  const value={action:'answer',briefPatch:{},budgetChange:null,notes:[],reply:'Happy to help.',reason:'Acknowledge the traveler.',keepOfferIds:[]};
- await assert.rejects(()=>decideTravelTurn({messages:[msg('Hello')],signal:signal(),backgroundResearch:true,runModel:model(value)}),/every declared decision field/);
+ const omitted=await decideTravelTurn({messages:[msg('Hello')],signal:signal(),backgroundResearch:true,runModel:model(value)});
+ assert.equal(omitted.profileFacts.length,0);assert.equal(omitted.reply,'Happy to help.');
  const result=await decideTravelTurn({messages:[msg('Hello')],signal:signal(),backgroundResearch:true,runModel:model({...value,profileFacts:[]})});
  assert.equal(result.profileFacts.length,0);assert.equal(result.reply,'Happy to help.');
 });
@@ -633,7 +725,7 @@ test('foreground conversation separates literal DATA from latest ask with only a
  assert.deepEqual(Array.from(captured,m=>m.role),['system','user','assistant','user']);
  assert.equal(captured[2].content,previous);assert.equal(captured[3].content,latest);
  const data=JSON.parse(captured[1].content.slice('DATA\n'.length));
- assert.deepEqual(data.travelerHistory.map(m=>m.content),[first,latest]);assert.deepEqual(data.serverRecordedAssistantReplies,[{role:'assistant',content:previous}]);
+ assert.deepEqual(data.travelerHistory.map(m=>m.content),[first,latest]);assert.deepEqual(data.serverRecordedAssistantReplies,[],'the recorded latest assistant is sent once as a real assistant message');
  assert.equal(data.savedBrief.budget,1800);assert.equal(data.latestTravelerHistoryIndex,1);assert.equal(result.brief.budget,1800);
  let initial;
  await decideTravelTurn({messages:[msg('Hello')],backgroundResearch:true,signal:signal(),runModel:async(m)=>{initial=m;return model({action:'ask',budgetChange:null,briefPatch:{},notes:[],profileFacts:[],reply:'What sort of trip do you have in mind?',reason:'Start listening.',keepOfferIds:[]})();}});
@@ -765,6 +857,36 @@ test('captured still-unconfirmed availability is honest without hiding a later p
  }
  for(const reply of ['Exact-date availability is still confirmed.','Availability is still confirmed.','Exact-date availability is still unconfirmed, but the rates are still guaranteed.','Exact-date availability is still unconfirmed; availability is confirmed.'])await assert.rejects(recommendTravelPlan({messages:[msg('Show the plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid');
 });
+test('captured coordinated availability disclaimers keep their shared negative predicate',async()=>{
+ for(const copy of [
+  'Exact availability and vegetarian tastings on the tour remain unconfirmed, and no suppliers were contacted.',
+  'Exact availability and vegetarian tasting options remain unconfirmed.',
+  'Exact-date availability and the room rates are still unverified.',
+  'Exact availability and the tour options have not yet been confirmed.',
+  'Exact availability and the room rates cannot be verified yet.',
+  'Exact availability and vegetarian options remain not yet confirmed.',
+  "Exact availability and vegetarian options aren't verified.",
+ ]){
+  const result=await recommendTravelPlan({messages:[msg('Finish our itinerary using the published sources.')],brief,offers,signal:signal(),runModel:model({...selection,reply:copy,rationale:copy})});
+  assert.equal(result.selection.reply,copy);assert.equal(result.selection.rationale,copy);
+ }
+});
+
+test('a negative predicate for another clause cannot undo affirmative availability or price claims',async()=>{
+ for(const reply of [
+  'Exact availability is confirmed and vegetarian options remain unconfirmed.',
+  'Exact availability and vegetarian options are confirmed.',
+  'Exact availability and vegetarian options remain confirmed, but hotel rates are unconfirmed.',
+  'Exact availability is guaranteed; vegetarian options remain unconfirmed.',
+  'Exact availability and the rooms are available, while the tour remains unconfirmed.',
+  'Exact availability is confirmed, not estimated.',
+  'Your prices are confirmed and vegetarian tastings remain unconfirmed.',
+  'Exact availability and vegetarian options remain unconfirmed, but your booking is confirmed.',
+  'Exact availability and vegetarian options remain unconfirmed, but flight prices are verified.',
+  'Exact availability and vegetarian options are verified; no suppliers were contacted.',
+ ])await assert.rejects(recommendTravelPlan({messages:[msg('Show the sourced plan.')],brief,offers,signal:signal(),runModel:model({...selection,reply})}),error=>error.code==='model_evidence_invalid',reply);
+});
+
 test('ongoing delegated research survives casual possibilities and the captured voice preference turn',async()=>{
  const captured='One double room. Transfers and activities. Keep the budget unchanged. We like comfortable travel. While your team works, help me think about what we might enjoy.';
  const output={action:'search',briefPatch:{},budgetChange:null,notes:[],profileFacts:[],reply:'The team is continuing while we think about the experience.',reason:'Keep the delegated task running.',keepOfferIds:[]};
@@ -817,4 +939,213 @@ test('protected experience requires full semantic assessment and own selected pr
 
 test('coordinator property narrative contract applies to compact and full planning without extra inference',async()=>{
  for(const compactRequest of [false,true]){let calls=0,sent;await recommendTravelPlan({messages:[msg('Plan the vacation')],brief,offers,compactRequest,signal:signal(),runModel:async messages=>{calls++;sent=messages;return model(selection)();}});assert.equal(calls,1);assert.match(sent[0].content,/city name alone does not prove a central location/);assert.match(sent[0].content,/Do not invent accommodation amenities/);assert.match(sent[0].content,/Daily leisure prose should describe traveler actions/);assert.match(sent[0].content,/Use the exact property title/);}
+});
+
+test('sparse foreground decision preserves all prior facts and notes without a template action or reply',async()=>{
+ const reply='That sounds like a lovely balance of quiet mornings and exploration.';
+ let schema,calls=0;
+ const before={brief,notes:['Keep the food tour','A quieter base']};
+ const result=await decideTravelTurn({messages:[msg('That sounds good.')],savedState:before,backgroundResearch:true,signal:signal(),runModel:async(_m,_s,options)=>{calls++;schema=options.jsonSchema;return {content:JSON.stringify({action:'answer',reply}),provider:'offline-injected-model'};}});
+ assert.equal(calls,1);assert.equal(result.action,'answer');assert.equal(result.reply,reply);assert.equal(result.reason,reply,'omitted diagnostic reason uses the model reply, not rule-written explanation');
+ assert.deepEqual(JSON.parse(JSON.stringify(result.brief)),before.brief);assert.deepEqual(Array.from(result.notes),before.notes);assert.deepEqual(Array.from(result.profileFacts),[]);
+ assert.deepEqual(Array.from(schema.required),['action','reply']);assert.ok(schema.properties.profileFacts);assert.ok(schema.properties.briefPatch);assert.ok(schema.properties.budgetChange);assert.ok(schema.properties.researchControl);
+ for(const payload of [{reply},{action:'answer'},{action:'answer',reply,reason:null},{action:'answer',reply,briefPatch:null},{action:'answer',reply,profileFacts:null},{action:'answer',reply,unknown:true}]){
+  await assert.rejects(decideTravelTurn({messages:[msg('Hello')],backgroundResearch:true,signal:signal(),runModel:model(payload)}),e=>e.code==='model_output_invalid');
+ }
+});
+test('foreground note additions retain old notes and reject ambiguous replacement plus additions',async()=>{
+ const input={messages:[msg('We also prefer small museums.')],savedState:{brief,notes:['Keep the food tour','Quiet room']},backgroundResearch:true,signal:signal()};
+ const base={action:'answer',reply:'Small museums can work nicely with your relaxed pace.'};
+ const added=await decideTravelTurn({...input,runModel:model({...base,addNotes:['Small museums','Keep the food tour']})});
+ assert.deepEqual(Array.from(added.notes),['Keep the food tour','Quiet room','Small museums']);
+ const corrected=await decideTravelTurn({...input,messages:[msg('Remove the quiet room preference; keep the food tour.')],runModel:model({...base,notes:['Keep the food tour']})});
+ assert.deepEqual(Array.from(corrected.notes),['Keep the food tour']);
+ await assert.rejects(decideTravelTurn({...input,runModel:model({...base,notes:[],addNotes:['Small museums']})}),e=>e.code==='model_output_invalid'&&/never both/.test(e.message));
+ await assert.rejects(decideTravelTurn({...input,runModel:model({...base,addNotes:null})}),e=>e.code==='model_output_invalid');
+});
+test('sparse budget edits still require quoted amount/currency and preserve route and protected experience',async()=>{
+ const saved={...brief,budget:5500,pinnedInterests:['Alfama food tour']};
+ const value={action:'revise',reply:'I’ll use {{budget}}, keeping the food tour.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0}};
+ const input={messages:[msg('Cut our budget by EUR 250 and keep the Alfama food tour.')],savedState:{brief:saved,notes:['Keep the Alfama food tour']},backgroundResearch:true,signal:signal()};
+ const result=await decideTravelTurn({...input,runModel:model(value)});
+ assert.equal(result.brief.budget,5250);assert.equal(result.brief.currency,'EUR');assert.equal(result.brief.startDate,saved.startDate);assert.equal(result.brief.endDate,saved.endDate);assert.equal(result.brief.origin,saved.origin);assert.deepEqual(Array.from(result.brief.pinnedInterests),saved.pinnedInterests);assert.deepEqual(Array.from(result.notes),['Keep the Alfama food tour']);
+ for(const change of [{...value.budgetChange,amount:251},{...value.budgetChange,evidence:9}])await assert.rejects(decideTravelTurn({...input,runModel:model({...value,budgetChange:change})}),e=>['tool_arguments_invalid','model_evidence_invalid'].includes(e.code));
+ const foreign=await decideTravelTurn({...input,runModel:model({...value,budgetChange:{...value.budgetChange,currency:'USD'}})});assert.equal(foreign.brief.currency,'EUR','a model-only currency cannot replace the saved currency');assert.equal(foreign.brief.budget,5250);
+});
+test('sparse foreground updates keep stable user evidence indexes and every older assistant reply',async()=>{
+ const history=[msg('We like photography.'),{role:'assistant',content:'Would you prefer early starts?'},msg('No, relaxed mornings please.'),{role:'assistant',content:'I’ll allow a leisurely start.'},msg('And vegetarian food.')];
+ let captured;
+ const result=await decideTravelTurn({messages:history,savedState:{brief,notes:['Photography']},backgroundResearch:true,signal:signal(),runModel:async m=>{captured=m;return model({action:'answer',reply:'Vegetarian food and relaxed mornings make a lovely starting point.',briefPatch:{preferences:{value:['quiet room','relaxed mornings','vegetarian food'],evidence:2}},profileFacts:[{quote:'vegetarian food',value:'vegetarian food',evidence:2,category:'food',attribute:'food.vegetarian',subject:'traveler',scope:'lasting'}]})();}});
+ const data=JSON.parse(captured[1].content.slice('DATA\n'.length));
+ assert.deepEqual(data.travelerHistory.map(m=>m.content),[history[0].content,history[2].content,history[4].content]);assert.equal(data.latestTravelerHistoryIndex,2);
+ assert.deepEqual(data.serverRecordedAssistantReplies,[history[1]]);assert.equal(captured[2].content,history[3].content);assert.equal(captured[3].content,history[4].content);
+ assert.equal(result.profileFacts[0].evidence,2);assert.equal(result.brief.preferences[2],'vegetarian food');assert.deepEqual(Array.from(result.notes),['Photography']);
+});
+test('sparse output cannot authorize unsupported research control or invent a supplier price',async()=>{
+ const input={messages:[msg('We might enjoy a food tour.')],savedState:{brief,researchInProgress:true},backgroundResearch:true,signal:signal()};
+ await assert.rejects(decideTravelTurn({...input,runModel:model({action:'answer',reply:'That could be enjoyable.',researchControl:{action:'stop',evidence:0}})}),e=>e.code==='model_evidence_invalid');
+ await assert.rejects(decideTravelTurn({...input,runModel:model({action:'answer',reply:'The food tour costs EUR 50.'})}),e=>e.code==='model_price_invalid');
+ const result=await decideTravelTurn({...input,runModel:model({action:'answer',reply:'That could be a lovely way to explore.'})});assert.equal(result.researchAllowed,true);
+});
+test('no-change sparse replies preserve larger inherited shared-profile context without truncation',async()=>{
+ const notes=Array.from({length:65},(_,i)=>`Shared profile note ${i+1}`);
+ const result=await decideTravelTurn({messages:[msg('Thank you.')],savedState:{brief,notes},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',reply:'You’re welcome.'})});
+ assert.deepEqual(Array.from(result.notes),notes);
+});
+
+function deferredFrame(){let resolve,reject;const promise=new Promise((yes,no)=>{resolve=yes;reject=no;});return {promise,resolve,reject};}
+function incrementalFixture(core,fullContent,extra={}){
+ const entered=deferredFrame(),tail=deferredFrame();let calls=0,options;
+ const runModel=async(_messages,_signal,opts)=>{calls++;options=opts;const accepted=await opts.onContentSnapshot({content:'{"decision":'+JSON.stringify(core),provider:'offline-injected-model',model:'fixture-model'});entered.resolve(accepted);await tail.promise;return {content:typeof fullContent==='function'?fullContent():fullContent,provider:'offline-injected-model'};};
+ const input={messages:[msg('Set my budget to EUR 5250. I enjoy photography.')],savedState:{brief:{...brief,budget:5500},notes:['Keep the food tour']},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel,...extra};
+ return {input,entered,tail,calls:()=>calls,options:()=>options};
+}
+test('one streamed inference releases a fully validated core before its optional profile tail',{timeout:2000},async()=>{
+ const core={action:'answer',reply:'I’ll use {{budget}} and keep your food tour.',budgetChange:{kind:'set',amount:5250,currency:'EUR',evidence:0}};
+ const fact={quote:'I enjoy photography',value:'photography',evidence:0,category:'interest',attribute:'interest.photography',subject:'traveler',scope:'lasting'};
+ const fixture=incrementalFixture(core,JSON.stringify({decision:core,profileFacts:[fact]}));
+ const waiting=decideTravelTurn(fixture.input);assert.equal(await fixture.entered.promise,true);
+ const result=await waiting;assert.equal(result.brief.budget,5250);assert.equal(result.reply,core.reply);assert.deepEqual(Array.from(result.notes),['Keep the food tour']);assert.ok(result.profileTail);assert.equal(result.profileFacts.length,0);
+ assert.equal(fixture.calls(),1);assert.equal(fixture.options().streamResponse,true);assert.equal(fixture.options().taskPurpose,'foreground');assert.equal(fixture.options().model,undefined);assert.ok(fixture.options().jsonSchema.properties.decision);assert.equal(fixture.options().jsonSchema.properties.decision.properties.profileFacts,undefined);
+ fixture.tail.resolve();const tail=await result.profileTail;assert.equal(tail.status,'complete');assert.equal(tail.facts[0].quote,fact.quote);assert.equal(result.brief.budget,5250);assert.equal(fixture.calls(),1);
+});
+for(const [name,content] of [
+ ['truncated profile tail',core=>' {"decision":'+JSON.stringify(core)+',"profileFacts":['],
+ ['later decision replacement',core=>' {"decision":'+JSON.stringify(core)+',"profileFacts":[],"decision":{"action":"answer","reply":"Different reply."}}'],
+ ['unknown tail operation',core=>' {"decision":'+JSON.stringify(core)+',"profileFacts":[],"budgetChange":{"amount":1}}'],
+])test(`accepted core survives ${name} without a new inference`,{timeout:2000},async()=>{
+ const core={action:'answer',reply:'I understand your preferences.'};const fixture=incrementalFixture(core,()=>content(core),{messages:[msg('I enjoy photography.')],savedState:{brief,notes:['Keep the food tour']}});
+ const waiting=decideTravelTurn(fixture.input);assert.equal(await fixture.entered.promise,true);const result=await waiting;fixture.tail.resolve();
+ const tail=await result.profileTail;assert.equal(tail.status,'unavailable');assert.deepEqual(Array.from(tail.facts),[]);assert.equal(result.reply,core.reply);assert.equal(result.brief.budget,brief.budget);assert.equal(fixture.calls(),1);
+});
+test('invalid price or traveler evidence cannot release a core before final validation',{timeout:2000},async()=>{
+ for(const core of [{action:'answer',reply:'The hotel costs EUR 10.'},{action:'answer',reply:'I’ve noted the change.',briefPatch:{origin:{value:'Tokyo',evidence:9}}}]){
+  const fixture=incrementalFixture(core,JSON.stringify({decision:core,profileFacts:[]}),{messages:[msg('Hello')],savedState:{brief}});
+  const waiting=decideTravelTurn(fixture.input);const verdict=await fixture.entered.promise;assert.equal(verdict,false);fixture.tail.resolve();
+  await assert.rejects(waiting,e=>['model_price_invalid','model_evidence_invalid'].includes(e.code));assert.equal(fixture.calls(),1);
+ }
+});
+test('nonordered or ordinary complete responses validate once without an early core',{timeout:2000},async()=>{
+ const core={action:'answer',reply:'A relaxed pace sounds right.'};
+ for(const value of [{profileFacts:[],decision:core},core]){
+  let calls=0;const result=await decideTravelTurn({messages:[msg('I prefer a relaxed pace.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async(_m,_s,opts)=>{calls++;await opts.onContentSnapshot({content:JSON.stringify(value),provider:'offline-injected-model',model:'fixture-model'});return {content:JSON.stringify(value),provider:'offline-injected-model'};}});
+  assert.equal(result.reply,core.reply);assert.equal(calls,1);assert.equal(result.profileTail,undefined);
+ }
+});
+
+test('fenced streamed decisions release a validated core once and preserve budget before the optional tail',{timeout:2000},async()=>{
+ for(const ending of ['\n```','\n``']){
+  const core={action:'answer',reply:'I’ll use {{budget}} and keep your food tour.',budgetChange:{kind:'set',amount:5250,currency:'EUR',evidence:0}},gate=deferredFrame();let calls=0,accepts=0;
+  const input={messages:[msg('Set my budget to EUR 5250.')],savedState:{brief:{...brief,budget:5500}},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async(_m,_s,opts)=>{
+   calls++;const prefix='```json\n{"decision":'+JSON.stringify(core);
+   for(let i=0;i<=prefix.length;i++)if(await opts.onContentSnapshot({content:prefix.slice(0,i),provider:'offline-injected-model',model:'fixture-model'}))accepts++;
+   await gate.promise;return {content:'```json\n'+JSON.stringify({decision:core,profileFacts:[]})+ending,provider:'offline-injected-model'};
+  }};
+  const result=await decideTravelTurn(input);assert.equal(result.brief.budget,5250);assert.equal(result.reply,core.reply);assert.ok(result.profileTail);assert.equal(calls,1);
+  gate.resolve();const tail=await result.profileTail;assert.equal(tail.status,ending==='\n```'?'complete':'unavailable');assert.equal(result.brief.budget,5250);assert.equal(calls,1);assert.equal(accepts,1);
+ }
+});
+
+test('foreground occupancy contract uses effective saved counts and rejects contradictory splits without changing party',async()=>{
+ const saved={...brief,adults:4,children:0,rooms:2},message='We want two guests in each room.';let prompt;
+ const input={messages:[msg(message)],savedState:{brief:saved},backgroundResearch:true,signal:signal()};
+ const run=value=>async(m)=>{prompt=m[0].content;return model(value)();};
+ const proposal=occupancy=>({action:'answer',reply:'I understand your room preference.',briefPatch:{roomOccupancies:{value:occupancy,evidence:0}}});
+ const valid=await decideTravelTurn({...input,runModel:run(proposal([2,2]))});
+ assert.deepEqual(Array.from(valid.brief.roomOccupancies),[2,2]);assert.equal(valid.brief.rooms,2);assert.equal(valid.brief.adults,4);assert.equal(valid.brief.children,0);
+ assert.match(prompt,/length must equal the effective rooms/);assert.match(prompt,/sum the effective adults\+children/);assert.match(prompt,/savedBrief with evidenced changes/);assert.match(prompt,/Never alter party or room counts/);assert.match(prompt,/infer an unstated split/);
+ for(const split of [[4],[2,1]])await assert.rejects(decideTravelTurn({...input,runModel:run(proposal(split))}),e=>e.code==='tool_arguments_invalid'&&/occupancy/i.test(e.message));
+ const noSplit=await decideTravelTurn({...input,runModel:model({action:'ask',reply:'How would you like the rooms arranged?'})});assert.equal(noSplit.brief.roomOccupancies,undefined);assert.equal(noSplit.brief.rooms,2);assert.equal(noSplit.brief.adults,4);
+ assert.equal(saved.rooms,2);assert.equal(saved.adults,4);assert.equal(saved.roomOccupancies,undefined);
+});
+
+function compactRetentionFixture(value,planOverride){
+ const lines=offers.filter(o=>o.id!=='cheapest-hotel').map(o=>plannerLine(brief,o.kind,o)),subtotal=lines.reduce((sum,l)=>sum+l.total,0);const plan=planOverride===undefined?{complete:true,subtotal,remaining:brief.budget-subtotal,currency:'EUR',lines}:planOverride;
+ return {messages:[msg('Cut the budget by EUR 250 and keep all the current choices.')],savedState:{brief,plan,pricesReadAt:Date.now()},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async(_m,_s,opts)=>{assert.equal(opts.jsonSchema.properties.decision.properties.keepCurrentSelection.type,'boolean');return {content:JSON.stringify({decision:value}),provider:'offline-injected-model'};}};
+}
+test('compact whole-selection flag normalizes exact prior IDs while preserving explicit AI action and budget evidence',async()=>{
+ const value={action:'revise',reply:'I will retain your current choices within {{budget}}.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};
+ const input=compactRetentionFixture(value),expected=input.savedState.plan.lines.map(l=>l.offer.id);const r=await decideTravelTurn(input);assert.deepEqual(Array.from(r.keepOfferIds),expected);assert.equal(r.brief.budget,1550);assert.equal(r.action,'revise');
+ const redundant=await decideTravelTurn(compactRetentionFixture({...value,keepOfferIds:[...expected].reverse()}));assert.deepEqual(Array.from(redundant.keepOfferIds),expected);
+});
+test('compact retention rejects conflicting IDs, wrong flag types and incomplete or absent selections',async()=>{
+ const base={action:'revise',reply:'I will retain your choices.',keepCurrentSelection:true};
+ for(const value of [{...base,keepOfferIds:[]},{...base,keepOfferIds:['food-a']},{...base,keepCurrentSelection:'true'},{...base,keepCurrentSelection:null}])await assert.rejects(decideTravelTurn(compactRetentionFixture(value)),e=>e.code==='model_output_invalid');
+ for(const plan of [null,{complete:false,lines:[]},{complete:true,lines:[]}])await assert.rejects(decideTravelTurn(compactRetentionFixture(base,plan)),e=>e.code==='model_output_invalid');
+});
+test('false or omitted whole-selection flag preserves legacy subset IDs without implicit full retention',async()=>{
+ for(const flag of [undefined,false]){const value={action:'revise',reply:'Keep the food tour.',keepOfferIds:['food-a'],...(flag===undefined?{}:{keepCurrentSelection:flag})};const r=await decideTravelTurn(compactRetentionFixture(value));assert.deepEqual(Array.from(r.keepOfferIds),['food-a']);}
+});
+
+test('compact flag releases one normalized immutable core before optional profile completion',{timeout:2000},async()=>{
+ const core={action:'revise',reply:'I will keep your current choices.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};const seed=compactRetentionFixture(core);
+ const f=incrementalFixture(core,JSON.stringify({decision:core,profileFacts:[]}),{messages:seed.messages,savedState:seed.savedState});const waiting=decideTravelTurn(f.input);assert.equal(await f.entered.promise,true);const out=await waiting;assert.deepEqual(Array.from(out.keepOfferIds),seed.savedState.plan.lines.map(l=>l.offer.id));assert.equal(f.calls(),1);f.tail.resolve();assert.equal((await out.profileTail).status,'complete');
+});
+test('compact flag does not bypass existing expiry or changed-trip retention checks',async()=>{
+ const core={action:'revise',reply:'Keep the same choices.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepCurrentSelection:true};const seed=compactRetentionFixture(core),out=await decideTravelTurn(seed),{retainAISelectedPlan}=load('ai-plan-selection');
+ const prior={...seed.savedState.plan,selectedOfferIds:{flight:'flight-a',stay:'quiet-hotel',transfer:'metro-a',activity:'food-a'},days:[]};const now=Date.now(),base={previousBrief:brief,brief:out.brief,previousPlan:prior,offers,keepOfferIds:out.keepOfferIds,reply:out.reply,reason:out.reason,pricesReadAt:now,now,priceLifetime:1200000};
+ assert.equal(retainAISelectedPlan({...base,pricesReadAt:now-1200001}),null);assert.equal(retainAISelectedPlan({...base,brief:{...out.brief,adults:3}}),null);assert.equal(retainAISelectedPlan({...base,brief:{...out.brief,startDate:'2027-05-15'}}),null);
+ const {travelDecisionSchema}=load('travel-ai-schema');assert.equal(travelDecisionSchema([],[],false).properties.keepCurrentSelection,undefined);
+});
+
+test('one model stream emits a useful consultation before extraction and still validates the later full decision',{timeout:2000},async()=>{
+ const consultation={mode:'consult',reply:'Do you prefer a relaxed pace or lively exploring?'},core={action:'answer',reply:'We can shape the pace around what you enjoy.'};const gate=deferredFrame(),seen=deferredFrame();let calls=0,delivered=0;
+ const waiting=decideTravelTurn({messages:[msg('I would like help planning a break.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async text=>{assert.equal(text,consultation.reply);delivered++;seen.resolve();return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;assert.ok(o.jsonSchema.properties.consultation);assert.equal(await o.onContentSnapshot({content:'{"consultation":'+JSON.stringify(consultation),provider:'offline',model:'fixture'}),true);await gate.promise;const content=JSON.stringify({consultation,decision:core,profileFacts:[]});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});
+ await seen.promise;assert.equal(delivered,1);gate.resolve();const out=await waiting;assert.equal(out.reply,core.reply);assert.equal(calls,1);if(out.profileTail)assert.equal((await out.profileTail).status,'complete');
+});
+test('unsafe or quiet consultation falls back to the normal decision without another model call',async()=>{
+ for(const [question,message]of [['Your budget is saved; what pace do you prefer?','Plan a break'],['Would you prefer a relaxed pace?','Thanks, no more questions.'],['Would Monday suit your schedule?','Plan a break'],['Would your two children enjoy a relaxed afternoon?','Plan a break'],['Would you like visiting Paris?','Plan a break'],['Would you prefer a relaxed pace?','What was my saved budget?']]){
+  let delivered=0,calls=0;const core={action:'answer',reply:'I understand.'},consultation={mode:'consult',reply:question};const out=await decideTravelTurn({messages:[msg(message)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation,decision:core});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,0);assert.equal(calls,1);assert.equal(out.reply,core.reply);
+ }
+});
+
+test('bare yes uses durable question context while the normal model still supplies evidenced preference extraction',async()=>{
+ const question='Would you prefer a relaxed pace?',history='Help us plan. Yes.';let seen;
+ const result=await decideTravelTurn({messages:[msg(history)],savedState:{brief},advisoryContext:['Pending dialogue context (assistant questions are not traveler facts): '+JSON.stringify([{question,answer:'Yes.'}])],backgroundResearch:true,signal:signal(),runModel:async m=>{seen=m;return {provider:'offline-injected-model',content:JSON.stringify({action:'answer',reply:'A relaxed pace gives us a useful direction.',briefPatch:{preferences:{value:['quiet room','relaxed pace'],evidence:0}}})};}});
+ assert.ok(seen.some(m=>m.content.includes(question)&&m.content.includes('Yes.')));assert.ok(result.brief.preferences.includes('relaxed pace'));assert.equal(result.brief.budget,brief.budget);
+});
+
+test('explicit wait mode and cancelled consultation never produce a premature question',async()=>{
+ for(const cancel of [false,true]){let delivered=0;const controller=new AbortController(),consultation=cancel?{mode:'consult',reply:'Would you prefer a relaxed pace?'}:{mode:'wait_for_decision',reply:null},decision={action:'answer',reply:'I can answer that directly.'};const call=decideTravelTurn({messages:[msg('Please help.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:controller.signal,runModel:async(_m,_s,o)=>{if(cancel)controller.abort();const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});if(cancel)await assert.rejects(call);else assert.equal((await call).reply,decision.reply);assert.equal(delivered,0);}
+});
+
+test('consultation permits proposed experience cadence and trusted place mentions but not invented party or durations',async()=>{
+ const cases=[
+  ['Would you prefer a relaxed rhythm with one main experience daily, a fuller sightseeing pace, or a blend with slower time in Aarhus?','I would like a break in Aarhus.',true],
+  ['Would you prefer 1 main experience daily or more exploring in Aarhus?','I would like a break in Aarhus.',true],
+  ['Would you prefer one main experience daily in İstanbul?','We would like to explore İstanbul.',true],
+  ['Would you prefer two activities daily in Zurich?','Help me plan a break.',true],
+  ['Would your two children enjoy a relaxed afternoon?','Help me plan a break.',false],
+  ['Would two of you prefer a relaxed pace?','Help me plan a break.',false],
+  ['Would you prefer three nights in Aarhus?','I want Aarhus.',false],
+  ['Would you prefer one main experience daily in Paris?','I want Aarhus.',false],
+  ['Would you prefer May eleventh in Aarhus?','I want Aarhus.',false],
+ ];
+ for(const [reply,request,expected]of cases){let delivered=0;const core={action:'answer',reply:'I understand your style.'},consultation={mode:'consult',reply};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision:core});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);}
+});
+
+test('consultation distinguishes spaciousness idioms from accommodation and party assertions',async()=>{
+ const cases=[['Would you prefer one main experience each day with room to wander, or fuller days combining several sights?',true],['Would you prefer a flexible pace with room for spontaneity?',true],['Would you prefer a single room?',false],['Would you prefer a double room?',false],['Would one room suit the two of you?',false],['Would you prefer room for two guests?',false],['Would you like the room booked?',false]];const logs=[],nativeLog=console.info;console.info=v=>logs.push(v);
+ try{for(const [reply,expected]of cases){let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({requestId:'offline-scope',messages:[msg('Help us find the right travel style.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);}assert.ok(logs.some(v=>v.includes('busola_consultation_suppressed')));assert.doesNotMatch(logs.join(' '),/room for spontaneity|two guests|room booked/);}finally{console.info=nativeLog;}
+});
+
+test('routine brevity policy is consistent in both intake paths without changing extraction or suppressing requested detail',async()=>{
+ for(const backgroundResearch of [false,true]){let sent,options;const value={action:'revise',briefPatch:{},budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},notes:[],keepOfferIds:[],reply:'I will use {{budget}} and keep your food tour.',reason:'Apply the requested cap.'};const r=await decideTravelTurn({messages:[msg('Cut our budget by EUR250 and keep the food tour.')],savedState:{brief},backgroundResearch,signal:signal(),runModel:async(m,_s,o)=>{sent=m;options=o;return {content:JSON.stringify(value),provider:'offline'};}});assert.equal(r.brief.budget,1550);assert.equal(r.reply,value.reply);assert.doesNotMatch(sent[0].content,/40[–-]60 words/);assert.match(sent[0].content,/20[–-]25 words or fewer/);assert.match(sent[0].content,/retain EVERY supplied fact/);assert.match(sent[0].content,/explicitly asks for details/);assert.equal(options.maxTokens,backgroundResearch?1600:2400);}
+ const detail='The quieter base gives you somewhere comfortable to return to, while the food experience anchors a full day. I would leave other time flexible so you can explore at the pace you enjoy, with the source details shown alongside each option.';const r=await decideTravelTurn({messages:[msg('Please explain your reasoning and give me a detailed recap of the approach.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',reply:detail})});assert.equal(r.reply,detail);assert.ok(r.reply.split(/\s+/).length>25,'requested detailed answers are not truncated');
+});
+
+test('speech references can retain canonical protected identities without adding transcription variants',async()=>{
+ for(const [canonical,heard]of [['Alfama food tour','Alphema food tour'],['Old Town artisan walk','Oldtone artisan walk']]){
+  const current={...brief,interests:[canonical],pinnedInterests:[canonical],preferences:['quiet room']};const selected=offers.filter(o=>o.id!=='cheapest-hotel').map(o=>({...o,...(o.kind==='activity'?{title:canonical}:{})}));const lines=selected.map(o=>plannerLine(current,o.kind,o)),plan={complete:true,lines,subtotal:1000,currency:'EUR',remaining:800};let sent;
+  const result=await decideTravelTurn({messages:[msg('Keep the '+heard+' and all selected products, dates and rooms unchanged.')],savedState:{brief:current,plan,notes:['Quiet room']},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async m=>{sent=m;return {provider:'offline',content:JSON.stringify({decision:{action:'answer',keepCurrentSelection:true,reply:'I will keep your existing choices unchanged.'}})};}});
+  assert.match(sent[0].content,/phonetic restatement/);assert.match(sent[0].content,/do not add the transcription variant/);assert.match(sent[0].content,/ask one natural clarification/);assert.ok(sent[1].content.includes(canonical));assert.ok(sent.at(-1).content.includes(heard));assert.deepEqual(Array.from(result.brief.interests),[canonical]);assert.deepEqual(Array.from(result.brief.pinnedInterests),[canonical]);assert.deepEqual(Array.from(result.notes),['Quiet room']);assert.deepEqual(Array.from(result.keepOfferIds),selected.map(o=>o.id));
+ }
+});
+test('speech-reference guidance still allows genuine new interests and natural clarification without deterministic replacement',async()=>{
+ const request='Please add a pottery workshop.';const added=await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',briefPatch:{interests:{value:['food tour','pottery workshop'],evidence:0}},reply:'I will include that interest in the planning.'})});assert.ok(added.brief.interests.includes('pottery workshop'));
+ const question='Do you mean the existing walk, or a different experience?';const clarified=await decideTravelTurn({messages:[msg('Keep that other walk.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({action:'ask',reply:question})});assert.equal(clarified.reply,question);assert.deepEqual(Array.from(clarified.brief.interests),brief.interests);
+});
+
+test('an evidenced new protected experience remains a genuine change despite complete-selection retention',async()=>{
+ const seed=compactRetentionFixture({}),request='Keep the pottery class too.';const changed=await decideTravelTurn({...seed,messages:[msg(request)],runModel:async()=>({provider:'offline',content:JSON.stringify({decision:{action:'answer',keepCurrentSelection:true,briefPatch:{interests:{value:['food tour','pottery class'],evidence:0},pinnedInterests:{value:['pottery class'],evidence:0}},reply:'I understand that additional priority.'}})})});assert.ok(changed.brief.interests.includes('pottery class'));assert.ok(changed.brief.pinnedInterests.includes('pottery class'));
 });

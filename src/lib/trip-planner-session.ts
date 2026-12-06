@@ -7,7 +7,7 @@ import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,boundSourceTraces,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
 import {validateAIPlanSelection,retainAISelectedPlan,type AISelectedPlan} from './ai-plan-selection';
-import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory} from './travel-ai-agent';
+import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory,type ProfileTail} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
 import type {PlannerBrief,PlannerOffer} from './trip-planner-types';
@@ -16,7 +16,7 @@ import type {TravelTeamUpdate} from './travel-team-types';
 
 export interface PlannerView {
  brief:PlannerBrief;plan:TripPlan|null;pricesReadAt:number|null;reused:boolean;preferences:string[];elapsedMs:number;
- researchPending?:boolean;sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
+ preferenceReviewPending?:boolean;researchPending?:boolean;sourcedOptions?:PlannerLine[];canResumeItinerary?:boolean;notes?:string[];ai?:{status:'ready';provider:string;action:'ask'|'search'|'revise'|'answer';modelCallMs:number;decisionReason:string};
 }
 export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[];findings:import('./travel-team-types').SpecialistFinding[];at:number};delegatedDecision?:TravelDecision;briefUpdatedAt?:number;sharedMemoryVersion?:string;sourceTrace?:SourceTrace[];priceContract?:string;token:string;key:string;offers:PlannerOffer[];view:PlannerView;at:number;previousPlan?:TripPlan|null;previousBrief?:PlannerBrief;pendingOperation?:{userText:string;budgetBefore:number|null;currencyBefore?:string|null;budgetAfter:number|null;recommendation?:Pick<TravelDecision,'action'|'keepOfferIds'>}}
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
@@ -72,7 +72,7 @@ export async function mapSourceSlots<T,R>(items:readonly T[],signal:AbortSignal,
  return results;
 }
 export async function plannerTurn(input:{
- userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;
+ consultationFirst?:boolean;onConsultation?:(reply:string)=>Promise<boolean>;userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;incrementalDecision?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
  advisorNotes?:string[];assistantPersona?:'Busola'|'Cammy Busola Travel Agent';channelPurpose?:string;acceptedPreferences?:PreferenceSet|null;sharedMemory?:AITravelMemory|null;sharedMemoryUpdatedAt?:number;sharedMemoryVersion?:string;turnAt?:number;onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
  /** Staging-only: background specialist collaboration. Enabled only when
@@ -119,16 +119,28 @@ export async function plannerTurn(input:{
     reason:'Use your explicit route and a proposed split of nights.',provider:'',modelCallMs:0};
  }
  let decisionFeedback:string|undefined;
- let intakeElapsedMs=0;
+ let profileTail:ProfileTail|undefined;
+ let intakeElapsedMs=0,consultationDelivered=false;
  let decisionMemory:AITravelMemory|null=old?{researchInProgress:Boolean(old.delegatedDecision&&old.view.researchPending),brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory?{...input.sharedMemory,researchInProgress:false}:null;
- if(input.advisorNotes?.length){decisionMemory=decisionMemory?{...decisionMemory,notes:[...input.advisorNotes,...(decisionMemory.notes??[])]}:{brief:emptyAITravelBrief(),notes:input.advisorNotes};}
+ // Existing profile summaries and ephemeral research-team state guide this
+ // decision, but are not newly learned trip notes. Keeping these separate
+ // prevents a sparse no-change answer from persisting runtime data repeatedly.
+ // Both existing intake attempts share the foreground's original ceiling.
+ const intakeSignal=decision?input.signal:AbortSignal.any([input.signal,AbortSignal.timeout(31000)]);
+ try {
  for(let attempt=0;!decision&&attempt<2;attempt++){
   const attemptStart=performance.now();
+  let attemptedTail:ProfileTail|undefined;
   try {
-   const candidate=await decideTravelTurn({messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,signal:input.signal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true});
+   const candidate=await decideTravelTurn({requestId:input.requestId,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{const delivered=await input.onConsultation!(reply);consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:input.advisorNotes,signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
+   attemptedTail=candidate.profileTail;
    if(candidate.researchAllowed!==false&&(old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||candidate.brief.currency!==old.view.brief.currency||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action)){await candidate.reportQuality?.(false,'model_evidence_invalid');throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');}
-   await candidate.reportQuality?.(true);decision=candidate;break;
+   await candidate.reportQuality?.(true);
+   // Promises are transient transport work, never durable planner memory.
+   const {profileTail:tail,...durableDecision}=candidate;profileTail=tail;decision=durableDecision;break;
   } catch(error){
+   if(attemptedTail){attemptedTail.cancel?.();await attemptedTail;}
+   intakeSignal.throwIfAborted();
    if(!(error instanceof TravelAIError))throw error;
    if(error.validatedMemory){
     const retained=error.validatedMemory,preferences=planningPreferences(retained.brief,input.acceptedPreferences),key=sourceKey(retained.brief,preferences);
@@ -138,10 +150,16 @@ export async function plannerTurn(input:{
     decisionMemory={...retained,pendingOperation:correctionOperation,plan:sameSources?(old?.view.plan??old?.previousPlan):null,pricesReadAt:sameSources?old?.view.pricesReadAt:null};
     // Only already validated traveler facts survive a rejected action. Prices
     // remain the matching local cache; no new quote or action is manufactured.
-    input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers:sameSources?old!.offers:[],at:Date.now(),previousPlan:decisionMemory.plan,pendingOperation:correctionOperation,sourceTrace:sameSources?old?.sourceTrace:undefined,
+    const unchangedBrief=Boolean(old?.view.plan&&JSON.stringify(retained.brief)===JSON.stringify(old.view.brief));
+    // Rejecting reply wording must not erase a valid unchanged itinerary.
+    // Changed traveler facts still use the invalidated-plan checkpoint below.
+    if(unchangedBrief&&old)input.onCheckpoint?.({...old,briefUpdatedAt,sharedMemoryVersion,
+     view:{...old.view,notes:retained.notes,preferences,elapsedMs:Math.round(performance.now()-start)}});
+    else input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers:sameSources?old!.offers:[],at:Date.now(),previousPlan:decisionMemory.plan,pendingOperation:correctionOperation,sourceTrace:sameSources?old?.sourceTrace:undefined,
      view:{brief:retained.brief,notes:retained.notes,preferences,plan:null,pricesReadAt:decisionMemory.pricesReadAt??null,reused:sameSources,canResumeItinerary:false,sourcedOptions:sameSources?old!.view.sourcedOptions:[],elapsedMs:Math.round(performance.now()-start)}});
    }
-   if(attempt===1)throw error;
+   if(attempt===1||consultationDelivered)throw error;
+   if(error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_stream_retryable'&&error.diagnostic?.kind==='http'&&error.diagnostic?.status===503){console.info(JSON.stringify({event:'busola_intake_transient_retry',requestId:input.requestId,attempt:attempt+1,status:503}));continue;}
    console.warn(JSON.stringify({event:'busola_intake_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
    const rejectedResponse=error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_shape';
    if(error.code==='model_unavailable'&&!rejectedResponse)throw error;
@@ -149,11 +167,18 @@ export async function plannerTurn(input:{
   } finally { intakeElapsedMs+=performance.now()-attemptStart; }
  }
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');
- const brief=decision.brief,preferences=planningPreferences(brief,input.acceptedPreferences),key=sourceKey(brief,preferences);
+ const brief=decision.brief,preferences=planningPreferences(brief,input.acceptedPreferences);
+ let key=sourceKey(brief,preferences);
  let offers:PlannerOffer[]=old?.offers??[],plan:TripPlan|null=old?.view.plan??null;
  let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:SourceTrace[]|null=null,sourceMs=0,modelCallMs=Math.round(intakeElapsedMs);
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
+ const passive=decision.action==='ask'||decision.action==='answer';
+ const preferenceReviewPending=Boolean(sameScope&&old?.view.plan&&old.key!==key&&passive);
+ // Learning preferences is not an instruction to discard an accepted itinerary.
+ // Keep its original evidence key: a later explicit replan still must review
+ // changed requirements rather than treating old quotes as newly matched.
+ if(preferenceReviewPending)key=old!.key;
  if(!sameScope||old?.key!==key){plan=null;offers=[];pricesReadAt=null;reused=false;}
  // Retain the same priced selection while the AI replans, but project the
  // current constraint immediately. Never mutate the previously saved snapshot.
@@ -176,12 +201,13 @@ export async function plannerTurn(input:{
  let teamAssessment=old?.teamAssessment;
  const checkpoint=()=>input.onCheckpoint?.({teamAssessment,delegatedDecision:input.resumeResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers,at:Date.now(),previousPlan,previousBrief,pendingOperation,sourceTrace:boundSourceTraces(traces??old?.sourceTrace??[]),view:{brief,plan:null,pricesReadAt,reused,preferences,canResumeItinerary:!!pendingOperation?.recommendation,sourcedOptions:availablePrices(),notes:decision!.notes,elapsedMs:Math.round(performance.now()-start)}});
  checkpoint();
- let reply=decision.reply,provider=decision.provider;
+ let reply=decision.reply,provider=decision.provider,retainedSelection=false;
  let status:OrchestratorResponse['searchStatus']=decision.action==='ask'?'needs_details':'not_run';
  const delegated=Boolean(input.deferResearch&&(decision.action==='search'||decision.action==='revise'));
  if(!delegated&&(decision.action==='search'||decision.action==='revise')){
+  const protectedSources=(slot?:ReturnType<typeof sourceSlots>[number])=>previousPlan?.lines.flatMap(line=>line.offer&&decision!.keepOfferIds.includes(line.offer.id)&&(!slot||line.sourceSlot===slot.id)?[{title:line.offer.title,url:line.offer.url,kind:line.offer.kind}]:[])??[];
   const cached=resume||(sameScope&&(decision.action==='revise'||input.resumeResearch===true)&&old?.key===key&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime);
-  const missingSlots=cached&&!resume&&!input.reuseSourcedEvidenceOnly?sourceSlots(brief).filter(slot=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
+  const missingSlots=cached?sourceSlots(brief).filter(slot=>protectedSources(slot).some(product=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.url===product.url&&offer.title===product.title&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null))||!resume&&!input.reuseSourcedEvidenceOnly&&!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
   if(!cached||missingSlots.length){
    input.onProgress?.('searching_sources');
    const before=performance.now();
@@ -190,7 +216,7 @@ export async function plannerTurn(input:{
    offers=[...retainedOffers];
    if(!cached)pricesReadAt=null;
    traces=(old?.sourceTrace??[]).filter(t=>retainedOffers.some(o=>'sourceSlot' in t&&o.sourceSlot===t.sourceSlot));
-   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void,phase?:'coverage'|'refinement')=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot},{signal,currency:b.currency??undefined,forceRefresh:decision.action==='search',onPartial,phase,workId:input.requestId});
+   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void,phase?:'coverage'|'refinement')=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot,protectedProducts:protectedSources(slot)},{signal,currency:b.currency??undefined,forceRefresh:decision!.action==='search',onPartial,phase,workId:input.requestId});
    if(slots.length){
     const sourcing=AbortSignal.any([input.signal,AbortSignal.timeout(110000)]);
     type Slot=ReturnType<typeof sourceSlots>[number];
@@ -204,7 +230,7 @@ export async function plannerTurn(input:{
      let result:Collected;
      try {
       const report=await read(slotBrief(brief,slot),signal,slot,report=>{partial=report;},phase);
-      result={offers:toPlannerOffers(report).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
+      result={offers:toPlannerOffers(report).sort((a,b)=>Number(protectedSources(slot).some(p=>p.url===b.url&&p.title===b.title))-Number(protectedSources(slot).some(p=>p.url===a.url&&p.title===a.title))).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})),traces:report.traces.map(t=>({...t,sourceSlot:slot.id}))};
      }catch(error){
       input.signal.throwIfAborted();
       result={offers:partial?toPlannerOffers(partial).slice(0,4).map(o=>({...o,id:`${slot.id}:${o.id}`,sourceSlot:slot.id})):prior?.offers??[],traces:[...(partial?.traces??prior?.traces??[]).map(t=>({...t,sourceSlot:slot.id})),{kind:slot.kind,sourceSlot:slot.id,phase:'read',elapsedMs:Math.round(performance.now()-before),outcome:sourcing.aborted?'Sourcing deadline reached':signal.aborted?`${phase} turn reached its budget; findings retained`:'Public source unavailable'}]};
@@ -233,6 +259,7 @@ export async function plannerTurn(input:{
   }
   input.onProgress?.('building_itinerary');
   let feedback:unknown=null,selected:AISelectedPlan|null=(!resume&&cached&&old&&previousBrief) ? retainAISelectedPlan({previousBrief,brief,previousPlan:previousPlan??null,offers,keepOfferIds:decision.keepOfferIds,reply:decision.reply,reason:decision.reason,pricesReadAt,now:Date.now(),priceLifetime}) : null;
+  retainedSelection=Boolean(selected);
   if(selected)console.info(JSON.stringify({event:'busola_ai_plan_retained',requestId:input.requestId,selectedCount:selected.lines.length}));
   // Staging-only: real four-role specialist collaboration. A cached budget-only
   // replan that retains its prior AI selection never needs the team again, and
@@ -335,10 +362,11 @@ export async function plannerTurn(input:{
   if(plan.optionalUpgrade){plan.optionalUpgrade.text=renderTravelReply(plan.optionalUpgrade.text,plan,brief,operationBudgetBefore,operationCurrencyBefore);plan.optionalUpgrade.benefit=renderTravelReply(plan.optionalUpgrade.benefit,plan,brief,operationBudgetBefore,operationCurrencyBefore);}
  }
  const elapsedMs=Math.round(performance.now()-start);
- const view:PlannerView={researchPending:decision.researchAllowed===false?false:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore,operationCurrencyBefore)}};
+ const view:PlannerView={preferenceReviewPending,researchPending:decision.researchAllowed===false?false:delegated||Boolean(input.deferResearch&&old?.delegatedDecision),brief,plan,pricesReadAt,reused,preferences,sourcedOptions:availablePrices(),notes:decision.notes,elapsedMs,ai:{status:'ready',provider,action:decision.action,modelCallMs,decisionReason:renderTravelReply(decision.reason,plan,brief,operationBudgetBefore,operationCurrencyBefore)}};
  const categoryFor={flight:'flight',stay:'hotel',transfer:'transfer',activity:'activity'} as const;
  const activeAgents=decision.action==='search'||decision.action==='revise'?(Object.keys(categoryFor) as (keyof typeof categoryFor)[]).filter(k=>offers.some(o=>o.kind===k)).map(k=>({category:categoryFor[k],label:({flight:'Flights',stay:'Hotels',transfer:'Airport transport',activity:'Experiences'})[k]+' · public sources',mode:'live' as const,elapsedMs:sourceMs,resultCount:offers.filter(o=>o.kind===k&&o.amount!==null).length})):[];
  // Legacy intent is display metadata only; it never controls this conversation.
- const response:OrchestratorResponse={requestId:input.requestId,intent:parseIntentFromMessages(messages),turnPurpose:decision.action==='ask'?'clarification':status==='not_run'?'help':'search',searchStatus:status,activeAgents,options:[],byCategory:{},reply,spokenReply:reply,clarifyingQuestions:decision.action==='ask'?[reply]:[],trip:null,memoryUsed:decision.notes,dataModeSummary:{live:offers.length,mock:0},timing:{totalMs:elapsedMs,phases:{publicSourcesMs:sourceMs,modelMs:modelCallMs}},sandbox:true,transactions:'disabled',planner:view};
- return {profileFacts:decision.profileFacts??[],response,state:{teamAssessment,delegatedDecision:decision.researchAllowed===false?undefined:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:boundSourceTraces(traces??old?.sourceTrace??[]),briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:!view.researchPending&&plan?null:previousPlan,previousBrief:!view.researchPending&&plan?undefined:previousBrief,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces:traces??old?.sourceTrace??null};
+ const response:OrchestratorResponse={...(input.resumeResearch&&retainedSelection?{researchPresentation:'silent_update' as const}:{}),requestId:input.requestId,intent:parseIntentFromMessages(messages),turnPurpose:decision.action==='ask'?'clarification':status==='not_run'?'help':'search',searchStatus:status,activeAgents,options:[],byCategory:{},reply,spokenReply:reply,clarifyingQuestions:decision.action==='ask'?[reply]:[],trip:null,memoryUsed:decision.notes,dataModeSummary:{live:offers.length,mock:0},timing:{totalMs:elapsedMs,phases:{publicSourcesMs:sourceMs,modelMs:modelCallMs}},sandbox:true,transactions:'disabled',planner:view};
+ return {profileTail,profileFacts:decision.profileFacts??[],response,state:{teamAssessment,delegatedDecision:decision.researchAllowed===false?undefined:delegated?{...decision,reportQuality:undefined}:input.deferResearch?old?.delegatedDecision:undefined,priceContract:SOURCE_CONTRACT,sourceTrace:boundSourceTraces(traces??old?.sourceTrace??[]),briefUpdatedAt,sharedMemoryVersion,key,offers,view,at:Date.now(),previousPlan:!view.researchPending&&plan?null:previousPlan,previousBrief:!view.researchPending&&plan?undefined:previousBrief,pendingOperation:!delegated&&plan&&['search','revise'].includes(decision.action)?undefined:pendingOperation},traces:traces??old?.sourceTrace??null};
+ }catch(error){if(profileTail){profileTail.cancel?.();await profileTail;}throw error;}
 }

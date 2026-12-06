@@ -42,7 +42,8 @@ export async function POST(request:Request){
     cacheAdvisorResearch(result.state);
     const current=context.resume();
     if(current?.conversationToken!==snapshot.conversationToken)return json({superseded:true,sourcesRetained:true},409);
-    const token=context.appendFinding({expectedToken:snapshot.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},signal);
+    if(context.hasActiveTurn())return json({superseded:true,sourcesRetained:true,canResumeResearch:true},409);
+    const token=result.response.researchPresentation==='silent_update'?snapshot.conversationToken:context.appendFinding({expectedToken:snapshot.conversationToken,generation,reply:result.response.reply,searchStatus:result.response.searchStatus??'results',options:result.response.options,intent:result.response.intent},signal);
     if(!token)return json({superseded:true,sourcesRetained:true,canResumeResearch:true},409);
     savePlannerState(input.tripId,token,result.state);
     return json({...result.response,conversationToken:token,researchResult:true,researchStatus:'completed',priceTrace:result.traces});

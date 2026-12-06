@@ -251,3 +251,19 @@ test('own primary verified product survives cheaper related recommendation cards
  const bounded=prioritizeSourceCandidates([...related,base]).slice(0,8);assert.equal(bounded[0].title,base.title);assert.equal(bounded.length,8);assert.equal(bounded.filter(row=>row.title.startsWith('Different related')).length,7);
  const report={components:{flight:[],stay:[],transfer:[],activity:[...related,base]},traces:[],elapsedMs:1,cached:false};const sessionBounded=toPlannerOffers(report).slice(0,4);assert.equal(sessionBounded[0].title,base.title);assert.equal(sessionBounded.length,4);assert.ok(sessionBounded.slice(1).every(row=>row.semanticProof.productUrl!==row.semanticProof.sourceUrl));
 });
+
+test('protected exact source is reread before generic discovery and enters fresh proof batch',async()=>{
+ const exact={url:'https://metro.example.org/lyon-airport',title:'Lyon Airport Metro'},other={url:'https://bus.example.org/lyon-airport',title:'Lyon Airport Bus'};const reads=[],batches=[];
+ const fresh=page(exact.title,'# Lyon Airport Metro\nAdult single ticket EUR 7 per person',exact.url);fresh.observedAt='2026-12-06T00:40:00Z';
+ const deps={search:async()=>({ok:true,results:[other]}),read:async url=>{reads.push(url);return {ok:true,page:url===exact.url?fresh:page(other.title,'# Lyon Airport Bus\nAdult single ticket EUR 5 per person',other.url)};},browser:async()=>({ok:false,code:'unused'}),fx:async()=>null,semantic:async batch=>{batches.push(batch);return semanticFixture(batch,[{url:exact.url,kind:'transfer',amount:7,currency:'EUR',basis:'transfer_oneway_per_person'}]);}};
+ const out=await sourceTripComponents({...trip,categories:['transfer'],protectedProducts:[{...exact,kind:'transfer'}]}, {},deps);assert.equal(reads[0],exact.url);assert.ok(batches.some(b=>b.pages.some(p=>p.page.url===exact.url)));const kept=out.components.transfer.find(x=>x.url===exact.url&&x.unitPrice!==null);assert.equal(kept.unitPrice,7);assert.equal(kept.observedAt,fresh.observedAt);
+});
+test('unavailable protected page never inherits an old price or proof',async()=>{
+ const url='https://metro.example.org/unavailable';const deps={search:async()=>({ok:false,code:'web_unavailable'}),read:async()=>({ok:false,code:'web_unavailable'}),browser:async()=>({ok:false,code:'unused'}),fx:async()=>null};const out=await sourceTripComponents({...trip,categories:['transfer'],protectedProducts:[{url,title:'Lyon Airport Metro',kind:'transfer'}]}, {},deps);assert.equal(out.components.transfer.some(x=>x.url===url&&x.unitPrice!==null),false);assert.ok(out.traces.some(x=>x.url===url&&/protected/i.test(x.outcome)));
+});
+
+test('fresh protected product survives the eight-option source cap ahead of cheaper alternatives',async()=>{
+ const exact={url:'https://operator.example.org/protected',title:'Lyon Airport Metro'},other={url:'https://other.example.org/options',title:'Airport alternatives'};
+ const deps={search:async()=>({ok:true,results:[other]}),read:async url=>({ok:true,page:page(url===exact.url?exact.title:other.title,'# Lyon Airport Metro\nAdult single ticket EUR 70 per person',url)}),browser:async()=>({ok:false,code:'unused'}),fx:async()=>null,semantic:async batch=>{const [own]=semanticFixture(batch,[{url:exact.url,kind:'transfer',amount:70,currency:'EUR',basis:'transfer_oneway_per_person'}]);return [...Array.from({length:10},(_,n)=>({...structuredClone(own),title:'Cheaper alternative '+n,url:'https://alternative.example.org/'+n,unitPrice:n+1,estimatedTotal:(n+1)*2})),own];}};
+ const report=await sourceTripComponents({...trip,categories:['transfer'],protectedProducts:[{...exact,kind:'transfer'}]}, {},deps);const own=report.components.transfer.find(x=>x.url===exact.url&&x.unitPrice===70);assert.ok(own);assert.equal(report.components.transfer.length,8);
+});

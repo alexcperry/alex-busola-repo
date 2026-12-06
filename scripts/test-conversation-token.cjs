@@ -11,7 +11,7 @@ const root = path.resolve(__dirname, '..');
 const saved = { preview: process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW, voice: process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE };
 process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW = '1';
 process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE = '1';
-let conversation, voice, requests;
+let conversation, voice, requests, acceptedServer, serverTokens, journalState, voiceJournal;
 const file = path.join(root, 'src/app/page.tsx');
 // An explicit frozen preimage can run the identical regression suite without changing source.
 const source = fs.readFileSync(process.env.CONVERSATION_TOKEN_SOURCE || file, 'utf8');
@@ -33,7 +33,7 @@ const Page = compiled.exports.default;
 const cacheModules = new Map();
 function loadCacheModule(name) {
   if (name === 'node:crypto') return require(name);
-  assert.ok(['./conversation-context', './contract', './price-display'].includes(name), `Unexpected cache dependency ${name}`);
+  assert.ok(['./conversation-context', './voice-turn-journal', './contract', './price-display'].includes(name), `Unexpected cache dependency ${name}`);
   if (cacheModules.has(name)) return cacheModules.get(name);
   const cacheFile = path.join(root, 'src/lib', `${name.slice(2)}.ts`);
   const loaded = new Module(cacheFile); loaded.filename = cacheFile; loaded.require = loadCacheModule;
@@ -42,26 +42,47 @@ function loadCacheModule(name) {
   return loaded.exports;
 }
 const { createConversationContextStore } = loadCacheModule('./conversation-context');
+const { createVoiceTurnJournal } = loadCacheModule('./voice-turn-journal');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const payload = (reply, token) => ({ reply, spokenReply: reply, options: [], byCategory: {}, memoryUsed: [], clarifyingQuestions: [], activeAgents: [], timing: { totalMs: 1, phases: {} }, intent: { destination: '', origin: '', travelerCount: 1, categories: [], missing: [], confidence: 0 }, dataModeSummary: { live: 0, mock: 0 }, trip: null, ...(token === undefined ? {} : { conversationToken: token }) });
-const response = (data, status = 200) => ({ ok: status === 200, status, statusText: 'Fixture response', headers:new Headers(), text: async () => JSON.stringify(data) });
+const response = (data, status = 200) => ({ fixtureData:data,ok: status === 200, status, statusText: 'Fixture response', headers:new Headers(), text: async () => JSON.stringify(data) });
 globalThis.fetch = (url, init = {}) => {
   if (!init.method && url === '/api/trip') return Promise.resolve(response(null));
   if (!init.method && url === '/api/memory') return Promise.resolve(response({pendingConsent:[],memoryEnabled:false}));
   if (String(url).startsWith('/api/chat') && !init.method) return Promise.resolve(response(null));
-  if (String(url).startsWith('/api/chat') && init.method === 'DELETE') return Promise.resolve(response({cleared:true}));
+  if (String(url).startsWith('/api/chat') && init.method === 'DELETE') { voiceJournal.clear();acceptedServer=null;serverTokens.clear();return Promise.resolve(response({cleared:true})); }
+  if (url === '/api/voice/turn' && init.method === 'POST') return Promise.resolve().then(()=>response(voiceJournal.accept(JSON.parse(init.body))));
   assert.equal(url, '/api/chat', 'Only the stubbed chat transport is allowed');
-  const pending = deferred(); requests.push({ ...pending, init, body: JSON.parse(init.body) }); return pending.promise;
+  const pending = deferred(),body=JSON.parse(init.body);
+  const voiceWork=body.voiceTurn?voiceJournal.begin(body.voiceTurn,body.messages.filter(row=>row.role==='user').map(row=>row.content),init.signal):undefined;
+  requests.push({ ...pending, init, body,voiceWork }); return pending.promise;
 };
 async function mount() {
   requests = [];
+  acceptedServer=null;serverTokens=new Map();journalState=null;
+  voiceJournal=createVoiceTurnJournal({scopeKey:'token-test-'+crypto.randomUUID(),conversation:{resume:token=>token?serverTokens.get(token)??null:acceptedServer,captureGeneration:()=> 'token-test-generation'},persistence:{get:()=>journalState,set:value=>{journalState=structuredClone(value);},remove:()=>{journalState=null;}}});
   const element = document.createElement('div'); document.body.appendChild(element); const renderer = createRoot(element);
   await act(async () => renderer.render(React.createElement(Page)));
   return async () => { await act(async () => renderer.unmount()); element.remove(); };
 }
 async function typed(text) { await act(async () => conversation.onInputChange(text)); await act(async () => conversation.onSubmit()); return requests.at(-1); }
 async function voiceTurn(text) { let result; await act(async () => { result = voice.onVoiceTurn(text).catch(error => error); }); return { request: requests.at(-1), result }; }
-async function settle(request, value, reject = false) { await act(async () => { reject ? request.reject(value) : request.resolve(value); await Promise.resolve(); }); }
+function recordAcceptedResponse(request,value) {
+  const data=value?.fixtureData;
+  if(!request.body||request.init.signal?.aborted||!value?.ok||typeof data?.reply!=='string')return;
+  request.voiceWork?.assertBasis();
+  const token=typeof data.conversationToken==='string'&&data.conversationToken?data.conversationToken:undefined;
+  const userTexts=request.body.messages.filter(row=>row.role==='user').map(row=>row.content);
+  const prior=serverTokens.get(request.body.conversationToken);
+  const messages=[...(prior?.messages??userTexts.slice(0,-1).map(content=>({role:'user',content}))),{role:'user',content:userTexts.at(-1)},{role:'assistant',content:data.reply}];
+  acceptedServer=token?{conversationToken:token,acceptedMessages:userTexts.map(content=>({role:'user',content})),messages}:null;
+  if(token){serverTokens.set(token,acceptedServer);request.voiceWork?.applied(token);}
+}
+async function settle(request, value, reject = false) { await act(async () => {
+  if(!reject)recordAcceptedResponse(request,value);
+  request.voiceWork?.close();
+  reject ? request.reject(value) : request.resolve(value); await Promise.resolve();
+}); }
 async function adopted(token = 'accepted-a') { const request = await typed('Find hotels in Lisbon'); await settle(request, response(payload('Lisbon options', token))); return request; }
 function tokenIs(request, token) { assert.equal(request.body.conversationToken, token); if (token === undefined) assert.equal(Object.hasOwn(request.body, 'conversationToken'), false, 'No token field should be sent for a fresh conversation'); }
 const userTexts = request => request.body.messages.filter(row => row.role === 'user').map(row => row.content);
@@ -158,15 +179,15 @@ for (const cancel of ['Stop', 'supersede']) test(`actual cache accepts the follo
     const context = contextFor(store, fresh);
     assert.ok(context, 'The real store must recognize the accepted prefix, not the abandoned visible turn');
     assert.deepEqual(context.exchanges, [{ user: 'Find hotels in Lisbon', assistant: 'Accepted Lisbon options' }]);
-    assert.deepEqual(userTexts(fresh), ['Find hotels in Lisbon', 'Tell me about the second one']);
-    assert.ok(conversation.messages.some(row => row.content === 'Abandoned request'), 'Visible user work is preserved');
+    assert.deepEqual(userTexts(fresh), ['Find hotels in Lisbon', 'Abandoned request Tell me about the second one'],'new typing retains uncommitted spoken words as the current user turn without changing the accepted prefix');
+    assert.ok(conversation.messages.some(row => row.content.includes('Abandoned request')), 'Visible user work is preserved');
     await cachedReply(store, fresh, 'Accepted second option details');
     // A hostile transport can still deliver a valid separately cached old branch.
     await cachedReply(store, old.request, 'Obsolete branch answer'); await old.result;
     const next = await typed('Keep that one'); const adoptedContext = contextFor(store, next);
     assert.ok(adoptedContext, 'The fresh branch token and prefix must advance together');
     assert.deepEqual(adoptedContext.exchanges.map(row => row.assistant), ['Accepted Lisbon options', 'Accepted second option details']);
-    assert.deepEqual(userTexts(next), ['Find hotels in Lisbon', 'Tell me about the second one', 'Keep that one']);
+    assert.deepEqual(userTexts(next), ['Find hotels in Lisbon', 'Abandoned request Tell me about the second one', 'Keep that one']);
     assert.equal(conversation.messages.some(row => row.content === 'Obsolete branch answer'), false);
     await cachedReply(store, next, 'Accepted selection');
   } finally { await close(); }

@@ -14,6 +14,7 @@ import type { PlannerBasis, PlannerKind, PlannerOffer, PlannerSemanticProof } fr
 
 export interface TripSourceInput {
   origin: string; destination: string; startDate: string; endDate: string; travelers: number; slot?:SourceSlot;
+  protectedProducts?:{title:string;url:string;kind:PlannerKind}[];
   adults?: number; children?: number; rooms?: number; currency?: string; interests?: string[]; pinnedInterests?: string[]; preferences?: string[]; categories?: PlannerKind[];
 }
 export interface TripSourceOption {
@@ -414,7 +415,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const publishPartial=()=>options.onPartial?.(structuredClone({components,traces,elapsedMs:Math.round(performance.now()-began),cached:false}));
   if(((!input.categories?.length||input.categories.includes('flight'))&&!input.origin?.trim())||!input.destination?.trim()||!dateOK(input.startDate)||!dateOK(input.endDate)||nights(input)<(input.slot?0:1)||nights(input)>365||!Number.isInteger(input.travelers)||input.travelers<1||input.travelers>60)throw new Error('Trip sourcing requires a route, valid stay dates, and traveler count.');
   const i={...input,origin:safe(input.origin??''),destination:safe(input.destination),currency:cur(options.currency??input.currency)};
-  const key=createHash('sha256').update(JSON.stringify([i.origin,i.destination,i.startDate,i.endDate,i.travelers,i.children??0,i.rooms??1,i.currency,interest(i),categories.map(k=>lookupHints(i,k)),(i.preferences??[]).map(value=>value.trim().toLowerCase()).sort(),i.categories?.slice().sort(),i.slot])).digest('hex');
+  const key=createHash('sha256').update(JSON.stringify([i.origin,i.destination,i.startDate,i.endDate,i.travelers,i.children??0,i.rooms??1,i.currency,interest(i),categories.map(k=>lookupHints(i,k)),(i.preferences??[]).map(value=>value.trim().toLowerCase()).sort(),i.categories?.slice().sort(),i.slot,i.protectedProducts])).digest('hex');
   const previous=deps===transport?reportCache.get(key):null;
   if(options.signal?.aborted)throw options.signal.reason;
   if(!options.forceRefresh&&previous&&Date.now()-previous.at<240_000)return {...previous.report,cached:true,elapsedMs:Math.round(performance.now()-began),traces:[...previous.report.traces,{kind:'flight',phase:'reuse',elapsedMs:0,outcome:'Reused the same route, dates, party, currency and interests within four minutes; original observation timestamps retained.'}]};
@@ -532,6 +533,19 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     }else rows=(await Promise.all(ordered.slice(0,4).map((r,ix)=>recover(read(r,ix===0))))).flat();
     return [...rows,...ranked.slice(0,2).map(discovery)];
   }
+  // Recheck protected identities first. These are URLs/titles only: old price
+  // values, proofs and observation timestamps are never copied into this pass.
+  const protectedProducts=(i.protectedProducts??[]).filter(p=>categories.includes(p.kind)&&publicWebUrl(p.url)&&(!i.categories?.length||i.categories.includes(p.kind))).slice(0,4);
+  if(!reuseDiscovery)for(const product of protectedProducts){
+    if(signal.aborted)break;
+    let page:PublicPage|null=null;const at=performance.now();
+    try{
+      if(deps===transport)page=await directTripPage(product.url,signal);
+      if(!page&&!signal.aborted){const fetched=await withinWebLimit(signal,()=>deps.read(product.url,{signal,timeoutMs:6200}));if(fetched.ok)page=fetched.page;}
+    }catch{options.signal?.throwIfAborted();}
+    if(page){httpCache.set(product.url,Promise.resolve(page));remember(page,{kind:product.kind},100000);}
+    traces.push({kind:product.kind,phase:'read',url:product.url,elapsedMs:Math.round(performance.now()-at),outcome:page?'Re-read protected product page; its fresh price still requires qualification':'Protected product page unavailable; no prior price was reused'});
+  }
   const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
   const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'&&!i.slot?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'economy',reverse:true},{kind:'flight',cabin:'business'}]:[{kind:k}]);
   const tasks=reuseDiscovery?jobs.map(async()=>[] as TripSourceOption[]):jobs.map(async l=>{
@@ -587,7 +601,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   }
   publishPartial();
   const prefersRail=i.slot?.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((i.preferences??[]).join(' '));
-  const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null));
+  const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null)||protectedProducts.some(p=>p.kind===kind&&!components[kind].some(row=>row.url===p.url&&row.semanticProof&&row.estimatedTotal!==null)));
   const semanticPages=batchPages.map(entry=>({...entry,kinds:entry.kinds.filter(kind=>missingKinds.includes(kind)&&!(kind==='activity'&&activityListings.has(entry.page.url)))})).filter(entry=>entry.kinds.length);
   let interpretation:DiscoveryWork['interpretation']='not_started';
   if(options.phase==='coverage')saveDiscoveryWork(sourceWorkKey,{components,traces,elapsedMs:Math.round(performance.now()-began),cached:false},selected.slice(0,10).map(entry=>({page:entry.page,kinds:[...entry.kinds],lanes:[...entry.lanes],priority:entry.priority})),interpretation,locations);
@@ -650,7 +664,9 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     const candidates=sorted.filter(v=>v.semanticProof||!pricedPages.has(v.url));
     // Keep distinct economy/business alternatives even when one category returns many public rate cards.
     const business=k==='flight'?candidates.filter(v=>v.cabin==='business').slice(0,3):[];
-    components[k]=[...new Set([...candidates.slice(0,8),...business])];
+    const protectedRows=candidates.filter(row=>row.semanticProof&&row.unitPrice!==null&&protectedProducts.some(product=>product.kind===k&&product.url===row.url&&product.title===row.title));
+    components[k]=[...new Set([...protectedRows,...candidates])].slice(0,8);
+    components[k]=[...new Set([...components[k],...business])];
   }
   const report={components,traces,elapsedMs:Math.round(performance.now()-began),cached:false};
   if(options.phase==='coverage')saveDiscoveryWork(sourceWorkKey,report,selected.slice(0,10).map(entry=>({page:entry.page,kinds:[...entry.kinds],lanes:[...entry.lanes],priority:entry.priority})),interpretation,locations);

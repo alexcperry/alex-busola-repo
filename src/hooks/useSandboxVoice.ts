@@ -30,7 +30,7 @@ async function readJsonResponse(response:Response,action:string):Promise<Record<
  }
 }
 
-export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAction,turnId?:string)=>Promise<VoiceTurnResult|undefined>,onGreeting:()=>string,onStop:()=>void,diagnostics=true){
+export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAction,turnId?:string,options?:{signal:AbortSignal;onCommittedReply?:(answer:VoiceTurnResult)=>void;onConsultationReply?:(answer:VoiceTurnResult)=>void})=>Promise<VoiceTurnResult|undefined>,onGreeting:()=>string,onStop:()=>void,diagnostics=true){
  const callbacks=useRef({onTurn,onGreeting,onStop});callbacks.current={onTurn,onGreeting,onStop};
  const [phase,setPhase]=useState<Phase>('off'),[error,setError]=useState(''),[interim,setInterim]=useState(''),[muted,setMuted]=useState(false);
  const [noiseProtection,setNoiseProtection]=useState<'off'|'browser'|'isolated'>('off');
@@ -44,6 +44,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const socket=useRef<WebSocket|null>(null),worklet=useRef<AudioWorkletNode|null>(null),audio=useRef<HTMLAudioElement|null>(null);
  // Reply ownership is independent of the connected microphone/renderer epoch.
  const replyEpoch=useRef(0);
+ const activeBrain=useRef<AbortController|null>(null);
  const startAbort=useRef<AbortController|null>(null),speechAbort=useRef<AbortController|null>(null);
  const endTimer=useRef<ReturnType<typeof setTimeout>>(),turnTimer=useRef<ReturnType<typeof setTimeout>>();
  const queue=useRef<{text:string;action?:UIAction;retry:boolean;turnId:string}[]>([]),processing=useRef(false),fragments=useRef(''),spoken=useRef(''),speakingUntil=useRef(0);
@@ -56,6 +57,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const announcement=useRef<string|null>(null);
  const userSpeaking=useRef(false),interimSpeech=useRef(false);
  const pumpRef=useRef<()=>Promise<void>>(async()=>{});
+ const pumpScheduled=useRef(false);
  const mark=(stage:string,correlation:Correlation={})=>{
   if(!diagnosticFlag.current)return;
   const at=performance.now();events.current=[...events.current.slice(-199),{stage,at,...correlation}];
@@ -67,7 +69,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
 
  const stop=useCallback(async()=>{
   announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;
-  ++epoch.current;++replyEpoch.current;connected.current=false;startAbort.current?.abort();speechAbort.current?.abort();
+  ++epoch.current;++replyEpoch.current;connected.current=false;startAbort.current?.abort();speechAbort.current?.abort();activeBrain.current?.abort();activeBrain.current=null;
   clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;clearTimeout(idleTimer.current);queue.current=[];fragments.current='';fragmentTurn.current='';playbackTurn.current={};processing.current=false;spoken.current='';speakingUntil.current=0;lastSubmitted.current={text:'',at:0};
   const isolated=noiseInput.current;noiseInput.current=null;
   const noiseClose=isolated?.close().catch(()=>setError('Voice is stopped. Connection cleanup is pending; Start again will retry it.'));
@@ -129,7 +131,20 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   const retain=()=>{if(activeTurn){const pending=[activeTurn,...queue.current];queue.current=[];for(const turn of pending)appendPending(queue.current,turn);activeTurn=undefined;}};
   try{while(queue.current.length&&current()){
    const turn=queue.current.shift()!;activeTurn=turn;setPhase('thinking');mark('brain_requested',{turnId:turn.turnId});
-   const answer=await callbacks.current.onTurn(turn.text,turn.retry,turn.action,turn.turnId);
+   const brain=new AbortController();activeBrain.current=brain;
+   let delivered=false,speech:Promise<void>|undefined;
+   const deliver=(answer:VoiceTurnResult,kind:'consultation'|'committed')=>{
+    if(delivered||!current()||brain.signal.aborted)return;
+    delivered=true;if(kind==='committed')activeTurn=undefined;mark(kind==='committed'?'brain_core_committed':'brain_consultation',{...answer.trace,turnId:turn.turnId});
+    speech=(async()=>{
+     while(current()&&(userSpeaking.current||fragments.current))await new Promise<void>(resolve=>setTimeout(resolve,50));
+     if(current()&&!queue.current.length)await speak(answer.text,run,{...answer.trace,turnId:turn.turnId});
+    })();
+    // Observe failures immediately while the tracked tail request finishes.
+    void speech.catch(()=>{});
+   };
+   const answer=await callbacks.current.onTurn(turn.text,turn.retry,turn.action,turn.turnId,{signal:brain.signal,onCommittedReply:answer=>deliver(answer,'committed'),onConsultationReply:answer=>deliver(answer,'consultation')});
+   if(activeBrain.current===brain)activeBrain.current=null;
    if(!current())return;
    const correlation:Correlation=answer?{...answer.trace,...answer.timing}:{turnId:turn.turnId};
    mark(answer?'brain_returned':'brain_failed_or_cancelled',correlation);
@@ -139,7 +154,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    // turn's facts, but do not speak its now-stale question over the traveler.
    while(current()&&(userSpeaking.current||fragments.current))await new Promise<void>(resolve=>setTimeout(resolve,50));
    if(!current())return;
-   if(!queue.current.length)await speak(answer.text,run,correlation);
+   if(delivered){await speech;}else if(!queue.current.length)await speak(answer.text,run,correlation);
   }}catch(e){if(current()){retain();interrupt();setError(e instanceof Error?e.message:'Voice reply failed.');}}
   finally{if(current()){processing.current=false;setPhase('listening');clearTimeout(idleTimer.current);idleTimer.current=setTimeout(()=>{setError('Voice stopped after thirty minutes without a new turn.');void stop();},1800000);}}
  },[speak,interrupt,stop]);
@@ -155,13 +170,17 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   // does not erase a valid finding; newer reconciled announcements can follow.
   announcement.current=null;
   clearTimeout(idleTimer.current);interrupt();
-  // Speech that continues while the AI is thinking must not cancel the turn
-  // that commits its preceding facts. Merge pending fragments, then let the
-  // existing serial pump submit them against the newly accepted history.
+  // The page durably journals each fragment before inference. A continuation
+  // can now supersede obsolete generation without waiting for its reply; the
+  // server receipt decides whether preceding facts already committed.
+  if(activeBrain.current){activeBrain.current.abort();activeBrain.current=null;++replyEpoch.current;processing.current=false;mark('brain_superseded',{turnId});}
   appendPending(queue.current,{text:clean,action,retry,turnId});
-  setInterim('');void pump();
+  setInterim('');
+  // Coalesce words submitted in the same browser turn without adding a timer
+  // or launching then cancelling one inference per queued fragment.
+  if(!pumpScheduled.current){pumpScheduled.current=true;void Promise.resolve().then(()=>{pumpScheduled.current=false;void pumpRef.current();});}
  },[interrupt,pump]);
- const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;++replyEpoch.current;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
+ const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;++replyEpoch.current;activeBrain.current?.abort();activeBrain.current=null;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
 
  const start=useCallback(async()=>{
   await stop();setError('');const run=epoch.current;setPhase('connecting');events.current=[];mark('start_clicked');

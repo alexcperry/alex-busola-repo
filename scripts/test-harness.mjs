@@ -643,3 +643,129 @@ test('gateway timing telemetry is correlated and excludes credentials and conver
  for(const key of ['policyMs','headersMs','bodyMs'])assert.ok(Number.isFinite(event.transportTiming[key])&&event.transportTiming[key]>=0);
  assert.doesNotMatch(logs.join('\n'),/private-traveler-phrase|private-fixture-token|private-answer-phrase/);
 });
+
+test('incremental SSE waits for actual selected identity and rejects conflicting identity before publication',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const make=(model,frames)=>{const r=sandboxSSE(frames);r.headers.set('x-omniroute-model',model);return r;};
+ let snapshots=[];
+ await requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:s=>{snapshots.push(s);return true;},fetcher:async()=>make(SANDBOX_ROUTE,[{choices:[{delta:{content:'{"ok":true}'}}]},sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n'])});
+ assert.ok(snapshots.length>0);assert.ok(snapshots.every(s=>s.model==='fixture-model'&&s.provider==='fixture'));assert.equal(snapshots[0].content,'{"ok":true}');
+ snapshots=[];
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:s=>{snapshots.push(s);return true;},fetcher:async()=>make('other-model',[sseDelta('{"ok":true}'),sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n'])}),e=>sandboxFailureCode(e)==='gateway_json');
+ assert.equal(snapshots.length,0);
+});
+
+test('incremental accepted core forbids a late retrieval call without another inference',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let calls=0,accepted=0;
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:()=>{accepted++;return true;},fetcher:async()=>{calls++;return sandboxSSE([sseDelta('{"ok":true}'),{model:'fixture-model',choices:[{delta:{tool_calls:[{index:0,id:'late',type:'function',function:{name:'headroom_retrieve',arguments:'{}'}}]}}]},'data: [DONE]\n\n']);}}),e=>sandboxFailureCode(e)==='gateway_json');
+ assert.equal(calls,1);assert.equal(accepted,1);
+});
+
+test('incremental accepted core cancellation stops the pending reader without another inference',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE},abort=new AbortController();let calls=0,cancelled=false,accepted=0;
+ const response=new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(sseDelta('{"ok":true}'))+'\n\n'));},cancel(){cancelled=true;}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'fixture','x-omniroute-model':'fixture-model'}});
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],abort.signal,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:()=>{accepted++;abort.abort();return true;},fetcher:async()=>{calls++;return response;}}),e=>sandboxFailureCode(e)==='gateway_unavailable');
+ assert.equal(accepted,1);assert.equal(calls,1);assert.equal(cancelled,true);
+});
+
+test('incremental central attribution permits absent provider only with actual model before held tail',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ let release,seenResolve,seen=new Promise(r=>{seenResolve=r;}),snapshots=[];
+ const response=new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(sseDelta('{"ok":true}'))+'\n\n'));release=()=>{c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(sseDelta(undefined,{finish_reason:'stop'}))+'\n\ndata: [DONE]\n\n'));c.close();};}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-model':'fixture-model'}});
+ const pending=requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:s=>{snapshots.push(s);seenResolve();return true;},fetcher:async()=>response});
+ await seen;assert.equal(snapshots[0].provider,'omniroute');assert.equal(snapshots[0].model,'fixture-model');release();const result=await pending;assert.equal(result.providerReported,false);assert.equal(result.provider,'omniroute');
+ snapshots=[];
+ const noModel=sandboxSSE([{choices:[{delta:{content:'{"ok":true}'}}]},{choices:[{delta:{},finish_reason:'stop'}]},'data: [DONE]\n\n']);noModel.headers.delete('x-omniroute-provider');noModel.headers.delete('x-omniroute-model');
+ const unknown=await requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:s=>{snapshots.push(s);return true;},fetcher:async()=>noModel});assert.equal(snapshots.length,0);assert.equal(unknown.modelReported,false);
+});
+
+test('incremental accepted core cannot be replaced by a late conflicting model identity',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};let calls=0,snapshots=[];
+ const response=sandboxSSE([sseDelta('{"decision":{"reply":"Accepted"}}'),{model:'different-model',choices:[{delta:{content:',"profileFacts":[]}'}}]},'data: [DONE]\n\n']);response.headers.delete('x-omniroute-provider');
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hi'}],undefined,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',onContentSnapshot:s=>{snapshots.push(s);return true;},fetcher:async()=>{calls++;return response;}}),e=>sandboxFailureCode(e)==='gateway_json');assert.equal(calls,1);assert.equal(snapshots.length,1);assert.equal(snapshots[0].model,'fixture-model');
+});
+
+test('consultation-first stays off unless explicitly enabled in the sandbox configuration',()=>{
+ assert.equal(parseConfig(baseEnv).BUSOLA_CONSULTATION_FIRST,undefined);
+ for(const value of ['0','1'])assert.equal(parseConfig(`${baseEnv}\nBUSOLA_CONSULTATION_FIRST=${value}\n`).BUSOLA_CONSULTATION_FIRST,value);
+ for(const value of ['true','false','yes','2','none'])assert.throws(()=>parseConfig(`${baseEnv}\nBUSOLA_CONSULTATION_FIRST=${value}\n`),/Invalid consultation first flag/);
+});
+
+test('interactive reasoning opt-in is a strict default-off sandbox boolean',()=>{
+ assert.equal(parseConfig(baseEnv).BUSOLA_INTERACTIVE_REASONING,undefined);
+ for(const value of ['0','1'])assert.equal(parseConfig(`${baseEnv}\nBUSOLA_INTERACTIVE_REASONING=${value}\n`).BUSOLA_INTERACTIVE_REASONING,value);
+ for(const value of ['true','false','yes','2','none'])assert.throws(()=>parseConfig(`${baseEnv}\nBUSOLA_INTERACTIVE_REASONING=${value}\n`),/Invalid interactive reasoning flag/);
+});
+
+test('interactive reasoning adds only its scoped header for foreground low and preserves the central wire body',async()=>{
+ const base={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ const messages=[{role:'user',content:'Please preserve the trip and lower my budget by EUR250.'}],jsonSchema={type:'object',properties:{reply:{type:'string'}}};
+ const captures=[];
+ for(const taskPurpose of ['foreground','background'])for(const reasoningEffort of ['low','none',undefined])for(const enabled of [undefined,'0','1']){
+  const env={...base,...(enabled===undefined?{}:{BUSOLA_INTERACTIVE_REASONING:enabled})};
+  await requestSandboxLLM(messages,undefined,{env,taskPurpose,reasoningEffort,jsonSchema,maxTokens:1600,authorize:()=> 'fixture-only',fetcher:async(url,options)=>{
+   assert.equal(url,SANDBOX_GATEWAY);const body=JSON.parse(options.body);captures.push({taskPurpose,reasoningEffort,enabled,headers:options.headers,body});
+   assert.equal(options.headers['X-OmniRoute-Claude-Low-Effort'],enabled==='1'&&taskPurpose==='foreground'&&reasoningEffort==='low'?'no-thinking':undefined);
+   assert.equal(options.headers.Authorization,'Bearer fixture-only');assert.equal(options.headers['X-Headroom-Mode'],undefined);assert.equal(options.headers['X-Headroom-Bypass'],undefined);
+   assert.equal(body.model,taskPurpose==='foreground'?FOREGROUND_ROUTE:SANDBOX_ROUTE);assert.equal(body.max_tokens,1600);assert.equal(body.reasoning_effort,reasoningEffort);
+   assert.match(body.metadata.omniroute_quality_contract,/^busola-json-[0-9a-f]{24}$/);
+   for(const key of ['provider','connectionId','modelOverride','thinking','output_config'])assert.equal(Object.hasOwn(body,key),false);
+   return Response.json({model:'selected-model-test',choices:[{finish_reason:'stop',message:{role:'assistant',content:'{"reply":"Budget retained."}'}}]},{headers:{'x-omniroute-provider':'fixture','x-omniroute-model':'selected-model-test'}});
+  }});
+ }
+ for(let i=0;i<captures.length;i+=3){assert.deepEqual(captures[i].body,captures[i+1].body);assert.deepEqual(captures[i].body,captures[i+2].body);}
+});
+
+test('invalid interactive reasoning option fails before authorization or network activity',async()=>{
+ let auth=0,calls=0;const base={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const value of ['',null,true,1,'true','2',{}])await assert.rejects(requestSandboxLLM([{role:'user',content:'Hello'}],undefined,{env:{...base,BUSOLA_INTERACTIVE_REASONING:value},taskPurpose:'foreground',reasoningEffort:'low',authorize:()=>{auth++;return 'fixture-only'},fetcher:async()=>{calls++;throw Error('must not dispatch');}}),e=>sandboxFailureCode(e)==='gateway_config');
+ assert.equal(auth,0);assert.equal(calls,0);
+});
+
+test('scoped interactive reasoning survives Headroom retrieval without leaking onto retrieval or feedback calls',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE,BUSOLA_INTERACTIVE_REASONING:'1'},calls=[];let inference=0;const receipt='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const result=await requestSandboxLLM([{role:'user',content:'Use my saved trip.'}],undefined,{env,taskPurpose:'foreground',reasoningEffort:'low',jsonSchema:{type:'object'},maxTokens:1600,authorize:()=> 'fixture-only',fetcher:async(url,options)=>{
+  const body=JSON.parse(options.body);calls.push({url,body,headers:options.headers});
+  if(url.endsWith('/v1/retrieve/tool_call'))return Response.json({success:true,data:{hash:'1234567890abcdef12345678',original_content:'Real cached evidence.'}});
+  if(url.endsWith('/routing/feedback'))return Response.json({status:'recorded'});
+  inference++;return Response.json({model:FOREGROUND_ROUTE,choices:[inference===1?{finish_reason:'tool_calls',message:{role:'assistant',content:null,tool_calls:[{id:'ctx_1',type:'function',function:{name:'HeadroomRetrieve',arguments:'{"hash":"1234567890abcdef12345678"}'}}]}}:{finish_reason:'stop',message:{role:'assistant',content:'{"reply":"Saved facts used."}'}}]},{headers:{'x-omniroute-provider':'fixture','x-omniroute-model':'selected-model-test','x-omniroute-quality-receipt':receipt}});
+ }});
+ const llm=calls.filter(c=>c.url===SANDBOX_GATEWAY);assert.equal(llm.length,2);
+ for(const call of llm){assert.equal(call.headers['X-OmniRoute-Claude-Low-Effort'],'no-thinking');assert.equal(call.body.model,FOREGROUND_ROUTE);assert.equal(call.body.reasoning_effort,'low');assert.equal(call.body.max_tokens,1600);assert.equal(call.headers['X-Headroom-Mode'],undefined);assert.equal(call.headers['X-Headroom-Bypass'],undefined);assert.match(call.body.metadata.omniroute_quality_contract,/^busola-json-[0-9a-f]{24}$/);}
+ assert.equal(llm[0].body.metadata.omniroute_quality_contract,llm[1].body.metadata.omniroute_quality_contract);
+ await result.reportQuality(true);for(const call of calls.filter(c=>c.url!==SANDBOX_GATEWAY))assert.equal(call.headers['X-OmniRoute-Claude-Low-Effort'],undefined);
+});
+
+test('interactive reasoning cancellation does not dispatch an aborted foreground request',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE,BUSOLA_INTERACTIVE_REASONING:'1'},controller=new AbortController();controller.abort();let auth=0,calls=0;
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Stop'}],controller.signal,{env,taskPurpose:'foreground',reasoningEffort:'low',authorize:()=>{auth++;return 'fixture-only'},fetcher:async()=>{calls++;throw Error('must not dispatch');}}),e=>sandboxFailureCode(e)==='gateway_unavailable');assert.equal(auth,0);assert.equal(calls,0);
+});
+
+test('interactive reasoning keeps early-core observation and cancels its held SSE reader',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE,BUSOLA_INTERACTIVE_REASONING:'1'},abort=new AbortController();let calls=0,cancelled=false,accepted=0;
+ const response=new Response(new ReadableStream({start(c){c.enqueue(new TextEncoder().encode('data: '+JSON.stringify(sseDelta('{"ok":true}'))+'\n\n'));},cancel(){cancelled=true;}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'fixture','x-omniroute-model':'fixture-model'}});
+ await assert.rejects(requestSandboxLLM([{role:'user',content:'Hello'}],abort.signal,{env,authorize:()=> 'fixture-only',streamResponse:true,taskPurpose:'foreground',reasoningEffort:'low',onContentSnapshot:snapshot=>{accepted++;assert.equal(snapshot.content,'{"ok":true}');assert.equal(snapshot.model,'fixture-model');abort.abort();return true;},fetcher:async(url,options)=>{calls++;assert.equal(url,SANDBOX_GATEWAY);assert.equal(options.headers['X-OmniRoute-Claude-Low-Effort'],'no-thinking');return response;}}),e=>sandboxFailureCode(e)==='gateway_unavailable');
+ assert.equal(accepted,1);assert.equal(calls,1);assert.equal(cancelled,true);
+});
+
+test('consultation publication timing is never reported as a validated trip core',async()=>{
+ const original=console.info,logs=[];console.info=value=>{try{logs.push(JSON.parse(value));}catch{}};
+ try{
+  for(const enabled of [undefined,'1']){
+   logs.length=0;
+   const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE,...(enabled?{BUSOLA_CONSULTATION_FIRST:enabled}:{})};
+   await requestSandboxLLM([{role:'user',content:'What would make this trip special?'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,onContentSnapshot:()=>true,fetcher:async()=>sandboxSSE([sseDelta('{"ok":true}'),sseDelta(undefined,{finish_reason:'stop'}),'data: [DONE]\n\n'])});
+   const timing=logs.find(row=>row.event==='busola_stream_timing');assert.ok(timing);
+   if(enabled){assert.equal(timing.framePublished,true);assert.equal(timing.coreAccepted,undefined);assert.equal(timing.transportTiming.validatedCoreMs,undefined);assert.ok(Number.isFinite(timing.transportTiming.publishedFrameMs));}
+   else {assert.equal(timing.coreAccepted,true);assert.ok(Number.isFinite(timing.transportTiming.validatedCoreMs));assert.equal(timing.transportTiming.publishedFrameMs,undefined);}
+  }
+ }finally{console.info=original;}
+});
+
+test('partial upstream 503 is sanitized retryable only before accepted core and without tools',async()=>{
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:SANDBOX_GATEWAY,LOCAL_LLM_MODEL:SANDBOX_ROUTE};
+ for(const [error,accepted,tools,retryable]of [[{status:503,code:'UNAVAILABLE',message:'private upstream text'},false,false,true],[{code:'UNAVAILABLE'},false,false,true],[{status:402,code:'UNAVAILABLE'},false,false,false],[{status:503,code:402},false,false,false],[{status:402,code:503},false,false,false],[{status:503,statusCode:401,code:'UNAVAILABLE'},false,false,false],[{code:503},false,false,true],[{status:503},true,false,false],[{status:503},false,true,false],[{message:'503 UNAVAILABLE'},false,false,false]]){
+  const frames=tools?[{model:'fixture-model',choices:[{delta:{tool_calls:[{index:0,id:'tool',type:'function',function:{name:'headroom_retrieve',arguments:'{}'}}]}}]}]:[sseDelta('{"decision":')];
+  frames.push({error});await assert.rejects(requestSandboxLLM([{role:'user',content:'Budget cut'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,onContentSnapshot:()=>accepted,fetcher:async()=>sandboxSSE(frames)}),e=>{assert.equal(e.code,retryable?'gateway_stream_retryable':'gateway_json');if(retryable)assert.deepEqual(e.diagnostic,{kind:'http',status:503});assert.doesNotMatch(JSON.stringify(e),/private upstream text/);return true;});
+ }
+});

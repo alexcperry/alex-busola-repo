@@ -10,7 +10,7 @@ const composeCode=transpile('../src/lib/travel-advisor-checkin.ts'),routeCode=tr
 const brief=()=>({origin:'London',destination:'Lisbon',startDate:'2027-05-11',endDate:'2027-05-16',adults:3,children:0,rooms:2,budget:5250,currency:'EUR',interests:['Alfama food tour'],pinnedInterests:['Alfama food tour'],preferences:[]});
 const team=()=>({jobId:'job',sequence:4,at:Date.now(),stage:'researching',brief:brief(),specialists:[{specialist:'activity',status:'complete',summary:'Alfama food tour with18tastings',offerIds:['alfama'],cautions:['Published price; verify dates with supplier'],elapsedMs:100}],sourcedOptions:[]});
 const composeInput=()=>({brief:brief(),team:team(),messages:[{role:'user',content:'We enjoy food and easy mornings'},{role:'assistant',content:'I will keep it relaxed.'}],profileNotes:[],signal:new AbortController().signal});
-function composer(){const exports={};vm.runInNewContext(composeCode,{exports,JSON,Error,Set});return exports.composeTeamCheckIn;}
+function composer(){const calendar={};vm.runInNewContext(transpile('../src/lib/travel-calendar.ts'),{exports:calendar,JSON,Date,Set,console});const exports={};vm.runInNewContext(composeCode,{exports,JSON,Error,Set,Date,require:n=>{assert.equal(n,'./travel-calendar');return calendar;}});return exports.composeTeamCheckIn;}
 function fixture(){
  const rows=new Map([['advisor-research-lease:general',{id:'job'}]]),saved=[],append=[],composeCalls=[];
  let head='head',generation='gen',active=false,history,latestTeam=team(),lastAssistant='I am keeping the Alfama tour.',compose=async()=> 'Would you enjoy a little free time around Alfama?';
@@ -102,4 +102,14 @@ test('different meaningful events cannot create concurrent adviser calls for the
  const f=fixture(),started=deferred(),finish=deferred();f.setCompose(async()=>{started.resolve();await finish.promise;return null;});const first=f.POST(f.request());await started.promise;
  f.setTeam({...team(),specialists:[...team().specialists,{specialist:'stay',status:'complete',summary:'Compared stays.',offerIds:['room'],cautions:[],elapsedMs:10}]});assert.equal((await(await f.POST(f.request())).json()).status,'waiting');assert.equal(f.composeCalls.length,1);finish.resolve();await first;
  f.setCompose(async()=>null);await f.POST(f.request());assert.equal(f.composeCalls.length,2,'the new finding is eligible after the pending inference ends');
+});
+
+test('proactive consultation respects actual four-plus-five nights and avoids unsourced rail claims',async()=>{
+ const b={...brief(),destination:'Lisbon, Madrid',endDate:'2027-05-20',stops:[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-15'}]};
+ const cases=[['With five nights in each city, you can keep a relaxed pace.',false],['With four nights in Lisbon and five nights in Madrid, you can leave space to explore.',true],['Your relaxed rail journey gives you time to enjoy the scenery.',false],['Would you prefer the faster rail journey?',false],['Rail is easier than flying for this trip.',false],['Would you like the team to compare rail with other options?',true],['Would you prefer a relaxed pace or more exploring?',true],['Tuesday May 16, 2027 is your first full morning in Madrid.',false],['Sunday May 16, 2027 is your first full morning in Madrid.',true]];
+ for(const [text,valid]of cases){let sent;const call=composer()({...composeInput(),brief:b,team:{...team(),brief:b},runModel:async m=>{sent=m;return {content:JSON.stringify({action:'say',text,offerIds:[]}),provider:'offline'};}});if(valid){assert.equal(await call.catch(e=>{throw Error(text+': '+e.message)}),text);assert.match(sent[1].content,/serverTripCalendar/);assert.match(sent[1].content,/"nights":4/);assert.match(sent[1].content,/"nights":5/);}else await assert.rejects(call,/Unverified/);}
+});
+
+test('single-city accepted night count remains a truthful warm planning observation',async()=>{
+ const text='With five nights in Lisbon, you can keep some time flexible.';assert.equal(await composer()({...composeInput(),runModel:async()=>({content:JSON.stringify({action:'say',text,offerIds:[]}),provider:'offline'})}),text);
 });

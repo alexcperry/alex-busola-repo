@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import vm from 'node:vm';
+import {saveSharedBrief} from '../src/lib/busola-brain-memory.mjs';
 import ts from 'typescript';
 
 // The actual session, agent, source-report conversion, selection checks and math
@@ -23,7 +24,7 @@ function load(name){
  if(modules.has(short))return modules.get(short);
  const exports={};modules.set(short,exports);
  const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+short+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- vm.runInNewContext(code,{module:{exports},exports,require:load,URL,URLSearchParams,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,setTimeout,clearTimeout,process,Buffer,console},{filename:short+'.ts'});
+ vm.runInNewContext(code,{module:{exports},exports,require:load,URL,URLSearchParams,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,DOMException,setTimeout,clearTimeout,process,Buffer,console},{filename:short+'.ts'});
  return exports;
 }
 const {plannerTurn,savePlannerState,loadPlannerState,clearPlannerState,cacheAdvisorResearch,mapSourceSlots}=load('./trip-planner-session');
@@ -512,7 +513,7 @@ test('a fresh trip receives lasting traveler profile notes without assuming its 
  const calls=[];
  await plannerTurn(baseInput([user('Help me choose a new destination')],{deferResearch:true,advisorNotes:['I love photography'],runModel:queueModel([decision('ask',{reply:'What time of year would you like to travel?',reason:'Learn the new trip.'})],calls)}));
  const data=JSON.parse(calls[0][1].content.slice('DATA\n'.length));
- assert.ok(data.savedNotes.includes('I love photography'));assert.equal(data.savedBrief.budget,null);assert.equal(data.savedBrief.startDate,null);
+ assert.ok(data.advisoryContext.includes('I love photography'));assert.equal(data.savedNotes.includes('I love photography'),false,'existing profile summaries are read-only context, not newly saved trip notes');assert.equal(data.savedBrief.budget,null);assert.equal(data.savedBrief.startDate,null);
 });
 
 
@@ -656,9 +657,150 @@ test('deferred all-ID budget retention preserves original brief and avoids every
  assert.equal(deferred.state.previousBrief.budget,5500);assert.equal(deferred.state.previousPlan.budget,5500);assert.equal(deferred.state.view.brief.budget,5250);
  let checkpoints=[];const forbidden=async()=>{throw Error('No source, specialist or recommendation inference permitted');};
  const completed=await plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...deferred.state,token:'after-cut'},runModel:forbidden,readSources:forbidden,runSpecialistTeam:forbidden,onCheckpoint:s=>checkpoints.push(structuredClone(s))}));
- assert.equal(completed.response.planner.plan.budget,5250);assert.equal(completed.response.planner.plan.complete,true);assert.deepEqual(structuredClone(completed.response.planner.plan.lines).map(({locked,...line})=>line),original.lines.map(({locked,...line})=>line));assert.deepEqual(structuredClone(completed.response.planner.plan.days),original.days);assert.equal(completed.state.previousBrief,undefined);assert.equal(checkpoints[0].previousBrief.budget,5500);
+ assert.equal(completed.response.researchPresentation,'silent_update');assert.equal(initial.response.researchPresentation,undefined);assert.equal(completed.response.planner.plan.budget,5250);assert.equal(completed.response.planner.plan.complete,true);assert.deepEqual(structuredClone(completed.response.planner.plan.lines).map(({locked,...line})=>line),original.lines.map(({locked,...line})=>line));assert.deepEqual(structuredClone(completed.response.planner.plan.days),original.days);assert.equal(completed.state.previousBrief,undefined);assert.equal(checkpoints[0].previousBrief.budget,5500);
  const echoed=await plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...deferred.state,token:'shared-echo'},sharedMemory:{brief:structuredClone(deferred.state.view.brief),notes:deferred.state.view.notes},sharedMemoryUpdatedAt:deferred.state.briefUpdatedAt+1000,runModel:forbidden,readSources:forbidden,runSpecialistTeam:forbidden}));assert.equal(echoed.state.view.plan.budget,5250);assert.match(echoed.response.reply,/€5,250/);assert.match(echoed.response.reply,/€250\.00 cut/);assert.equal(echoed.state.view.plan.subtotal,original.subtotal);
 
  const legacy=structuredClone(deferred.state);delete legacy.previousBrief;await assert.rejects(plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...legacy,token:'legacy-no-original-brief'},runModel:forbidden,readSources:forbidden,runSpecialistTeam:forbidden})),error=>error.code==='model_unavailable');
  const againMessages=[...messages,user('Cut another €250 and retain every current choice.')];const again=await plannerTurn(baseInput(againMessages,{deferResearch:true,savedState:{...completed.state,token:'completed-cut'},runModel:queueModel([decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:3},keepOfferIds:allIds,reply:'Your same choices fit {{budget}}.'})]),readSources:forbidden}));assert.equal(again.state.previousBrief.budget,5250);assert.equal(again.state.view.brief.budget,5000);const againDone=await plannerTurn(baseInput(againMessages,{resumeResearch:true,savedState:{...again.state,token:'second-cut'},runModel:forbidden,readSources:forbidden,runSpecialistTeam:forbidden}));assert.equal(againDone.state.view.plan.budget,5000);
+});
+
+test('sparse consultation never persists read-only profile or runtime team context into trip notes',async()=>{
+ const initial=await plannerTurn(baseInput([user(first),user(details)],{deferResearch:true,runModel:queueModel([setBriefDecision()])}));
+ const genuineNotes=Array.from(initial.state.view.notes),history=[user(first),user(details)];
+ let state={...initial.state,token:'initial-advisor'},brainRecord=null,brainVersion=0;
+ const sent=[];
+ const brainOptions={authorize:()=> 'offline-fixture',fetcher:async(url,options)=>{
+  const body=JSON.parse(options.body);sent.push({url,body});
+  if(url.endsWith('/get'))return Response.json({source:'local',match:brainRecord});
+  const vector=body.vectors[0];brainRecord={id:vector.id,version:`fixture-${++brainVersion}`,metadata:vector.metadata};
+  return Response.json({status:'ok',succeeded:1,acknowledged:[{id:vector.id,version:brainRecord.version}]});
+ }};
+ const at=Date.now();
+ for(let turn=0;turn<4;turn++){
+  const text=turn===3?'Cut our budget by EUR 250 and keep the food tour.':turn===2?'Please remember: avoid early starts.':'Yes, that sounds lovely.';
+  history.push(user(text));
+  const runtime='Current team state: '+JSON.stringify({jobId:'team-'+turn,stage:'researching',findings:Array.from({length:8},(_,i)=>({specialist:'stay',summary:`Ephemeral finding ${turn}-${i}: `+'runtime detail '.repeat(30)}))});
+  assert.ok(runtime.length>500,'this recreates the captured overlong runtime note');
+  const advisory=['Existing profile: I love photography.',runtime],calls=[];
+  const output=turn===3?{action:'revise',reply:'I’ll keep your food tour within {{budget}}.',budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:history.length-1}}:{action:'answer',reply:'That gives us a useful sense of the pace you enjoy.',...(turn===2?{addNotes:['Avoid early starts']}:{} )};
+  const result=await plannerTurn(baseInput(history,{deferResearch:true,savedState:state,advisorNotes:advisory,runModel:queueModel([output],calls),readSources:async()=>{throw Error('Consultation cannot restart sources.');}}));
+  const data=JSON.parse(calls[0][1].content.slice('DATA\n'.length));
+  assert.deepEqual(data.advisoryContext,advisory);assert.deepEqual(data.savedNotes,Array.from(state.view.notes));
+  const expected=turn>=2?[...genuineNotes,'Avoid early starts']:genuineNotes;
+  assert.deepEqual(Array.from(result.state.view.notes),expected,'unchanged output cannot copy the advisory context into durable state');
+  assert.equal(JSON.stringify(result.state.view.notes).includes('Ephemeral finding'),false);assert.equal(JSON.stringify(result.state.view.notes).includes('Existing profile'),false);
+  const save=await saveSharedBrief({tenantId:'offline',travelerId:'context-separation'}, {brief:result.state.view.brief,notes:result.state.view.notes,updatedAt:at+turn},brainOptions);
+  assert.equal(save.status,'saved');assert.equal(save.exactReadback,true,'the actual One Brain adapter accepts and reads back the uncontaminated payload');
+  state={...result.state,token:'after-'+turn};
+ }
+ assert.equal(state.view.brief.budget,1050);assert.ok(state.view.brief.pinnedInterests.some(value=>/food tour/i.test(value)));
+ for(const call of sent.filter(call=>call.url.endsWith('/upsert'))){const memory=JSON.parse(call.body.vectors[0].metadata.text);assert.equal(memory.notes.some(note=>note.length>500),false);assert.equal(JSON.stringify(memory).includes('Ephemeral finding'),false);}
+});
+
+test('incremental planner returns tail separately from serializable state and cancels it on later failure',{timeout:2000},async()=>{
+ const initial=await plannerTurn(baseInput([user(first),user(details)],{deferResearch:true,runModel:queueModel([setBriefDecision()])}));
+ for(const failAfterCore of [false,true]){
+  let release,observedAbort=false,calls=0;
+  const tail=new Promise(resolve=>{release=resolve;});
+  const core={action:'answer',reply:'Photography can fit naturally around the quieter moments.'};
+  const runModel=async(_messages,signal,options)=>{
+   calls++;
+   const cancelled=new Promise((_,reject)=>signal.addEventListener('abort',()=>{observedAbort=true;reject(signal.reason);},{once:true}));
+   await options.onContentSnapshot({content:'{"decision":'+JSON.stringify(core),provider,model:'fixture-model'});
+   await Promise.race([tail,cancelled]);return {content:JSON.stringify({decision:core,profileFacts:[]}),provider};
+  };
+  const input=baseInput([user(first),user(details),user('I enjoy photography.')],{deferResearch:true,incrementalDecision:true,savedState:{...initial.state,token:'incremental-parent'},runModel,...(failAfterCore?{onCheckpoint:()=>{throw Error('Injected failure after validated core');}}:{})});
+  if(failAfterCore){await assert.rejects(plannerTurn(input),/Injected failure after validated core/);assert.equal(observedAbort,true);}
+  else {const result=await plannerTurn(input);assert.ok(result.profileTail);assert.equal(result.state.delegatedDecision.profileTail,undefined);assert.doesNotThrow(()=>structuredClone(result.state),'no Promise or transient transport work belongs in durable state');release();assert.equal((await result.profileTail).status,'complete');}
+  assert.equal(calls,1);
+ }
+});
+
+test('passive preference learning retains the complete priced itinerary under its original evidence key',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const text='I enjoy street photography and relaxed mornings.';
+ const result=await plannerTurn(baseInput([user(first),user(details),assistant(initial.response.reply),user(text)],{savedState:{...initial.state,token:'complete-before-profile'},runModel:queueModel([decision('answer',{briefPatch:{interests:['food tour','street photography','relaxed mornings']},evidence:{interests:text},reply:'That sounds lovely; I’ll keep those interests in mind.'})]),readSources:async()=>{throw Error('A casual preference must not start a search');}}));
+ assert.equal(result.state.key,initial.state.key);assert.equal(result.response.planner.preferenceReviewPending,true);
+ assert.equal(result.response.planner.pricesReadAt,initial.response.planner.pricesReadAt);
+ assert.equal(result.response.planner.plan.complete,true);assert.equal(result.response.dataModeSummary.live,initial.response.dataModeSummary.live);
+ assert.deepEqual(structuredClone(result.response.planner.plan.lines),structuredClone(initial.response.planner.plan.lines));
+ assert.deepEqual(structuredClone(result.response.planner.plan.days),structuredClone(initial.response.planner.plan.days));
+ assert.deepEqual(structuredClone(result.state.offers),structuredClone(initial.state.offers));
+ // The evidence key deliberately stays stale relative to the new preference:
+ // an explicit replan must review sources instead of pretending a fresh match.
+ let searches=0;
+ const revised=await plannerTurn(baseInput([user(first),user(details),user(text),user('Please replan with those interests now.')],{savedState:{...result.state,token:'profile-kept-plan'},runModel:queueModel([decision('search',{reply:'I’ll review the options for those interests.'}),selection(report)]),readSources:async()=>{searches++;return report;}}));
+ assert.ok(searches>0);assert.notEqual(revised.state.key,initial.state.key);assert.equal(revised.response.planner.preferenceReviewPending,false);
+});
+
+test('wrong calendar claim retries through existing feedback and correct answer preserves itinerary',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const calls=[];
+ const result=await plannerTurn(baseInput([user(first),user(details),assistant(initial.response.reply),user('What weekday is June 10?')],{savedState:{...initial.state,token:'calendar-before'},runModel:queueModel([decision('answer',{reply:'June 10 is Tuesday.',reason:'Explain the calendar.'}),decision('answer',{reply:'June 10, 2027 is Thursday.',reason:'Use the server calendar.'})],calls),readSources:async()=>{throw Error('Calendar correction must not repeat research');}}));
+ assert.equal(calls.length,2);const correction=JSON.parse(calls[1][1].content.slice('DATA\n'.length));assert.match(correction.toolValidationFeedback,/June 10, 2027 is a Thursday, not a Tuesday/);
+ assert.equal(result.response.reply,'June 10, 2027 is Thursday.');assert.equal(result.response.planner.brief.budget,1300);assert.deepEqual(structuredClone(result.response.planner.plan.lines),structuredClone(initial.response.planner.plan.lines));assert.deepEqual(structuredClone(result.response.planner.plan.days),structuredClone(initial.response.planner.plan.days));
+});
+
+test('a rejected ordinary reply preserves the complete unchanged itinerary checkpoint without accepting the reply',async()=>{
+ const report=sourceReport(),initial=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ for(const changedBudget of [false,true]){
+  const checkpoints=[],retainedBrief={...initial.state.view.brief,...(changedBudget?{budget:1050}:{})};
+  await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(changedBudget?'My budget is now €1050. Are these estimates or confirmed quotes?':'Are these estimates or confirmed quotes?')],{savedState:{...initial.state,token:'current-plan'},runModel:queueModel([0,1].map(()=>decision('answer',{...(changedBudget?{briefPatch:{budget:1050},evidence:{budget:'€1050'}}:{}),reply:'Your hotel costs €987654.32.'}))),readSources:async()=>{throw Error('No search on failed answer');},onCheckpoint:s=>checkpoints.push(structuredClone(s))})),e=>e.code==='model_price_invalid');
+  assert.equal(checkpoints.length,2);const saved=checkpoints.at(-1);
+  if(changedBudget){assert.equal(saved.view.plan,null);assert.equal(saved.view.brief.budget,1050);}
+  else{assert.deepEqual(saved.view.plan,structuredClone(initial.state.view.plan));assert.equal(saved.view.researchPending,initial.state.view.researchPending);assert.equal(saved.view.pricesReadAt,initial.state.view.pricesReadAt);assert.equal(saved.view.plan.reply,initial.state.view.plan.reply);}
+ }
+});
+
+test('pre-core transient stream failure retries central inference once on the same bounded signal and contract',async()=>{
+ const seen=[];let calls=0;const output=queueModel([decision('answer',{reply:'I can help with that.'})]);
+ const result=await plannerTurn(baseInput([user('Hello there')],{deferResearch:true,runModel:async(m,s,o)=>{seen.push({m,s,o});if(++calls===1)throw Object.assign(Error('gateway_stream_retryable'),{code:'gateway_stream_retryable',diagnostic:{kind:'http',status:503}});return output(m);},readSources:async()=>{throw Error('No search');}}));
+ assert.equal(result.response.planner.ai.status,'ready');assert.equal(calls,2);assert.equal(seen[0].s,seen[1].s);assert.deepEqual(seen[0].o,seen[1].o);assert.deepEqual(seen[0].m,seen[1].m);assert.equal(seen[1].o.taskPurpose,'foreground');
+});
+test('stream retry cannot multiply the two-call bound or replay after caller cancellation',async()=>{
+ for(const cancel of [false,true]){let calls=0;const outer=new AbortController();await assert.rejects(plannerTurn(baseInput([user('Hello there')],{signal:outer.signal,deferResearch:true,runModel:async()=>{calls++;if(cancel)outer.abort();throw Object.assign(Error('gateway_stream_retryable'),{code:'gateway_stream_retryable',diagnostic:{kind:'http',status:503}});}})));assert.equal(calls,cancel?1:2);}
+});
+
+test('captured partial UNAVAILABLE stream recovers via the same central contract and cancels its failed reader',async()=>{
+ const {requestSandboxLLM}=await import('../src/lib/busola-omniroute.mjs');let calls=0,cancelled=0;const wires=[];
+ const env={DEMO_ENV:'sandbox',LOCAL_LLM_URL:'http://127.0.0.1:8791/v1/chat/completions',LOCAL_LLM_MODEL:'busola-ai-local-zero-cost'};
+ const fetcher=async(url,options)=>{
+  wires.push({url,body:JSON.parse(options.body)});const firstCall=++calls===1,model=firstCall?'fixture-first':'fixture-reselected';
+  const content=JSON.stringify({decision:{action:'answer',reply:'Your saved preferences are here.'},profileFacts:[]});
+  const frames=firstCall?[{model,choices:[{delta:{content:'{"decision":'}}]},{error:{status:503,code:'UNAVAILABLE',message:'private high demand'}}]:[{model,choices:[{delta:{content}}]},{model,choices:[{delta:{},finish_reason:'stop'}]}];
+  const bytes=new TextEncoder().encode(frames.map(f=>'data: '+JSON.stringify(f)+'\n\n').join('')+(firstCall?'':'data: [DONE]\n\n'));
+  return new Response(new ReadableStream({start(c){c.enqueue(bytes);if(!firstCall)c.close();},cancel(){cancelled++;}}),{headers:{'Content-Type':'text/event-stream','x-omniroute-provider':'fixture','x-omniroute-model':model}});
+ };
+ const runModel=(m,s,o)=>requestSandboxLLM(m,s,{...o,env,fetcher,authorize:()=> 'offline-only'});
+ const out=await plannerTurn(baseInput([user('Hello there')],{incrementalDecision:true,deferResearch:true,runModel,readSources:async()=>{throw Error('No search');}}));
+ assert.equal(out.response.reply,'Your saved preferences are here.');assert.equal(calls,2);assert.equal(cancelled,1);assert.deepEqual(wires[0],wires[1]);assert.equal(wires[0].body.model,'busola-ai-foreground-zero-cost');assert.equal(wires[0].body.max_tokens,1600);await out.profileTail;
+});
+test('a spent shared intake deadline forbids a second transient attempt',async()=>{
+ const nativeTimeout=AbortSignal.timeout,deadline=new AbortController();let calls=0;
+ AbortSignal.timeout=ms=>{assert.equal(ms,31000);return deadline.signal;};
+ try{
+  await assert.rejects(plannerTurn(baseInput([user('Hello there')],{deferResearch:true,runModel:async()=>{calls++;deadline.abort(new DOMException('Deadline','TimeoutError'));throw Object.assign(Error('gateway_stream_retryable'),{code:'gateway_stream_retryable',diagnostic:{kind:'http',status:503}});}})),e=>e.name==='TimeoutError');assert.equal(calls,1);
+ }finally{AbortSignal.timeout=nativeTimeout;}
+});
+
+test('accepted foreground core is not replayed when its optional tail reports an upstream outage',async()=>{
+ let calls=0;const result=await plannerTurn(baseInput([user('Hello there')],{deferResearch:true,incrementalDecision:true,runModel:async(_m,_s,o)=>{calls++;assert.equal(await o.onContentSnapshot({content:'{"decision":{"action":"answer","reply":"I am here to help."}',provider,model:'fixture-model'}),true);throw Object.assign(Error('upstream failure'),{code:'gateway_stream_retryable',diagnostic:{kind:'http',status:503}});}}));
+ assert.equal(result.response.reply,'I am here to help.');assert.equal(calls,1);assert.equal((await result.profileTail).status,'unavailable');
+});
+
+test('resume rechecks a protected missing product despite a fresh priced replacement in its slot',async()=>{
+ const prompt='Search now and build an itinerary from London to Lisbon, returning from Madrid to London, May 11 to May 20, 2027. Three adults, one double and one single room. Our cap is 5500 EUR for flights, hotels, airport and intercity transport, and activities. Keep the Alfama food tour. Suggest the split of nights between the cities.';let checkpoint;
+ await assert.rejects(plannerTurn(baseInput([user(prompt)],{readSources:async i=>({components:{flight:[],stay:[],transfer:[],activity:[],[i.slot.kind]:[option(i.slot.kind,i.slot.label,50,{flight:'oneway_per_person',stay:'per_room_night',transfer:'transfer_oneway_per_person',activity:'per_person'}[i.slot.kind])]},traces:[],elapsedMs:0,cached:false}),runModel:async()=>{throw Error('Stop before recommendation');},onCheckpoint:s=>checkpoint=structuredClone(s)})));
+ const prior=checkpoint.view.sourcedOptions.map(line=>structuredClone(line)),metro=prior.find(l=>l.sourceSlot==='airport_departure').offer;
+ checkpoint.previousPlan={complete:true,lines:prior,days:[],subtotal:1,budget:5500,currency:'EUR'};checkpoint.previousBrief=structuredClone(checkpoint.view.brief);
+ checkpoint.delegatedDecision={action:'revise',brief:checkpoint.view.brief,notes:[],keepOfferIds:prior.map(l=>l.offer.id),reply:'Retain the selected products.',reason:'Same products requested.',provider,modelCallMs:0};
+ checkpoint.offers=checkpoint.offers.map(o=>o.sourceSlot==='airport_departure'?{...o,id:'different-bus',title:'Different airport bus',url:'https://bus.example.org/airport',amount:5}:o);checkpoint.view.pricesReadAt=Date.now();
+ const reads=[];let recovered;
+ await assert.rejects(plannerTurn(baseInput([user(prompt)],{savedState:{...checkpoint,token:'failed-refresh'},resumeResearch:true,reuseSourcedEvidenceOnly:true,readSources:async i=>{reads.push(i);assert.equal(i.slot.id,'airport_departure');assert.equal(i.protectedProducts[0].url,metro.url);assert.equal(i.protectedProducts[0].title,metro.title);return {components:{flight:[],stay:[],activity:[],transfer:[option('transfer',metro.title,6,'transfer_oneway_per_person')]},traces:[],elapsedMs:0,cached:false};},runModel:async()=>{throw Error('Stop after protected read');},onCheckpoint:s=>recovered=structuredClone(s)})));
+ assert.equal(reads.length,1);assert.equal(recovered.offers.find(o=>o.sourceSlot==='airport_departure').amount,6);assert.equal(recovered.previousPlan.lines.find(l=>l.sourceSlot==='airport_departure').offer.amount,50,'historical selection must stay unchanged');
+});
+
+test('a delivered consultation forbids the existing model retry loop replaying a failed extraction',async()=>{
+ let calls=0,delivered=0;const consultation={mode:'consult',reply:'Would you prefer a relaxed pace?'};
+ await assert.rejects(plannerTurn(baseInput([user('Help us plan an enjoyable break.')],{deferResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},runModel:async(_m,_s,o)=>{calls++;await o.onContentSnapshot({content:'{"consultation":'+JSON.stringify(consultation),provider,model:'fixture'});throw Object.assign(Error('gateway_stream_retryable'),{code:'gateway_stream_retryable',diagnostic:{kind:'http',status:503}});}})),e=>e.code==='model_unavailable');assert.equal(calls,1);assert.equal(delivered,1);
 });

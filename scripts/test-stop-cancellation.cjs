@@ -10,8 +10,8 @@ const React = require('react'), { act } = React, { createRoot } = require('react
 const originalPublic = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW, originalVoice = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE;
 process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW = '1'; process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE = '1';
 const baseline = process.env.STOP_TEST_BASELINE;
-function compile(relative, resolve) {
-  const file = path.join(root, relative), source = baseline && !relative.includes('contract') ? path.join(baseline, path.basename(relative)) : file;
+function compile(relative, resolve, useBaseline = true) {
+  const file = path.join(root, relative), source = baseline && useBaseline && !relative.includes('contract') ? path.join(baseline, path.basename(relative)) : file;
   const output = ts.transpileModule(fs.readFileSync(source, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } });
   const module = new Module(file); module.filename = file; module.paths = [path.join(root, 'node_modules')];
   const native = Module.createRequire(file);
@@ -51,8 +51,25 @@ globalThis.WebSocket = FakeSocket;
 globalThis.AudioContext = class { sampleRate = 16000; destination = {}; audioWorklet = { addModule: async () => {} }; async resume() {} async close() { audioContextsClosed++; } createMediaStreamSource() { return { connect() {} }; } createGain() { return { gain: { value: 1 }, connect() {} }; } };
 globalThis.AudioWorkletNode = class { port = {}; connect() {} disconnect() { workletDisconnected++; } };
 dom.window.HTMLMediaElement.prototype.play = async () => {};
-let fetchImpl, publicPageMounted = true;
+// Acceptance is an explicit, separate endpoint. Exercise its real durable-turn
+// factory with an isolated in-memory store; the inference fixtures below still
+// control only /api/chat, so Stop is tested on both sides of acceptance.
+const { createVoiceTurnJournal } = compile('src/lib/voice-turn-journal.ts', undefined, false);
+let fetchImpl, publicPageMounted = true, voiceJournal, acceptVoiceFixture;
+function resetVoiceAcceptance() {
+ let saved;
+ voiceJournal = createVoiceTurnJournal({
+  persistence: { get: () => saved, set: value => { saved = structuredClone(value); }, remove: () => { saved = undefined; } },
+  conversation: { resume: () => null, captureGeneration: () => 'stop-test-generation' },
+  scopeKey: 'stop-test-' + crypto.randomUUID(),
+ });
+ acceptVoiceFixture = null;
+}
 globalThis.fetch = (url, init = {}) => {
+  if (url === '/api/voice/turn' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    return acceptVoiceFixture ? acceptVoiceFixture(body, init) : Promise.resolve().then(() => response(voiceJournal.accept(body)));
+  }
   if (String(url).startsWith('/api/chat') && !init.method) return Promise.resolve(response(null));
   if (String(url).startsWith('/api/chat') && init.method === 'DELETE') return Promise.resolve(response({cleared:true}));
   if (publicPageMounted && !init.method && url === '/api/trip') return Promise.resolve(response(null));
@@ -65,11 +82,12 @@ const chatReply = reply => response({ reply, spokenReply: reply, options: [], by
 async function mount(Component, props = {}) {
  if (Component === Page) publicPageMounted = true;
  if (Component === FullPage) publicPageMounted = false;
+ if (Component === Page || Component === FullPage) resetVoiceAcceptance();
  const element = document.createElement('div'); document.body.appendChild(element); const renderer = createRoot(element);
  await act(async () => renderer.render(React.createElement(Component, props)));
  return async () => { await act(async () => renderer.unmount()); element.remove(); };
 }
-async function beginVoice(text = 'voice request') { let pending; await act(async () => { pending = voiceProps.onVoiceTurn(text).catch(error => error); }); return { pending }; }
+async function beginVoice(text = 'voice request', options) { let pending; await act(async () => { pending = voiceProps.onVoiceTurn(text, options).catch(error => error); }); return { pending }; }
 async function beginTyped(text = 'typed request') { await act(async () => conversation.onInputChange(text)); await act(async () => conversation.onSubmit()); }
 async function settle(d, value, fail = false) { await act(async () => { fail ? d.reject(value) : d.resolve(value); await Promise.resolve(); }); }
 for (const failure of [false, true]) test(`voice Stop aborts request and ignores late ${failure ? 'error' : 'success'}`, async () => {
@@ -83,6 +101,36 @@ for (const failure of [false, true]) test(`voice Stop aborts request and ignores
   await settle(d, failure ? Error('late backend failure') : chatReply('late reply'), failure); await pending;
   assert.equal(conversation.loading, false); assert.equal(conversation.error, null);
   assert.equal(conversation.messages.some(row => row.role === 'assistant'), false); assert.equal(init.signal?.aborted, true);
+ } finally { await close(); }
+});
+for (const failure of [false, true]) test(`Stop before acceptance receipt prevents inference and preserves a newer typed request (${failure ? 'error' : 'success'})`, async () => {
+ const accepting = deferred(), requests = [];
+ const controller = new AbortController();
+ fetchImpl = (url, init) => { assert.equal(url, '/api/chat'); const pending = deferred(); requests.push({ ...pending, init }); return pending.promise; };
+ const close = await mount(Page); let receipt,acceptCount=0;
+ acceptVoiceFixture = body => { const accepted = voiceJournal.accept(body); if (++acceptCount === 1) { receipt = accepted; return accepting.promise; } return Promise.resolve(response(accepted)); };
+ try {
+  const { pending } = await beginVoice('Keep my budget at ten thousand dollars.', { signal: controller.signal, turnId: crypto.randomUUID() });
+  assert.equal(requests.length, 0, 'inference cannot precede durable acceptance');
+  assert.equal(voiceJournal.pending().text, 'Keep my budget at ten thousand dollars.', 'accepted raw words remain saved even if their receipt is delayed');
+  let callerSettled=false;pending.then(()=>{callerSettled=true;});
+  // Page Stop must also cancel its own caller while acceptance is pending;
+  // do not rely on resolving the acceptance or manually aborting the fixture.
+  await act(async () => { voiceProps.onVoiceStop(); await Promise.resolve(); });
+  assert.equal(callerSettled,true,'Stop releases the obsolete caller without waiting for acceptance HTTP');
+  await beginTyped('A separate typed request');
+  assert.equal(requests.length,0,'typed continuation waits for raw-word acceptance, not obsolete model work');
+  await settle(accepting, failure ? Error('late acceptance response failure') : response(receipt), failure); await pending;
+  assert.equal(requests.length, 1, 'late acceptance must never start the obsolete voice inference');
+  const typed=requests[0],body=JSON.parse(typed.init.body);
+  assert.ok(body.messages.some(row=>row.role==='user'&&row.content.includes('ten thousand dollars')&&row.content.includes('A separate typed request')),'typed continuation keeps previously accepted speech');
+  assert.equal(conversation.loading, true, 'obsolete voice acceptance must not clear typed loading');
+  assert.equal(conversation.error, null); assert.notEqual(typed.init.signal.aborted, true);
+  await act(async () => voiceProps.onVoiceStop());
+  assert.notEqual(typed.init.signal.aborted,true,'a later voice Stop cannot cancel the newer typed continuation');
+  await settle(typed, chatReply('Typed answer after Stop'));
+  assert.equal(conversation.messages.at(-1).content, 'Typed answer after Stop');
+  assert.equal(conversation.messages.some(row => row.role === 'assistant' && /voice|obsolete|acceptance/.test(row.content)), false);
  } finally { await close(); }
 });
 test('voice Stop preserves an unrelated typed request; an old voice completion cannot clear its loading', async () => {

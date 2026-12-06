@@ -150,3 +150,8 @@ test('an assistant-only append while final assembly runs retains the completed p
  const f=fixture();f.setRun(async i=>{await i.beforeRecommendation();f.setHead('adviser-token',{},'Plan Portugal and Spain for EUR5500');return result(i.savedState);});
  const out=await readChatEventStream(await f.POST(f.request()));assert.equal(f.calls.length,1);assert.equal(out.researchStatus,'completed');assert.equal(out.basisToken,'adviser-token');assert.ok(out.assistantBasisTokens.includes('head'));
 });
+
+test('retained budget research saves the plan without appending another assistant finding',async()=>{
+ const f=fixture();f.setRun(async i=>{const r=result(i.savedState);r.response.researchPresentation='silent_update';return r;});
+ const out=await readChatEventStream(await f.POST(f.request()));assert.equal(out.researchStatus,'completed');assert.equal(out.conversationToken,'head');assert.equal(f.appendCalls.length,0);assert.equal(f.saved.length,1);assert.equal(f.saved[0].token,'head');
+});
