@@ -273,7 +273,7 @@ async function respond(request: Request) {
           planned=await withSandboxRequest(requestId,()=>plannerTurn({consultationFirst:process.env.BUSOLA_CONSULTATION_FIRST==='1'&&!!voiceWork&&!!emitConsultation,onConsultation:async reply=>{
             if(consultation||!voiceWork||!parsed.voiceTurn||!emitConsultation||voiceTurnJournal(parsed.tripId).requiredClarification?.())return false;
             workSignal.throwIfAborted();voiceWork.assertBasis();
-            const event:ConsultationEvent={kind:'consultation',requestId,turnId:parsed.voiceTurn.turnId,revision:parsed.voiceTurn.revision,deliveryId:crypto.randomUUID(),reply,question:true};
+            const event:ConsultationEvent={kind:'consultation',requestId,turnId:parsed.voiceTurn.turnId,revision:parsed.voiceTurn.revision,deliveryId:crypto.randomUUID(),reply,question:/[?？]\s*$/u.test(reply)};
             voiceWork.recordConsultation(event);consultation=event;emitConsultation(event);return true;
           },incrementalDecision:process.env.BUSOLA_INCREMENTAL_DECISION==='1',advisorNotes,deferResearch:process.env.BUSOLA_CONCURRENT_ADVISOR==='1',userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? effectivePriorToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
@@ -325,7 +325,8 @@ async function respond(request: Request) {
 
           console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
           const acceptedBody={...r,...(consultation?{consultationDeliveryId:consultation.deliveryId}:{}),...(pendingClarification?{pendingClarification}:{}),profileLearning:{status:'pending'},profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{})}:null,sharedMemory:{status:'pending'},conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'};
-          if(process.env.BUSOLA_INCREMENTAL_DECISION==='1'&&emitAccepted){endTurn();emitAccepted(acceptedBody);}
+          const coreReleased=process.env.BUSOLA_INCREMENTAL_DECISION==='1'&&!!emitAccepted;
+          if(coreReleased&&emitAccepted){endTurn();emitAccepted(acceptedBody);}
           // Both tasks remain owned by this request. A committed reply is never
           // rolled back or retried because optional profile publication fails.
           const sharedTask=persistShared(planned.state.view).catch(()=>({status:'unavailable'}));
@@ -333,7 +334,15 @@ async function respond(request: Request) {
             const tail=planned.profileTail?await planned.profileTail:null;
             const facts=tail?.status==='complete'?tail.facts:(planned.profileFacts??[]);
             if(tail?.status==='unavailable'){profileLearning={status:'unavailable',factCount:0};console.warn(JSON.stringify({event:'busola_profile_tail_unavailable',requestId}));}
-          if(facts.length&&store.getProfile().memoryEnabled&&conversationContextStore.resume()?.conversationToken===token){
+          // Assistant findings may advance the token while optional extraction runs.
+          // Preserve learning only for this generation and the exact accepted traveler turns.
+          const learningSnapshot=conversationContextStore.resume();
+          const learningLineageValid=conversationContextStore.captureGeneration()===generation
+            &&(!coreReleased||!conversationContextStore.hasActiveTurn())
+            &&(!voiceWork||!voiceTurnJournal(parsed.tripId).pending())
+            &&!!learningSnapshot
+            &&JSON.stringify(learningSnapshot.messages.filter(message=>message.role==='user').map(message=>message.content))===JSON.stringify(userTexts);
+          if(facts.length&&store.getProfile().memoryEnabled&&learningLineageValid){
            try{
             const context=travelerContext();
             const disclosures=(facts as import('@/lib/client-profile-types').ProfileDisclosure[]).filter(f=>f.scope!=='trip'||Boolean(parsed.tripId));

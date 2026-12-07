@@ -76,6 +76,7 @@ const {useSandboxVoice}=load(hookFile,name=>name==='simli-client'?{SimliClient:R
 function Harness(){hook=useSandboxVoice((...args)=>turnHandler(...args),()=> 'Fixture greeting',()=>{});return React.createElement('div',{ref:hook.avatarRef})}
 async function mount(){const element=document.createElement('div');document.body.appendChild(element);const renderer=createRoot(element);await act(async()=>renderer.render(React.createElement(Harness)));await act(async()=>hook.start());spoken=[];return async()=>{await act(async()=>renderer.unmount());element.remove()}}
 const flush=()=>new Promise(resolve=>setTimeout(resolve,1));
+async function expectListening(){const deadline=Date.now()+1000;while(hook.phase!=='listening'&&Date.now()<deadline)await act(async()=>{await flush()});assert.equal(hook.phase,'listening');}
 test.after(()=>dom.window.close());
 
 test('voice starts the committed sentence before tail completion and does not speak it again at final completion',async()=>{
@@ -94,7 +95,7 @@ test('Stop cancels the held tail and prevents a late accepted callback or final 
   await act(async()=>{accept({text:'Your revised budget is recorded.'});await flush()});
   await act(async()=>hook.cutOff());assert.equal(signal.aborted,true);
   await act(async()=>{accept({text:'Obsolete competing reply.'});tail.resolve({text:'Obsolete late reply.'});await flush()});
-  assert.deepEqual(spoken,['Your revised budget is recorded.']);assert.equal(hook.phase,'listening');
+  assert.deepEqual(spoken,['Your revised budget is recorded.']);await expectListening();
  }finally{tail.resolve({text:'Done'});await close()}
 });
 
@@ -107,6 +108,52 @@ test('a new traveler turn supersedes an old held tail immediately and late old c
   assert.equal(callbacks.length,2);assert.equal(signals[0].aborted,true);assert.equal(signals[1].aborted,false);
   await act(async()=>{callbacks[1]({text:'The corrected budget is recorded.'});latest.resolve({text:'The corrected budget is recorded.'});await flush()});
   await act(async()=>{old.resolve({text:'Obsolete original budget.'});await flush()});
-  assert.deepEqual(spoken,['The original budget is recorded.','The corrected budget is recorded.']);assert.equal(hook.phase,'listening');
+  assert.deepEqual(spoken,['The original budget is recorded.','The corrected budget is recorded.']);await expectListening();
  }finally{old.resolve({text:'Done'});latest.resolve({text:'Done'});await close()}
+});
+
+test('committed speech releases listening and queued research announcements while receipt tail stays pending',async()=>{
+ const tail=deferred();let accept;turnHandler=(_t,_r,_a,_id,options)=>{accept=options.onCommittedReply;return tail.promise};const close=await mount();
+ try{
+  await act(async()=>hook.submit('Keep our current choices.'));
+  await act(async()=>{accept({text:'Your choices are retained.'});await flush()});
+  await expectListening();
+  await act(async()=>{hook.announce('The research team found a relevant option.');await new Promise(resolve=>setTimeout(resolve,350))});
+  assert.deepEqual(spoken,['Your choices are retained.','The research team found a relevant option.']);
+  await act(async()=>{tail.resolve({text:'Your choices are retained.'});await flush()});assert.equal(spoken.length,2);
+ }finally{tail.resolve({text:'Done'});await close()}
+});
+test('consultation speech alone does not release scheduling before authoritative commit',async()=>{
+ const tail=deferred();let consult;turnHandler=(_t,_r,_a,_id,options)=>{consult=options.onConsultationReply;return tail.promise};const close=await mount();
+ try{
+  await act(async()=>hook.submit('Plan a new trip.'));
+  await act(async()=>{consult({text:'What pace would you enjoy?'});await flush()});
+  assert.notEqual(hook.phase,'listening');
+  await act(async()=>{tail.resolve({text:'What pace would you enjoy?'});await flush()});await expectListening();assert.equal(spoken.length,1);
+ }finally{tail.resolve({text:'Done'});await close()}
+});
+test('a failed detached receipt tail is observed without replaying or interrupting the committed reply',async()=>{
+ const tail=deferred();let accept;turnHandler=(_t,_r,_a,_id,options)=>{accept=options.onCommittedReply;return tail.promise};const close=await mount();
+ try{
+  await act(async()=>hook.submit('Keep the same itinerary.'));
+  await act(async()=>{accept({text:'Your itinerary is retained.'});await flush()});await expectListening();
+  await act(async()=>{tail.reject(Error('Synthetic receipt tail failure'));await flush()});
+  assert.deepEqual(spoken,['Your itinerary is retained.']);await expectListening();assert.ok(hook.events().some(e=>e.stage==='brain_tail_failed'));
+ }finally{tail.resolve({text:'Done'});await close()}
+});
+test('consultation can release only after its later authoritative commit and never speaks twice',async()=>{
+ const tail=deferred();let consult,accept;turnHandler=(_t,_r,_a,_id,options)=>{consult=options.onConsultationReply;accept=options.onCommittedReply;return tail.promise};const close=await mount();
+ try{
+  await act(async()=>hook.submit('Start planning our holiday.'));
+  await act(async()=>{consult({text:'Would you enjoy a relaxed pace?'});await flush()});assert.notEqual(hook.phase,'listening');
+  await act(async()=>{accept({text:'The trip details are recorded.'});await flush()});await expectListening();assert.deepEqual(spoken,['Would you enjoy a relaxed pace?']);
+ }finally{tail.resolve({text:'Done'});await close()}
+});
+
+
+test('a required clarification cannot be overwritten by ordinary research chatter',async()=>{
+ turnHandler=async()=>({text:'Ready'});const close=await mount();try{
+  await act(async()=>{hook.announce('Which travel dates should I use?',true);hook.announce('The research team has another finding.');await new Promise(resolve=>setTimeout(resolve,350))});
+  assert.deepEqual(spoken,['Which travel dates should I use?']);
+ }finally{await close()}
 });

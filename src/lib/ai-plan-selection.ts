@@ -240,8 +240,18 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
 }
 
 export function unsupportedBudgetFit(copy:string):boolean {
- return copy.split(/[.!?;\n]|,?\s+\b(?:but|and)\b\s+(?=(?:the|this|our|your|we|I)\b)/i).some(sentence=>/\b(?:fits?|within|under|affordable)\b[^.!?]*\bbudget\b|\bbudget\b[^.!?]*\b(?:fits?|sufficient|enough)\b/i.test(sentence)&&!/\b(?:not|cannot|can't|can’t|unknown|unconfirmed|whether|if|until)\b/i.test(sentence)&&!/^\s*(?:I[’']ll|I will|we[’']ll|we will|we need to|I need to|let[’']s)\s+(?:look for|search for|find|seek|compare)\b/i.test(sentence));
+ return copy.split(/[.!?;\n]|,?\s+\b(?:but|and)\b\s+(?=(?:the|this|our|your|we|I)\b)/i).some(sentence=>{
+  const budgetClaim=/\b(?:fits?|within|under|affordable)\b[^.!?]*\bbudget\b|\bbudget\b[^.!?]*\b(?:fits?|sufficient|enough)\b/i.test(sentence);
+  if(!budgetClaim||/\b(?:not|cannot|can't|can’t|unknown|unconfirmed|whether|if|until)\b/i.test(sentence))return false;
+  // Search constraints describe what to find, not evidence that a current plan fits.
+  // An affirmative result in that same clause still needs the usual proof.
+  const criteria=sentence.replace(/^\s*(?:got it|understood|okay|ok)[,\s—–:-]+/i,'');
+  const researching=/^\s*(?:(?:I|we)(?:[’']m|[’']re| am| are)\s+)?(?:researching|searching(?: for)?|looking for)\b|^\s*(?:I[’']ll|I will|we[’']ll|we will|we need to|I need to|let[’']s)\s+(?:look for|search for|find|seek|compare)\b/i.test(criteria);
+  const resultClaim=/\b(?:plan|itinerary|selection|total|trip)\b[^,;]*\b(?:fits?|is|are|comes?|falls?|stays?|remains?)\b[^,;]*\b(?:budget|within|under|affordable)\b|\bbudget\b[^,;]*\b(?:is|seems?)\s+(?:sufficient|enough)\b/i.test(criteria);
+  return !researching||resultClaim;
+ });
 }
+
 function coherenceNotesFor(b:PlannerBrief,lines:PlannerLine[]):string[]{
  const coherenceNotes:string[]=[];
  const slots=sourceSlots(b);

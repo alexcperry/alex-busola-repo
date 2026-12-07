@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSandboxVoice } from '@/hooks/useSandboxVoice';
 
 export interface VoiceAvatarPanelProps {
-  announcement?:{id:string;text:string}|null;
+  announcement?:{id:string;text:string;required?:boolean}|null;
   /**
    * Runs one orchestrator turn for spoken input and returns the sentence the
    * avatar should speak. Throwing surfaces as a voice error rather than
@@ -140,7 +140,7 @@ export default function VoiceAvatarPanel({
   }, []);
 
   const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true);
-  useEffect(()=>{if(announcement)voice.announce(announcement.text);},[announcement,voice.announce]);
+  useEffect(()=>{if(announcement)voice.announce(announcement.text,announcement.required);},[announcement,voice.announce]);
 
   // Readiness is checked only on an explicit click. This check does not grant
   // microphone consent or open a session; start() rechecks readiness separately.

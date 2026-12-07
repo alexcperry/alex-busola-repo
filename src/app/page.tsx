@@ -141,7 +141,7 @@ export default function Page() {
   const [researchStage,setResearchStage]=useState<string|null>(null);
   const [researchError,setResearchError]=useState<string|null>(null);
   const [pendingClarification,setPendingClarification]=useState<string|null>(null);
-  const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string}|null>(null);
+  const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string;required?:boolean}|null>(null);
   const [travelTeam,setTravelTeam]=useState<TravelTeamUpdate|null>(null);
   const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
   const engagementReady=useRef(true);
@@ -191,7 +191,7 @@ export default function Page() {
     setResponse(data);setPlannerView(data.planner??null);
     if(!silentUpdate){
       publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
-      setResearchAnnouncement({id:data.requestId,text:data.spokenReply||data.reply});
+      setResearchAnnouncement(current=>current?.required?current:{id:data.requestId,text:data.spokenReply||data.reply});
     }
     return 'applied' as const;
   },[publishMessages]);
@@ -445,7 +445,7 @@ export default function Page() {
 
   const runChat = useCallback(
     async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice';signal?:AbortSignal;voiceReceipt?:VoiceTurnReceipt;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void } = {}): Promise<OrchestratorResponse> => {
-      cancelAdvisor();cancelChat();
+      cancelAdvisor();cancelChat();setResearchAnnouncement(null);
       const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const,committed:false };
       chatRequest.current = pending;
       const cancelOwned=()=>pending.controller.abort();
@@ -478,6 +478,7 @@ export default function Page() {
           setResponse(data);setPlannerView(data.planner??null);
           publishMessages(delivered?[...outgoing,{role:'assistant',content:consultation!.reply},...(data.consultationFollowup==='failure'?[{role:'assistant' as const,content:data.reply}]:[])]:[...outgoing,{role:'assistant',content:data.reply}]);
           setPendingClarification(data.pendingClarification??null);
+          if(consultation?.question===false&&data.pendingClarification)setResearchAnnouncement({id:data.requestId+'-clarification',text:data.pendingClarification,required:true});
           if(data.trip)setTrip(data.trip);setCompareIds([]);
         };
         const data = await call<OrchestratorResponse>('/api/chat', {
@@ -511,6 +512,7 @@ export default function Page() {
         }
         if(options.voiceReceipt&&(data as OrchestratorResponse&{voicePending?:boolean}).voicePending){
           setResponse(data);setPlannerView(data.planner??null);
+          if(consultation?.question===false&&data.consultationFollowup==='failure')setResearchAnnouncement({id:data.requestId+'-failure',text:data.reply,required:true});
           publishMessages([...outgoing,...(consultation?[{role:'assistant' as const,content:consultation.reply}]:[]),{role:'assistant',content:data.reply}]);
           return data;
         }
@@ -588,12 +590,13 @@ export default function Page() {
     void call<{status:'waiting'|'superseded'|'published';basisToken?:string;conversationToken?:string;reply?:string;requestId?:string}>('/api/advisor',{
       method:'POST',signal:owned.controller.signal,body:JSON.stringify({conversationToken:token,jobId:owned.jobId,...(scope?{tripId:scope}:{})}),
     }).then(data=>{
-      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||chatRequest.current||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||!['researching','coordinating'].includes(currentTeam.current.stage))return;
+      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||(chatRequest.current&&!chatRequest.current.committed)||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||!['researching','coordinating'].includes(currentTeam.current.stage))return;
       if(data.status!=='published'||typeof data.basisToken!=='string'||acceptedConversation.current.token!==data.basisToken||typeof data.conversationToken!=='string'||!data.conversationToken||typeof data.reply!=='string'||!data.reply.trim())return;
       const publishedLedger=advisorAttempts.current.get(owned.jobId)??ledger;advisorAttempts.current.set(owned.jobId,{...publishedLedger,published:publishedLedger.published+1});
       acceptedConversation.current={token:data.conversationToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
       publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
-      setResearchAnnouncement({id:data.requestId||owned.jobId+'-advisor',text:data.reply});
+      const nextAnnouncement={id:data.requestId||owned.jobId+'-advisor',text:data.reply};
+      setResearchAnnouncement(current=>current?.required?current:nextAnnouncement);
     }).catch(()=>{/* Optional check-in failure never interrupts the traveler or retries automatically. */})
       .finally(()=>{if(advisorRequest.current===owned){advisorRequest.current=null;setAdvisorTick(tick=>tick+1);}});
   },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,advisorTick,call,cancelAdvisor,publishMessages]);

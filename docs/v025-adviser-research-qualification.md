@@ -1,0 +1,31 @@
+# v0.2.5 staged adviser and research qualification — 7 December 2026
+
+Status: staged and independently reviewed. Public v0.2.4 has not been changed by this work. This is not full itinerary/pricing or physical-phone acceptance.
+
+## What changed
+
+- A committed voice reply releases conversation scheduling after playback while optional profile/One Brain receipts continue. A pending, uncommitted consultation still preserves the decision/journal boundary.
+- A committed chat tail no longer causes the page to discard a valid independent adviser response. Profile learning tolerates assistant-only token advancement but rejects clearing, newer traveler turns and pending corrections.
+- Proactive adviser turns have a shorter output budget and omit repeated trip recaps. The existing consultation-first inference can emit a specific brief preference statement, without requiring another question or another model call. Budget/date/count/action statements wait for the validated decision. Statements are journaled as assistant statements, not traveler facts or answered questions.
+- Required clarification/failure audio after an early statement is queued once, retains priority over research announcements, and clears on a new traveler turn or Stop.
+- Research within the traveler budget is treated as a search criterion, not proof that a priced itinerary fits. Unsupported current-plan fit claims remain rejected. Hotel/activity-only research does not require a flight origin.
+
+Headroom and OmniRoute source/settings, ranking, provider pool and model selection are unchanged. No named model or provider is pinned or excluded. All app inference retains the normal Headroom path and central automatic route; qualification used an isolated gateway snapshot behind that same Headroom with the full current pool and spending policy.
+
+## Evidence and limits
+
+Artifact directory: `/Users/atescivitci/cammy/_artifacts/busola-engaged-adviser-20261207`.
+
+- Full offline suite: 1,335 passed; zero failed/skipped. Production build passed. Independent focused integration review: 236 passed. These checks do not substitute for live results.
+- Actual browser voice used prerecorded synthetic microphone audio through the real transcription, model, ElevenLabs and Simli services. This was not a physical iPhone or busy-venue test. No lip-sync quality score is claimed.
+- Earlier concurrent preference reply: 6.23 seconds acoustic speech end to first non-silent decoded output.
+- Final first preference reply: 4.1991 seconds. Input/end-of-turn: 1.8708 seconds; AI to validated conversational prefix: 1.6535 seconds; TTS to first PCM: 0.1710 seconds; renderer to first decoded sound: 0.5038 seconds. Prefix and profile learning occurred during actual active research. One prefix/TTS delivery, with no duplicate full decision speech. Model identity reported by the central stream: `claude-sonnet-5-5`; the app did not pin it. Different requests and selected models prevent attributing the whole improvement solely to this patch or promising this timing universally.
+- New watercolor/bookshop interests were saved with One Brain receipts and found on later app readback. EUR 900, two adults, one double room and the current dates were retained. See `FINAL-PREFERENCE-READBACK.json` and `voice-armed-overlap/MEASURED-TIMING.json`.
+- A second accidental fixture activation while saving the capture happened after research had ended; it is excluded from acceptance. The recorded clip is 109.969 seconds. The first measured fixture remains independently identifiable by its turn and timestamps.
+- Last research job did not pass complete itinerary/pricing acceptance: source interpretations were rejected and the bounded test-dispatch ceiling prevented completion. Prior runs produced partial itineraries with missing prices. Do not label these complete priced/verified bookings or a full sandbox quality pass.
+
+The remaining measured adviser delay is primarily input/end-of-turn and central model response time. Four seconds is still above the desired humanlike experience. Keep this limitation explicit. Native NVIDIA adapter qualification is separate and is not established by these tests.
+
+## Anthropic voice assessment
+
+Anthropic documents voice conversations, interruptions and connected tools in Claude's mobile, desktop and web apps: https://support.claude.com/en/articles/11101966-use-voice-mode . This review did not establish a documented embeddable equivalent compatible with Busola's current Headroom/OmniRoute path. No voice provider was switched; ElevenLabs remains the baseline.

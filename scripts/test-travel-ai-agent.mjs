@@ -1283,3 +1283,60 @@ test('evidence relinking never authorizes wrong amount, kind, negation or hypoth
  await assert.rejects(decideTravelTurn({messages:[msg('Our budget is EUR 5500.'),msg(latest)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model({action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind,amount,currency:'EUR',evidence:0},reply:'I have reduced your budget to {{budget}}.',reason:'Budget updated.'})}));
  }
 });
+
+
+test('research criteria are not affirmative current-plan budget claims',()=>{
+ const {unsupportedBudgetFit}=load('ai-plan-selection');
+ for(const copy of [
+  "Got it, I'm researching a quiet Bologna hotel and a small-group food experience within your {{budget}}, with transport left out. Do you prefer a central or a calmer neighborhood?",
+  'Got it — searching a quiet Bologna hotel and a small-group food experience within EUR 900, Mon 12–Thu 15 Apr 2027.',
+  "I'm researching stays in Kyoto within your budget.",
+  'Searching for a quiet hotel and a food tour within your budget.',
+  'We are looking for train and hotel options within your budget.',
+  'I’ll compare options within your budget.'
+ ])assert.equal(unsupportedBudgetFit(copy),false,copy);
+ for(const copy of [
+  'The current plan fits your budget.',
+  "I'm researching hotels within your budget, but the current plan fits your budget.",
+  "I cannot verify prices, and the current plan fits your budget.",
+  "I'm researching hotels within your budget and your selected itinerary is within your budget.",
+  "Searching within your budget means the current plan fits your budget.",
+  'The current plan fits your budget, and I will research alternatives.'
+ ])assert.equal(unsupportedBudgetFit(copy),true,copy);
+});
+
+test('explicit hotel and activity research needs no flight origin or departure question',async()=>{
+ const saved={...brief,origin:null,destination:'Bologna',startDate:'2027-04-12',endDate:'2027-04-15',budget:900,categories:['stay','activity']};
+ const messages=[msg('Please research a quiet Bologna hotel and a small-group food experience within my EUR900 budget from April 12 to 15, 2027. Leave transport out.')];
+ const decision={action:'ask',reply:'What departure airport should I use?',reason:'Research the hotel and food experience.',notes:[],briefPatch:{},evidence:{},keepOfferIds:[]};
+ await assert.rejects(decideTravelTurn({messages,savedState:{brief:saved},signal:signal(),runModel:model(decision)}),e=>e.code==='model_evidence_invalid');
+ const reply="Got it, I'm researching a quiet Bologna hotel and a small-group food experience within your {{budget}}, with transport left out. Do you prefer a central or a calmer neighborhood?";
+ const out=await decideTravelTurn({messages,savedState:{brief:saved},signal:signal(),runModel:model({...decision,action:'search',reply})});assert.equal(out.action,'search');assert.equal(out.brief.origin,null);assert.equal(out.brief.budget,900);assert.equal(out.reply,reply);
+});
+test('early consultation permits a specific grounded preference statement without forcing a question',async()=>{
+ for(const [request,reply,expected]of [
+ ['I enjoy architecture sketching.','Architecture sketching sounds like a lovely way to explore.',true],
+ ['I enjoy quieter streets and carrying my sketchbook.','I can picture you enjoying the quieter streets with your sketchbook.',true],
+ ['I enjoy architecture sketching.',"I've saved your architecture sketching preference.",false],
+ ['I enjoy architecture sketching.','Got it.',false],
+ ['Keep our budget at EUR 5500.','A relaxed pace sounds like a lovely way to explore.',false],
+ ['What was my saved budget?','Architecture sketching sounds like a lovely way to explore.',false],
+ ['Thanks, please be quiet.','Architecture sketching sounds like a lovely way to explore.',false],
+ ['I enjoy architecture sketching.','Your architecture sketching tour is booked.',false],
+ ]){
+ let delivered=0,calls=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);assert.equal(calls,1);
+ }
+});
+test('early statements cannot disguise completed profile actions or raw date-party edits; unicode questions count once',async()=>{
+ for(const [request,reply,expected]of [
+ ['I enjoy sketching and galleries.','I recorded your sketching and galleries preferences.',false],
+ ['Move our dates and keep sketching and galleries.','Sketching and galleries sound like a wonderful combination.',false],
+ ['Add a traveler who enjoys sketching and galleries.','Sketching and galleries sound like a wonderful combination.',false],
+ ['I enjoy two galleries and sketching.','Galleries and sketching sound like a wonderful combination.',false],
+ ['I enjoy sketching and galleries.','Would you prefer sketching or galleries？',true],
+ ['I enjoy sketching and galleries.','Would you prefer sketching? Or galleries？',false],
+ ['What is my current budget？','Would you prefer sketching or galleries？',false],
+ ]){
+ let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);
+ }
+});

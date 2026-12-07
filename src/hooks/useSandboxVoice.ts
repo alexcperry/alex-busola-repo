@@ -54,7 +54,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const diagnosticFlag=useRef(diagnostics);diagnosticFlag.current=diagnostics;
  const idleTimer=useRef<ReturnType<typeof setTimeout>>();
  const ownsLease=useRef(false);
- const announcement=useRef<string|null>(null);
+ const announcement=useRef<{text:string;required:boolean}|null>(null);
  const userSpeaking=useRef(false),interimSpeech=useRef(false);
  const pumpRef=useRef<()=>Promise<void>>(async()=>{});
  const pumpScheduled=useRef(false);
@@ -114,11 +114,11 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   }catch(e){if(!abort.signal.aborted&&run===epoch.current)throw e;}
  },[]);
 
- const announce=useCallback((text:string)=>{if(connected.current&&text.trim())announcement.current=text.trim();},[]);
+ const announce=useCallback((text:string,required=false)=>{if(connected.current&&text.trim()&&(!announcement.current?.required||required))announcement.current={text:text.trim(),required};},[]);
  useEffect(()=>{
   const timer=setInterval(()=>{
    if(!announcement.current||!connected.current||userSpeaking.current||processing.current||fragments.current||queue.current.length||spoken.current)return;
-   const text=announcement.current;announcement.current=null;processing.current=true;const run=epoch.current;
+   const text=announcement.current.text;announcement.current=null;processing.current=true;const run=epoch.current;
    void speak(text,run).catch(e=>{if(run===epoch.current)setError(e instanceof Error?e.message:'Research audio failed.');}).finally(()=>{if(run===epoch.current){processing.current=false;setPhase('listening');void pumpRef.current();}});
   },300);
   return()=>clearInterval(timer);
@@ -132,9 +132,13 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   try{while(queue.current.length&&current()){
    const turn=queue.current.shift()!;activeTurn=turn;setPhase('thinking');mark('brain_requested',{turnId:turn.turnId});
    const brain=new AbortController();activeBrain.current=brain;
-   let delivered=false,speech:Promise<void>|undefined;
+   let delivered=false,committed=false,speech:Promise<void>|undefined;
+   let releaseCommitted:(answer:VoiceTurnResult)=>void=()=>{};
+   const committedCore=new Promise<VoiceTurnResult>(resolve=>{releaseCommitted=resolve;});
    const deliver=(answer:VoiceTurnResult,kind:'consultation'|'committed')=>{
-    if(delivered||!current()||brain.signal.aborted)return;
+    if(!current()||brain.signal.aborted)return;
+    if(kind==='committed'&&!committed){committed=true;activeTurn=undefined;releaseCommitted(answer);}
+    if(delivered)return;
     delivered=true;if(kind==='committed')activeTurn=undefined;mark(kind==='committed'?'brain_core_committed':'brain_consultation',{...answer.trace,turnId:turn.turnId});
     speech=(async()=>{
      while(current()&&(userSpeaking.current||fragments.current))await new Promise<void>(resolve=>setTimeout(resolve,50));
@@ -143,8 +147,12 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
     // Observe failures immediately while the tracked tail request finishes.
     void speech.catch(()=>{});
    };
-   const answer=await callbacks.current.onTurn(turn.text,turn.retry,turn.action,turn.turnId,{signal:brain.signal,onCommittedReply:answer=>deliver(answer,'committed'),onConsultationReply:answer=>deliver(answer,'consultation')});
-   if(activeBrain.current===brain)activeBrain.current=null;
+   const trackedTail=callbacks.current.onTurn(turn.text,turn.retry,turn.action,turn.turnId,{signal:brain.signal,onCommittedReply:answer=>deliver(answer,'committed'),onConsultationReply:answer=>deliver(answer,'consultation')});
+   // Only an authoritative committed core can release the voice scheduler.
+   // Continue observing the receipt/profile tail; it owns no later speech or
+   // scheduling cleanup and must never overwrite a newer turn's controller.
+   void trackedTail.then(()=>{if(activeBrain.current===brain)activeBrain.current=null;},()=>{if(activeBrain.current===brain)activeBrain.current=null;if(current()&&!brain.signal.aborted)mark('brain_tail_failed',{turnId:turn.turnId});});
+   const answer=await Promise.race([trackedTail,committedCore]);
    if(!current())return;
    const correlation:Correlation=answer?{...answer.trace,...answer.timing}:{turnId:turn.turnId};
    mark(answer?'brain_returned':'brain_failed_or_cancelled',correlation);

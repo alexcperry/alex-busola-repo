@@ -179,3 +179,23 @@ test('consultation question persists before delivery without facts and survives 
 test('a bare yes after journal reconstruction retains the exact pending question without becoming an invented fact',()=>{
  const f=fixture();try{const a=f.journal.accept(input('Help us plan.')),first=start(f,a);const q={kind:'consultation',requestId:randomUUID(),turnId:a.turnId,revision:a.revision,deliveryId:randomUUID(),reply:'Would you prefer a relaxed pace?',question:true};first.recordConsultation(q);first.close();const restored=f.make();assert.equal(restored.pending().consultation.reply,q.reply);const b=restored.accept(input('Yes.',a.turnId)),next=restored.begin(b,[...b.base.userTexts,b.text],signal());const notes=next.contextNotes().join(' ');assert.match(notes,/Would you prefer a relaxed pace/);assert.match(notes,/"answer":"Yes\."/);assert.deepEqual(f.users(),['Plan our trip with EUR 5500.'],'question and yes remain raw pending dialogue until normal AI fact commit');}finally{f.cleanup();}
 });
+
+
+test('an interrupted early statement remains assistant context, never a question or saved traveler fact',()=>{
+ const f=fixture();try{
+  const a=f.journal.accept(input('I love sketching buildings.')),work=start(f,a);
+  work.recordConsultation({kind:'consultation',requestId:randomUUID(),turnId:a.turnId,revision:a.revision,deliveryId:randomUUID(),reply:'Sketching buildings sounds like a lovely way to explore.',question:false});
+  assert.match(work.contextNotes().join(' '),/pending assistant statement/);
+  const b=f.journal.accept(input('And small galleries.',a.turnId)),next=start(f,b);
+  const notes=next.contextNotes().join(' ');assert.match(notes,/"statement":"Sketching buildings/);assert.doesNotMatch(notes,/"question":"Sketching/);
+  assert.deepEqual(f.users(),['Plan our trip with EUR 5500.']);assert.equal(b.text,'I love sketching buildings. And small galleries.');
+ }finally{f.cleanup()}
+});
+
+
+test('required clarification context uses the next answer without claiming the question was never spoken',()=>{
+ const f=fixture();try{const a=f.journal.accept(input('I enjoy sketching.')),work=start(f,a);work.deferClarification('Which dates should I use?');f.commit('done',[...a.base.userTexts,a.text]);work.applied('done');work.deferClarification('Which dates should I use?');work.close();
+  const b=f.journal.accept(input('September 4 to 11, 2027.',a.turnId)),next=start(f,b);const notes=next.contextNotes().join(' ');
+  assert.match(notes,/may already have been displayed or spoken/);assert.match(notes,/never re-ask an answered question/);assert.doesNotMatch(notes,/not yet asked/);assert.match(b.text,/September 4/);
+ }finally{f.cleanup()}
+});

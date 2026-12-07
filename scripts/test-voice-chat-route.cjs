@@ -21,12 +21,13 @@ function setup(){
  const journal=createVoiceTurnJournal({scopeKey:'route-'+crypto.randomUUID(),conversation:context,persistence:{get:()=>structuredClone(raw),set:v=>{raw=structuredClone(v)},remove:()=>{raw=null}}});
  const brief={origin:'London',destination:'Lisbon, Madrid',startDate:'2027-05-11',endDate:'2027-05-20',adults:3,rooms:2,budget:5500,currency:'EUR',pinnedInterests:['Alfama food tour']};
  plans.set(originalToken,{view:{brief:structuredClone(brief)}});
- const f={context,journal,initial,originalToken,plans,logs,planner:null};
+ const learned=[],published=[];let profile={memoryEnabled:false,pendingConsent:[],advisorNotes:[],storageVersion:1};
+ const f={context,journal,initial,originalToken,plans,logs,planner:null,learned,published,enableMemory:()=>{profile.memoryEnabled=true}};
  const result=()=>{
   const view={brief:{...brief,budget:5250},plan:null,ai:{provider:'offline-injected',action:'answer',modelCallMs:1}};
   return {response:{requestId:'offline',reply:'I have kept the food tour.',spokenReply:'I have kept the food tour.',intent:{},planner:view,options:[],timing:{totalMs:1,phases:{}},searchStatus:'not_run'},state:{view,key:'fixture',offers:[]},profileFacts:[]};
  };
- const store={getProfile:()=>({memoryEnabled:false,pendingConsent:[],advisorNotes:[]}),getTrip:()=>null,getConversation:k=>structuredClone(rows.get(k)??null),saveConversation:(k,v)=>rows.set(k,structuredClone(v)),listConversations:()=>[...rows].map(([id,value])=>({id,value})),removeConversation:k=>rows.delete(k)};
+ const store={getProfile:()=>profile,setProfile:next=>(profile=next),getTrip:()=>null,getConversation:k=>structuredClone(rows.get(k)??null),saveConversation:(k,v)=>rows.set(k,structuredClone(v)),listConversations:()=>[...rows].map(([id,value])=>({id,value})),removeConversation:k=>rows.delete(k)};
  const modules={
   'next/server':{NextResponse:{json:(body,init={})=>new Response(JSON.stringify(body),{...init,headers:{'Content-Type':'application/json',...init.headers}})}},
   '@/lib/chat-stream':library('chat-stream'),
@@ -38,11 +39,12 @@ function setup(){
   '@/lib/sandbox-request-context.mjs':{withSandboxRequest:(_id,fn)=>fn()},
   '@/lib/price-display':library('price-display'),
   '@/lib/trip-conversation':{conversationForTrip:()=>context},
-  '@/lib/traveler-session':{withTravelerSession:(_request,fn)=>fn(),travelerContext:()=>undefined},
+  '@/lib/traveler-session':{withTravelerSession:(_request,fn)=>fn(),travelerContext:()=>profile.memoryEnabled?{scope:{tenantId:'offline',travelerId:'fixture'},repository:{transaction:fn=>fn(),clientProfiles:()=>({learn:(_scope,input)=>{learned.push(input);return {facts:input.disclosures}}})}}:undefined},
   '@/lib/option-receipts':{issueOptionReceipt:()=>{throw Error('No supplier operation expected')}},
   '@/lib/scoped-voice-turn':{voiceTurnJournal:()=>journal},
   '@/lib/voice-turn-journal':{VoiceTurnConflict:library('voice-turn-journal').VoiceTurnConflict},
   '@/lib/concierge-guidance':{buildConciergeGuidance:()=>({})},
+  '@/lib/shared-traveler-profile':{publishTravelerProfile:async value=>{published.push(value);return{status:'saved',recordId:'offline-profile'}}},
   '@/lib/client-profile-repository.mjs':{activeClientProfileNotes:()=>[],currentClientProfileSnapshot:x=>x},
   '@/lib/trip-planner-session':{plannerTurn:async input=>{modelCalls++;return f.planner?f.planner(input,result):result()},savePlannerState:(_trip,token,state)=>plans.set(token,structuredClone(state)),loadPlannerState:(_trip,token)=>plans.get(token)??null},
  };
@@ -144,7 +146,7 @@ test('successful decision saves actual consultation question while applying fact
 });
 
 test('a retried pending consultation is not emitted again and required clarification survives to the next turn',async()=>{
- const f=setup();try{f.env.BUSOLA_CONSULTATION_FIRST='1';f.env.BUSOLA_INCREMENTAL_DECISION='1';const a=f.accept('Help us plan.');let first=true;f.planner=async(input,result)=>{await input.onConsultation('Do you prefer a relaxed pace?');if(first){first=false;throw Error('First extraction failed');}const r=result();r.response.reply='What departure airport should I use?';r.response.planner.ai.action='ask';return r;};let delivered=0;await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onConsultationResult:()=>delivered++});const out=await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onConsultationResult:()=>delivered++});assert.equal(delivered,1);assert.equal(out.pendingClarification,'What departure airport should I use?');const reloaded=await(await f.api.GET(new Request('http://127.0.0.1:3236/api/chat'))).json();assert.equal(reloaded.pendingVoice,null);assert.equal(reloaded.pendingClarification,out.pendingClarification);assert.equal(f.context.resume().messages.at(-1).content,'Do you prefer a relaxed pace?');const b=f.accept('Relaxed please.',a.turnId),next=f.journal.begin(b,[...b.base.userTexts,b.text],new AbortController().signal);assert.match(next.contextNotes().join(' '),/Required clarification not yet asked/);assert.match(next.contextNotes().join(' '),/departure airport/);}finally{f.cleanup();}
+ const f=setup();try{f.env.BUSOLA_CONSULTATION_FIRST='1';f.env.BUSOLA_INCREMENTAL_DECISION='1';const a=f.accept('Help us plan.');let first=true;f.planner=async(input,result)=>{await input.onConsultation('Do you prefer a relaxed pace?');if(first){first=false;throw Error('First extraction failed');}const r=result();r.response.reply='What departure airport should I use?';r.response.planner.ai.action='ask';return r;};let delivered=0;await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onConsultationResult:()=>delivered++});const out=await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onConsultationResult:()=>delivered++});assert.equal(delivered,1);assert.equal(out.pendingClarification,'What departure airport should I use?');const reloaded=await(await f.api.GET(new Request('http://127.0.0.1:3236/api/chat'))).json();assert.equal(reloaded.pendingVoice,null);assert.equal(reloaded.pendingClarification,out.pendingClarification);assert.equal(f.context.resume().messages.at(-1).content,'Do you prefer a relaxed pace?');const b=f.accept('Relaxed please.',a.turnId),next=f.journal.begin(b,[...b.base.userTexts,b.text],new AbortController().signal);assert.match(next.contextNotes().join(' '),/Required trip clarification remains unresolved/);assert.match(next.contextNotes().join(' '),/departure airport/);}finally{f.cleanup();}
 });
 test('consultation stays disabled without the explicit staging flag',async()=>{
  const f=setup();try{const a=f.accept('Help us plan.');f.planner=async(input,result)=>{assert.equal(input.consultationFirst,false);return result();};const out=await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}));assert.equal(out.consultationDeliveryId,undefined);}finally{f.cleanup();}
@@ -155,4 +157,36 @@ test('consultation capability is explicit only when enabled and preserves defaul
 });
 test('trusted pending essential clarification suppresses an optional preview even when the model requests one',async()=>{
  const f=setup();try{f.env.BUSOLA_CONSULTATION_FIRST='1';f.env.BUSOLA_INCREMENTAL_DECISION='1';const a=f.accept('Help us plan.');f.planner=async(input,result)=>{assert.equal(await input.onConsultation('Would you prefer a relaxed pace?'),true);const r=result();r.response.reply='What departure airport should I use?';r.response.planner.ai.action='ask';return r;};await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}));assert.equal(f.journal.requiredClarification(),'What departure airport should I use?');const b=f.accept('Yes.',a.turnId);let delivered=0;f.planner=async(input,result)=>{assert.equal(await input.onConsultation('Would you prefer lively exploring?'),false);assert.equal(f.journal.pending().consultation,undefined);return result();};await library('chat-stream').readChatEventStream(await f.run(b,{stream:true}),{onConsultationResult:()=>delivered++});assert.equal(delivered,0);}finally{f.cleanup();}
+});
+
+for(const change of ['assistant','clear','user','pending_voice','active_user'])test(`profile tail lineage handles ${change} while extraction is delayed`,async()=>{
+ const f=setup(),tail=deferred(),accepted=deferred();f.enableMemory();f.env.BUSOLA_INCREMENTAL_DECISION='1';
+ f.planner=async(_input,result)=>({...result(),profileTail:tail.promise});let reading;
+ try{
+  const a=f.accept('We love photography.');
+  reading=library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onAcceptedResult:body=>accepted.resolve(body)});
+  const core=await accepted.promise;
+  if(change==='assistant')assert.ok(f.context.appendFinding({expectedToken:core.conversationToken,generation:f.context.captureGeneration(),reply:'Would you enjoy a relaxed afternoon?',searchStatus:'not_run',options:[],intent:{}}));
+  if(change==='clear')f.context.clear();
+  if(change==='user')assert.ok(f.context.save({userTexts:[...f.initial,a.text,'Actually that preference is my friend’s.'],reply:'Noted.',prior:f.context.load(core.conversationToken,[...f.initial,a.text,'Actually that preference is my friend’s.']),generation:f.context.captureGeneration(),options:[],searchStatus:'not_run'}));
+  if(change==='active_user')f.context.beginTurn();
+  if(change==='pending_voice')f.accept('Actually that preference is my friend’s.');
+  tail.resolve({status:'complete',facts:[{scope:'traveler',field:'interests',value:'photography',evidence:'We love photography.'}]});
+  await reading;
+  assert.equal(f.learned.length,change==='assistant'?1:0);
+  assert.equal(f.published.length,change==='assistant'?1:0);
+  if(change==='assistant')assert.equal(f.learned[0].disclosures[0].value,'photography');
+ }finally{tail.resolve({status:'complete',facts:[]});await reading?.catch(()=>{});f.cleanup()}
+});
+
+test('non-streaming profile learning retains its own foreground lease',async()=>{
+ const f=setup();f.enableMemory();f.planner=async(_input,result)=>({...result(),profileFacts:[{scope:'traveler',field:'interests',value:'photography',evidence:'We love photography.'}]});
+ try{await(await f.run(f.accept('We love photography.'))).json();assert.equal(f.learned.length,1);assert.equal(f.published.length,1);}finally{f.cleanup()}
+});
+
+
+for(const [reply,question]of [['Sketching buildings sounds like a lovely way to explore.',false],['Would you enjoy sketching buildings？',true]])test(`consultation journals the actual speech act: ${question?'question':'statement'}`,async()=>{
+ const f=setup();try{f.env.BUSOLA_CONSULTATION_FIRST='1';f.env.BUSOLA_INCREMENTAL_DECISION='1';const a=f.accept('I love sketching buildings.');f.planner=async input=>{await input.onConsultation(reply);throw Error('Controlled incomplete facts')};let seen;
+ const out=await library('chat-stream').readChatEventStream(await f.run(a,{stream:true}),{onConsultationResult:v=>seen=v});assert.equal(seen.question,question);assert.equal(f.journal.pending().consultation.question,question);assert.equal(out.voicePending,true);assert.equal(f.context.resume().conversationToken,f.originalToken);
+ }finally{f.cleanup()}
 });

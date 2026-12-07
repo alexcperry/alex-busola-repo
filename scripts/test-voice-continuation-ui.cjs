@@ -20,6 +20,7 @@ const Page=compiled(filename,name=>{
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{},optionId:o=>o.result.supplierProductId};
  if(name==='@/components/VoiceAvatarPanel')return{__esModule:true,default:p=>{voice=p;return null}};
  if(name==='@/components/ConversationPanel')return{__esModule:true,default:p=>{conversation=p;return null}};
+ if(name==='@/components/TravelTeamPanel')return{__esModule:true,default:()=>null,travelTeamScope:brief=>JSON.stringify(brief)};
  if(name.startsWith('@/components/'))return{__esModule:true,default:()=>null};
  return native(name);
 }).default;
@@ -33,19 +34,20 @@ const userTexts=messages=>messages.filter(m=>m.role==='user').map(m=>m.content);
 
 function fixture(initialUsers=['Our budget is EUR 5500.']){
  let stored=null,head='initial-context',serial=0;
- const records=new Map(),accepts=[],chats=[],researches=[];
+ const records=new Map(),accepts=[],chats=[],researches=[],advisers=[];
  function commit(token,texts){
   records.set(token,{conversationToken:token,messages:texts.slice(-8).flatMap(text=>[{role:'user',content:text.length>1800?text.slice(0,1800)+' [truncated]':text},{role:'assistant',content:'Recorded response.'}]),acceptedMessages:texts.map(content=>({role:'user',content})),savedAt:1,offersExpired:false});head=token;
  }
  commit(head,initialUsers);
  const conversationStore={resume:token=>structuredClone(records.get(token??head)??null),captureGeneration:()=> 'generation'};
  const journal=createVoiceTurnJournal({scopeKey:'ui-'+randomUUID(),conversation:conversationStore,persistence:{get:()=>structuredClone(stored),set:v=>{stored=structuredClone(v)},remove:()=>{stored=null}}});
- const f={journal,accepts,chats,researches,initialUsers,conversationStore,acceptHook:null,chatHook:null,researchHook:null,cleanup:()=>journal.clear()};
+ const f={journal,accepts,chats,researches,advisers,initialUsers,conversationStore,acceptHook:null,chatHook:null,researchHook:null,cleanup:()=>journal.clear()};
  f.fetch=async(url,init)=>{
   if(url==='/api/trip')return response(null);
   if(url==='/api/memory')return response({memoryEnabled:false,pendingConsent:[]});
   if(url==='/api/chat'&&!init.method)return response({...conversationStore.resume(),consultationFirst:true,pendingVoice:journal.pending()});
   const body=init.body?JSON.parse(init.body):null;
+  if(url==='/api/advisor'){advisers.push(body);if(f.advisorHook)return f.advisorHook(body);throw Error('Unexpected adviser request');}
   if(url==='/api/research'){
    researches.push(body);if(f.researchHook)return f.researchHook(body);
    throw Error('Unexpected research request');
@@ -249,4 +251,64 @@ test('first typed submission waits for server capability discovery before choosi
   await act(async()=>{recovery.resolve(response({...f.conversationStore.resume(),consultationFirst:true,pendingVoice:null}));await Promise.resolve()});
   assert.equal(f.accepts.length,1);assert.equal(f.chats[0].body.channel,'typed');assert.equal(f.chats[0].body.voiceTurn.turnId,f.accepts[0].turnId);
  }finally{recovery.resolve(response(null));await close()}
+});
+
+
+test('adviser speaks while actual research stream and committed profile tail remain pending',async()=>{
+ const f=fixture(),tail=deferred(),research=deferred(),committed=deferred(),published=deferred();
+ const brief={origin:'Edinburgh',destination:'Prague, Vienna',startDate:'2027-09-04',endDate:'2027-09-11',adults:2,rooms:1,budget:3200,currency:'EUR',interests:[],pinnedInterests:[],preferences:[]};
+ f.chatHook=async(_body,_n,result,signal)=>createChatEventStream(signal,async(_s,_p,_t,accept)=>{const core={...result,aiStatus:'ready',planner:{brief,researchPending:true,notes:[]}};accept(core);await tail.promise;return Response.json(core)});
+ f.researchHook=async()=>createChatEventStream(new AbortController().signal,async(_s,_p,team)=>{team({jobId:'active-job',sequence:1,at:Date.now(),stage:'researching',brief,sourcedOptions:[],specialists:['flight','stay','transfer','activity'].map(specialist=>({specialist,status:'queued',summary:'Research delegated.',offerIds:[],cautions:[],elapsedMs:0}))});await research.promise;return Response.json({...payload('Complete.','finding'),basisToken:'adviser-token',planner:{brief,researchPending:false}})});
+ f.advisorHook=async body=>{published.resolve();return response({status:'published',basisToken:body.conversationToken,conversationToken:'adviser-token',reply:'Would you enjoy exploring local markets?',requestId:'adviser-request'})};
+ const close=await mount(f);let call;
+ try{
+  call=await begin('Please research while we talk.',{turnId:randomUUID(),onCommittedReply:()=>committed.resolve()});
+  await act(async()=>{await committed.promise;await Promise.resolve()});
+  for(let i=0;i<20&&!voice.announcement;i++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5))});
+  assert.equal(f.researches.length,1);assert.equal(f.advisers.length,1);
+  assert.equal(voice.announcement.text,'Would you enjoy exploring local markets?','committed bookkeeping must not discard a valid adviser turn');
+  assert.ok(conversation.messages.some(m=>m.content==='Would you enjoy exploring local markets?'));
+  await act(async()=>{tail.resolve();research.resolve();await call.promise});
+ }finally{tail.resolve();research.resolve();await call?.promise.catch(()=>{});await close()}
+});
+
+
+for(const failure of [false,true])test(`early statement queues ${failure?'failure explanation':'essential clarification'} without losing the spoken prefix`,async()=>{
+ const f=fixture();f.chatHook=async(body,_n,result,signal)=>createChatEventStream(signal,async(_s,_p,_t,accept,consult)=>{
+  consult({kind:'consultation',requestId:'statement',turnId:body.voiceTurn.turnId,revision:body.voiceTurn.revision,deliveryId:'early-statement',reply:'Sketching buildings sounds like a lovely way to explore.',question:false});
+  if(failure)return Response.json({...result,voicePending:true,consultationDeliveryId:'early-statement',consultationFollowup:'failure',reply:'I could not apply that change. Your words are saved.'});
+  const core={...result,aiStatus:'ready',consultationDeliveryId:'early-statement',pendingClarification:'Which travel dates should I use?'};accept(core);return Response.json(core);
+ });
+ const close=await mount(f);const spoken=[];try{
+  const call=await begin('I love sketching buildings.',{turnId:randomUUID(),onConsultationReply:text=>spoken.push(text),onCommittedReply:text=>spoken.push(text)});await finish(call.promise);
+  assert.deepEqual(spoken,['Sketching buildings sounds like a lovely way to explore.']);assert.equal(voice.announcement.required,true);assert.equal(voice.announcement.text,failure?'I could not apply that change. Your words are saved.':'Which travel dates should I use?');
+ }finally{await close()}
+});
+
+for(const reset of ['new-turn','stop'])test(`same-tick research completion cannot replace a required clarification; ${reset} clears it`,async()=>{
+ const f=fixture(),tail=deferred(),coreReady=deferred();let first=true;
+ const brief={origin:'Edinburgh',destination:'Prague, Vienna',startDate:'2027-09-04',endDate:'2027-09-11',adults:2,rooms:1,budget:3200,currency:'EUR',interests:[],pinnedInterests:[],preferences:[]};
+ f.chatHook=async(body,_n,result,signal)=>{
+  if(!first)return response(result);first=false;
+  return createChatEventStream(signal,async(_s,_p,_t,accept,consult)=>{
+   consult({kind:'consultation',requestId:'priority-statement',turnId:body.voiceTurn.turnId,revision:body.voiceTurn.revision,deliveryId:'priority-prefix',reply:'Sketching buildings sounds like a lovely way to explore.',question:false});
+   const core={...result,aiStatus:'ready',consultationDeliveryId:'priority-prefix',pendingClarification:'Which travel dates should I use?',planner:{brief,researchPending:true,notes:[]}};
+   accept(core);coreReady.resolve();await tail.promise;return Response.json(core);
+  });
+ };
+ // Resolve immediately in the same React batch as the accepted-core effect.
+ // The actual page must reconcile the matching token while the chat tail is held.
+ f.researchHook=async body=>response({...payload('The research results are ready.','priority-research'),basisToken:body.conversationToken,planner:{brief,researchPending:false,notes:[]}});
+ const close=await mount(f);let call;
+ try{
+  call=await begin('I love sketching buildings.',{turnId:randomUUID()});
+  for(let i=0;i<30&&!conversation.messages.some(m=>m.content==='The research results are ready.');i++)await act(async()=>{await new Promise(resolve=>setTimeout(resolve,5))});
+  assert.equal(f.researches.length,1,'real page delegated and reconciled the research response');
+  assert.ok(conversation.messages.some(m=>m.content==='The research results are ready.'));
+  assert.equal(voice.announcement?.required,true);
+  assert.equal(voice.announcement.text,'Which travel dates should I use?','ordinary completion must not erase queued essential speech');
+  if(reset==='stop')await act(async()=>voice.onVoiceStop());
+  else {const next=await begin('September fourth to eleventh.',{turnId:randomUUID()});await finish(next.promise);}
+  assert.equal(voice.announcement,null,'explicit stop or a new traveler turn clears stale required speech');
+ }finally{tail.resolve();await act(async()=>{await call?.promise.catch(()=>{})});await close()}
 });

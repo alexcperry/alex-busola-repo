@@ -3,7 +3,7 @@ import type {ResumedConversation} from './durable-conversation-context';
 
 type Base={token?:string;messages:{role:'user'|'assistant';content:string}[];userTexts:string[]};
 export type VoiceTurnReceipt={turnId:string;revision:number;text:string;base:Base;appliedReply?:string;consultation?:ConsultationEvent};
-type Entry=VoiceTurnReceipt&{fragment:string;supersedes?:string;generation:string;appliedToken?:string;at:number;consultation?:ConsultationEvent;pendingClarification?:string;dialogue?:{question:string;answer:string}[]};
+type Entry=VoiceTurnReceipt&{fragment:string;supersedes?:string;generation:string;appliedToken?:string;at:number;consultation?:ConsultationEvent;pendingClarification?:string;dialogue?:{question?:string;statement?:string;answer:string}[]};
 type Journal={revision:number;entries:Entry[]};
 type Persistence={get():unknown;set(value:Journal):void;remove():void};
 type Conversation={resume(token?:unknown):ResumedConversation|null;captureGeneration():string};
@@ -56,7 +56,7 @@ export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Da
    // Only the NEW fragment is evaluated against that committed history.
   }
   if(text.length>4000||source.userTexts.length>=80)throw new VoiceTurnConflict('These saved words are too long for one turn. Please reopen the conversation.');
-  const entry:Entry={turnId:input.turnId,revision:state.revision+1,text,fragment,...(input.supersedes?{supersedes:input.supersedes}:{}),base:source,generation,at:now(),dialogue:[...(prior?.dialogue??[]),...(prior?.consultation?[{question:prior.consultation.reply,answer:fragment}]:[])].slice(-8),...((prior??last)?.pendingClarification?{pendingClarification:(prior??last)!.pendingClarification}:{})};
+  const entry:Entry={turnId:input.turnId,revision:state.revision+1,text,fragment,...(input.supersedes?{supersedes:input.supersedes}:{}),base:source,generation,at:now(),dialogue:[...(prior?.dialogue??[]),...(prior?.consultation?[{...(prior.consultation.question?{question:prior.consultation.reply}:{statement:prior.consultation.reply}),answer:fragment}]:[])].slice(-8),...((prior??last)?.pendingClarification?{pendingClarification:(prior??last)!.pendingClarification}:{})};
   persistence.set({revision:entry.revision,entries:[...state.entries.slice(-15),entry]});
   work.get(scopeKey)?.controller.abort(aborted());work.delete(scopeKey);
   return {turnId:entry.turnId,revision:entry.revision,text:entry.text,base:entry.base};
@@ -72,7 +72,7 @@ export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Da
   const assertBasis=()=>{assertCurrent();if(!same(users(conversation.resume()),entry.base.userTexts))throw new VoiceTurnConflict('The conversation changed before this speech decision could be saved.');};
   return {signal:combined,assertCurrent,assertBasis,
    consultationReceipt(){return read().entries.at(-1)?.consultation;},
-   contextNotes(){const latest=read().entries.at(-1);return [...(latest?.consultation?['Already delivered pending assistant question; do not repeat it: '+latest.consultation.reply]:[]),...(latest?.dialogue?.length?['Pending dialogue context (assistant questions are not traveler facts): '+JSON.stringify(latest.dialogue)]:[]),...(latest?.pendingClarification?['Required clarification not yet asked; give it priority if still needed, rather than another optional question: '+latest.pendingClarification]:[])];},
+   contextNotes(){const latest=read().entries.at(-1);return [...(latest?.consultation?['Already delivered pending assistant '+(latest.consultation.question?'question':'statement')+'; do not repeat it: '+latest.consultation.reply]:[]),...(latest?.dialogue?.length?['Pending dialogue context (assistant utterances are not traveler facts): '+JSON.stringify(latest.dialogue)]:[]),...(latest?.pendingClarification?['Required trip clarification remains unresolved and may already have been displayed or spoken. Use a clear current traveler answer; never re-ask an answered question. If still missing, clarify before another optional question: '+latest.pendingClarification]:[])];},
    recordConsultation(event:ConsultationEvent){assertBasis();if(event.turnId!==entry.turnId||event.revision!==entry.revision)throw new VoiceTurnConflict('This consultation belongs to another turn.');const state=read(),latest=state.entries.at(-1)!;if(latest.consultation)throw new VoiceTurnConflict('A consultation is already recorded.');persistence.set({...state,entries:[...state.entries.slice(0,-1),{...latest,consultation:event}]});},
    deferClarification(text:string){assertCurrent();const state=read(),latest=state.entries.at(-1)!;persistence.set({...state,entries:[...state.entries.slice(0,-1),{...latest,pendingClarification:text}]});},
    applied(token:string){

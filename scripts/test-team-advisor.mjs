@@ -113,3 +113,12 @@ test('proactive consultation respects actual four-plus-five nights and avoids un
 test('single-city accepted night count remains a truthful warm planning observation',async()=>{
  const text='With five nights in Lisbon, you can keep some time flexible.';assert.equal(await composer()({...composeInput(),runModel:async()=>({content:JSON.stringify({action:'say',text,offerIds:[]}),provider:'offline'})}),text);
 });
+
+
+test('proactive adviser keeps a short conversational turn rather than a long spoken recap',async()=>{
+ const input=composeInput();let options;
+ input.runModel=async(_messages,_signal,opts)=>{options=opts;return {provider:'test',content:JSON.stringify({action:'say',text:'Would you prefer exploring local markets or spending more time photographing the streets?',offerIds:[]})}};
+ assert.match(await composer()(input),/local markets/);assert.ok(options.maxTokens<=200);
+ input.runModel=async()=>({provider:'test',content:JSON.stringify({action:'say',text:'I understand your travel preferences and am thinking about what would suit you. '.repeat(4),offerIds:[]})});
+ await assert.rejects(()=>composer()(input),/Invalid advisor check-in/);
+});
