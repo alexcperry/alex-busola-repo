@@ -1,5 +1,5 @@
 import type {PlannerBrief,PlannerKind} from './trip-planner-types';
-export interface SourceSlot {id:string;kind:PlannerKind;label:string;origin:string;destination:string;startDate:string;endDate:string;mode:'oneway'|'room'|'airport-arrival'|'airport-departure'|'intercity'|'experience';occupancy?:number;}
+export interface SourceSlot {id:string;kind:PlannerKind;label:string;origin:string;destination:string;startDate:string;endDate:string;mode:'oneway'|'room'|'airport-arrival'|'airport-departure'|'intercity'|'experience';occupancy?:number;requiresFlightSlot?:string;}
 const kinds:PlannerKind[]=['flight','stay','transfer','activity'];
 export function sourceSlots(b:PlannerBrief):SourceSlot[] {
  const stops=b.stops;
@@ -37,4 +37,14 @@ export function sourceSlots(b:PlannerBrief):SourceSlot[] {
 }
 export function slotBrief(b:PlannerBrief,s:SourceSlot):PlannerBrief{
  return {...b,origin:s.origin,destination:s.destination,startDate:s.startDate,endDate:s.endDate,...(s.occupancy?{rooms:1,adults:s.occupancy,children:0}:{})};
+}
+
+/** Source airport legs as alternatives; only the AI's eventual air choice makes them required. */
+export function sourceCandidateSlots(b:PlannerBrief):SourceSlot[]{
+ const base=sourceSlots(b),access:SourceSlot[]=[];
+ for(const leg of base.filter(slot=>slot.mode==='intercity')){
+  access.push({id:leg.id+'_to_airport',kind:'transfer',mode:'airport-departure',origin:'',destination:leg.origin,startDate:leg.startDate,endDate:leg.startDate,label:leg.origin+' city → airport for intercity flight',requiresFlightSlot:leg.id});
+  access.push({id:leg.id+'_from_airport',kind:'transfer',mode:'airport-arrival',origin:'',destination:leg.destination,startDate:leg.startDate,endDate:leg.startDate,label:leg.destination+' airport → city after intercity flight',requiresFlightSlot:leg.id});
+ }
+ return [...base,...access];
 }

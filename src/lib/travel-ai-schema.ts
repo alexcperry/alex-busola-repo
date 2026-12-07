@@ -1,6 +1,6 @@
 /** JSON schemas constrain model tool arguments. They never choose an action,
  * product, itinerary description or reply on the traveler's behalf. */
-import {sourceSlots} from './trip-source-slots';
+import {sourceCandidateSlots} from './trip-source-slots';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 
 type Schema=Record<string,unknown>;
@@ -50,9 +50,9 @@ export function travelRecommendationSchema(brief:PlannerBrief,offers:readonly Pl
  const wanted=[...new Set(brief.categories?.length?brief.categories:KINDS)];
  const eligible=offers.filter(o=>wanted.includes(o.kind)),ids=[...new Set(eligible.map(o=>o.id))];
  const dates=calendarDates(brief);
- const slots=sourceSlots(brief);
+ const slots=sourceCandidateSlots(brief);
  const keys=slots.length?slots.map(s=>s.id):wanted;
- const offerIds=obj(Object.fromEntries(keys.map(key=>[key,{type:['string','null'],enum:[...new Set(eligible.filter(o=>(o.sourceSlot??o.kind)===key).map(o=>o.id)),null]}])),keys);
+ const offerIds=obj(Object.fromEntries(keys.map(key=>[key,{type:['string','null'],enum:[...new Set(eligible.filter(o=>(o.sourceSlot??o.kind)===key).map(o=>o.id)),null],...(slots.find(slot=>slot.id===key)?.requiresFlightSlot?{description:'Select a sourced airport connection only when '+slots.find(slot=>slot.id===key)!.requiresFlightSlot+' uses a flight. Otherwise return null. Each ground journey is separately priced.'}:{})}])),keys);
  const dayFields={date:dates.length?{type:'string',enum:dates}:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'},description:text(1800)};
  const dayIds=projectDatedDays?eligible.filter(offer=>offer.kind==='activity').map(offer=>offer.id):ids;
  const day=obj({...dayFields,offerIds:{type:'array',items:dayIds.length?{type:'string',enum:dayIds}:{type:'string'},maxItems:Math.min(dayIds.length,12)}},['date','description','offerIds']);

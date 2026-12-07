@@ -1340,3 +1340,11 @@ test('early statements cannot disguise completed profile actions or raw date-par
  let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);
  }
 });
+test('redundant continue during running research is a no-op that preserves a new preference',async()=>{
+ const request='I always enjoy street photography and relaxed mornings.';
+ const p={action:'answer',briefPatch:{interests:['street photography']},evidence:{interests:request},researchControl:{action:'continue',evidence:0},notes:[],keepOfferIds:[],reply:'Street photography sounds lovely at a relaxed pace.',reason:'Understand the preference.'};
+ const r=await decideTravelTurn({messages:[msg(request)],savedState:{brief,researchInProgress:true},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model(p)});assert.ok(r.brief.interests.includes('street photography'));assert.equal(r.researchAllowed,true);
+ await assert.rejects(decideTravelTurn({messages:[msg(request)],savedState:{brief,researchInProgress:false},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model(p)}),e=>e.code==='model_evidence_invalid');
+ for(const action of ['pause','stop'])await assert.rejects(decideTravelTurn({messages:[msg(request)],savedState:{brief,researchInProgress:true},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model({...p,researchControl:{action,evidence:0}})}),e=>e.code==='model_evidence_invalid');
+ await assert.rejects(decideTravelTurn({messages:[msg('Stop researching now.')],savedState:{brief,researchInProgress:true},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model({...p,briefPatch:{},researchControl:{action:'continue',evidence:0}})}),e=>e.code==='model_evidence_invalid');
+});

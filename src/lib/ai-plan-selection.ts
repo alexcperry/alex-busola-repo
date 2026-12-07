@@ -1,7 +1,7 @@
 /** Price arithmetic and evidence checks for choices made by the conversational model.
  * This tool does not rank offers, invent alternatives or write a conversational reply. */
 import {plannerLine,type TripPlan,type PlannerDay,type PlannerLine,type UpgradeSuggestion} from './trip-planner-plan';
-import {sourceSlots,slotBrief,type SourceSlot} from './trip-source-slots';
+import {sourceSlots,sourceCandidateSlots,slotBrief,type SourceSlot} from './trip-source-slots';
 import type {PlannerBrief,PlannerKind,PlannerOffer} from './trip-planner-types';
 
 export interface AIPlanDay extends PlannerDay { offerIds?:string[] }
@@ -97,8 +97,8 @@ function datedSchedule(days:PlannerDay[], proposed:AIPlanDay[], slots:SourceSlot
     add('room',slot=>`Check out of ${slot.label}.`,slot=>slot.endDate===date);
     add('airport-departure',slot=>`Transfer from ${slot.destination} to the airport.`);
     add('oneway',slot=>`Planned flight from ${slot.origin} to ${slot.destination}.`);
-    add('airport-arrival',slot=>`Transfer from the airport into ${slot.destination}.`);
     add('intercity',slot=>`Travel from ${slot.origin} to ${slot.destination}.`);
+    add('airport-arrival',slot=>`Transfer from the airport into ${slot.destination}.`);
     add('room',slot=>`Check in to ${slot.label}.`);
     items.push(...(activities.get(date)??[]));
     if(!items.length){
@@ -173,15 +173,16 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   if(!s||typeof s!=='object'||!s.offerIds||typeof s.offerIds!=='object'||Array.isArray(s.offerIds)||!Array.isArray(s.days))return {ok:false,issues:[{code:'selection_shape',message:'Return offerIds and a model-written days array.'}]};
   if(!validDate(b.startDate)||!validDate(b.endDate)||b.endDate<=b.startDate||(Date.parse(b.endDate)-Date.parse(b.startDate))/86400000>365||!b.destination?.trim()||!Number.isInteger(b.adults)||!b.adults||b.adults<1)return {ok:false,issues:[{code:'brief_incomplete',message:'Dates, destination and adult party information are needed before assembling a priced itinerary.'}]};
   const wanted=[...new Set(b.categories?.length?b.categories:KINDS)];
-  const slots=sourceSlots(b);
-  const bySlot=new Map(slots.map(slot=>[slot.id,slot]));
-  const wantedKeys=slots.length?slots.map(s=>s.id):wanted;
+  const candidates=sourceCandidateSlots(b);
   const pool=new Map<string,PlannerOffer>();
   for(const o of x.offers){if(pool.has(o.id)){if(JSON.stringify(pool.get(o.id))!==JSON.stringify(o))issue('ambiguous_offer_id','The source pool contains conflicting data for one ID.',o.kind,o.id);}else pool.set(o.id,o);}
-  for(const key of wantedKeys)if(!Object.prototype.hasOwnProperty.call(s.offerIds,key))issue('component_missing',`Choose a sourced ${key} ID, or explicitly return null and explain that this component is still unpriced.`,bySlot.get(key)?.kind??key as PlannerKind);
+  const slots=candidates.filter(slot=>!slot.requiresFlightSlot||Boolean(pool.get(s.offerIds[slot.requiresFlightSlot]??'')&&sourcedTransportMode(pool.get(s.offerIds[slot.requiresFlightSlot]??'')!)==='flight'));
+  const bySlot=new Map(candidates.map(slot=>[slot.id,slot]));
+  const wantedKeys=slots.length?slots.map(slot=>slot.id):wanted;
+  for(const key of wantedKeys.filter(key=>!bySlot.get(key)?.requiresFlightSlot))if(!Object.prototype.hasOwnProperty.call(s.offerIds,key))issue('component_missing',`Choose a sourced ${key} ID, or explicitly return null and explain that this component is still unpriced.`,bySlot.get(key)?.kind??key as PlannerKind);
   const lines:PlannerLine[]=[];const selectedIds=new Set<string>();
   for(const [key,id] of Object.entries(s.offerIds)){
-    if(!wantedKeys.includes(key)){issue('unexpected_component','Only components requested in this brief belong in the selected trip.');continue;}
+    if(!wantedKeys.includes(key)){if(bySlot.get(key)?.requiresFlightSlot&&id===null)continue;issue('unexpected_component','Only components requested in this brief belong in the selected trip.');continue;}
     const slot=bySlot.get(key),kind=slot?.kind??key as PlannerKind;
     const makeLine=(offer:PlannerOffer|null)=>{
       const line=plannerLine(slot?slotBrief(b,slot):b,kind,offer);
@@ -200,6 +201,7 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
     }
     selectedIds.add(id);lines.push(makeLine(structuredClone(offer)));
   }
+  for(const slot of slots.filter(slot=>slot.requiresFlightSlot&&!Object.prototype.hasOwnProperty.call(s.offerIds,slot.id)))lines.push({...plannerLine(slotBrief(b,slot),slot.kind,null),label:slot.label,sourceSlot:slot.id});
   issues.push(...transportNarrativeIssues(s,slots,lines));
   const protectedOffers=protectedProducts(x);
   if(x.protectedOfferIds?.some(id=>!x.previousPlan?.lines.some(l=>l.offer?.id===id)))issue('unknown_protected_id','A protected ID must identify a previous selected product.');
@@ -240,14 +242,14 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
 }
 
 export function unsupportedBudgetFit(copy:string):boolean {
- return copy.split(/[.!?;\n]|,?\s+\b(?:but|and)\b\s+(?=(?:the|this|our|your|we|I)\b)/i).some(sentence=>{
+ return copy.split(/[.!?;\n]|,\s+(?=(?:the|this|our|your|we|I)\b)|,?\s+\b(?:but|and)\b\s+(?=(?:the|this|our|your|we|I)\b)/i).some(sentence=>{
   const budgetClaim=/\b(?:fits?|within|under|affordable)\b[^.!?]*\bbudget\b|\bbudget\b[^.!?]*\b(?:fits?|sufficient|enough)\b/i.test(sentence);
   if(!budgetClaim||/\b(?:not|cannot|can't|can’t|unknown|unconfirmed|whether|if|until)\b/i.test(sentence))return false;
   // Search constraints describe what to find, not evidence that a current plan fits.
   // An affirmative result in that same clause still needs the usual proof.
   const criteria=sentence.replace(/^\s*(?:got it|understood|okay|ok)[,\s—–:-]+/i,'');
-  const researching=/^\s*(?:(?:I|we)(?:[’']m|[’']re| am| are)\s+)?(?:researching|searching(?: for)?|looking for)\b|^\s*(?:I[’']ll|I will|we[’']ll|we will|we need to|I need to|let[’']s)\s+(?:look for|search for|find|seek|compare)\b/i.test(criteria);
-  const resultClaim=/\b(?:plan|itinerary|selection|total|trip)\b[^,;]*\b(?:fits?|is|are|comes?|falls?|stays?|remains?)\b[^,;]*\b(?:budget|within|under|affordable)\b|\bbudget\b[^,;]*\b(?:is|seems?)\s+(?:sufficient|enough)\b/i.test(criteria);
+  const researching=/^\s*(?:(?:I|we)(?:[’']m|[’']re| am| are)\s+)?(?:researching|checking|building|exploring|planning|searching(?: for)?|looking for)\b|^\s*(?:I[’']ll|I will|we[’']ll|we will|we need to|I need to|let[’']s)\s+(?:look for|search for|find|seek|compare|research|check|build|explore|plan)\b/i.test(criteria);
+  const resultClaim=/\b(?:plan|itinerary|selection|total|trip|hotel|flights?|options?|rooms?|packages?|fares?|stay|transfers?|activities|tour)\b\s+(?:(?:already|currently|still)\s+)?(?:fits?|is|are|comes?|falls?|stays?|remains?)\b[^,;]*\b(?:budget|within|under|affordable)\b|\bbudget\b[^,;]*\b(?:is|seems?)\s+(?:sufficient|enough)\b/i.test(criteria);
   return !researching||resultClaim;
  });
 }
@@ -261,7 +263,7 @@ function coherenceNotesFor(b:PlannerBrief,lines:PlannerLine[]):string[]{
     for(const [suffix,label] of [['to_airport',`${slot.origin} hotel → airport for intercity flight`],['from_airport',`${slot.destination} airport → hotel after intercity flight`]]){
       if(!lines.some(line=>line.sourceSlot===`${slot.id}_${suffix}`))lines.push({sourceSlot:`${slot.id}_${suffix}`,kind:'transfer',label,offer:null,total:null,calculation:'Airport access for the selected intercity flight has not been sourced or priced.',locked:false});
     }
-    coherenceNotes.push(`Airport access in ${slot.origin} and ${slot.destination} for the intercity flight still needs sourcing; the displayed amount is a partial subtotal.`);
+    if(lines.some(line=>[`${slot.id}_to_airport`,`${slot.id}_from_airport`].includes(line.sourceSlot??'')&&line.total===null))coherenceNotes.push(`Airport access in ${slot.origin} and ${slot.destination} for the intercity flight still needs sourcing; the displayed amount is a partial subtotal.`);
   }
   for(const stop of b.stops??[]){
     const roomLines=slots.filter(slot=>slot.mode==='room'&&slot.destination===stop.city&&slot.startDate===stop.checkIn).flatMap(slot=>lines.filter(line=>line.sourceSlot===slot.id&&line.offer));
@@ -281,9 +283,10 @@ export function projectPlanCoherence(brief:PlannerBrief,original:TripPlan):TripP
 /** The agent receives trusted prices and already-calculated component totals.
  * It chooses among these; order is source order and is not a hidden ranking. */
 export function aiOfferCatalog(brief:PlannerBrief,offers:readonly PlannerOffer[]){
+  const slots=sourceCandidateSlots(brief),scoped=(offer:PlannerOffer)=>{const slot=slots.find(slot=>slot.id===offer.sourceSlot);return slot?slotBrief(brief,slot):brief;};
   return offers.filter(o=>!evidenceIssue(o)).map(o=>({
-    ...structuredClone(o),componentTotal:plannerLine(brief,o.kind,o).total,
-    calculation:plannerLine(brief,o.kind,o).calculation,
+    ...structuredClone(o),componentTotal:plannerLine(scoped(o),o.kind,o).total,
+    calculation:plannerLine(scoped(o),o.kind,o).calculation,
   }));
 }
 

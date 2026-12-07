@@ -57,6 +57,7 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-ai-planner-session.mjs',
   'scripts/test-concurrent-research.mjs',
   'scripts/test-client-profile-repository.mjs',
+  'scripts/test-noise-boundary-normalization.mjs',
   'scripts/test-noise-input-client.cjs',
   'scripts/test-noise-input-broker.mjs',
   'scripts/test-team-research-route.mjs',

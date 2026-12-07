@@ -5,9 +5,9 @@ import {createHmac} from 'node:crypto';
 import {createNoiseInputBroker,NOISE_AGENT} from '../src/lib/noise-input-broker.mjs';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 const req=(method,body)=>new Request('https://busola.invalid/api/voice/noise-input',{method,...(body?{body:JSON.stringify(body)}:{})});
-function fixture({initialLease=null,fetcher=async()=>Response.json({})}={}){
+function fixture({initialLease=null,fetcher=async()=>Response.json({}),env={}}={}){
  let lease=initialLease,clock=1000,ids=0;const calls=[],cancelled=new Set();
- const broker=createNoiseInputBroker({config:()=>({url:'wss://fixture.livekit.cloud',key:'fixture-key',secret:'fixture-secret'}),env:{SANDBOX_NOISE_INPUT:'1'},getLease:()=>lease,setLease:v=>lease=v,clearLease:expected=>{if(lease?.sessionId===expected)lease=null;},isCancelled:id=>cancelled.has(id),markCancelled:id=>cancelled.add(id),now:()=>clock,id:()=>('fixture-id-'+ ++ids),fetcher:async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return fetcher(url,init);}});
+ const broker=createNoiseInputBroker({config:()=>({url:'wss://fixture.livekit.cloud',key:'fixture-key',secret:'fixture-secret'}),env:{SANDBOX_NOISE_INPUT:'1',...env},getLease:()=>lease,setLease:v=>lease=v,clearLease:expected=>{if(lease?.sessionId===expected)lease=null;},isCancelled:id=>cancelled.has(id),markCancelled:id=>cancelled.add(id),now:()=>clock,id:()=>('fixture-id-'+ ++ids),fetcher:async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return fetcher(url,init);}});
  return {broker,calls,getLease:()=>lease,setClock:v=>clock=v};
 }
 const start=(f,attemptId='fixture-start-attempt-1')=>f.broker(req('POST',{consent:true,attemptId}));
@@ -49,4 +49,12 @@ test('simultaneous expired-lease starts cannot overwrite the winner with a secon
 test('a missing old cloud room is a confirmed idempotent cleanup',async()=>{
  const f=fixture({fetcher:async()=>Response.json({}, {status:404})});const started=await(await start(f)).json();
  assert.equal((await f.broker(req('DELETE',{sessionId:started.sessionId}))).status,200);assert.equal(f.getLease(),null);
+});
+
+test('isolated staging agent is dispatched only by explicit exact configuration',async()=>{
+ const f=fixture({env:{SANDBOX_NOISE_AGENT:'busola-noise-input-v025-staging'}}),grant=await(await start(f)).json();
+ const claims=JSON.parse(Buffer.from(grant.token.split('.')[1],'base64url').toString());assert.equal(claims.roomConfig.agents[0].agentName,'busola-noise-input-v025-staging');
+});
+test('unknown noise agent is rejected before creating a lease or grant',async()=>{
+ for(const name of ['other-agent','','busola-noise-input-v025-staging ']){const f=fixture({env:{SANDBOX_NOISE_AGENT:name}});assert.equal((await start(f)).status,503);assert.equal(f.getLease(),null);assert.equal(f.calls.length,0);}
 });

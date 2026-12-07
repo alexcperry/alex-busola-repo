@@ -4,9 +4,9 @@ import type {PreferenceSet} from './traveler-memory';
 import {store} from './store';
 import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
-import {sourceSlots,slotBrief} from './trip-source-slots';
+import {sourceSlots,sourceCandidateSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,boundSourceTraces,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
-import {validateAIPlanSelection,retainAISelectedPlan,projectPlanCoherence,type AISelectedPlan} from './ai-plan-selection';
+import {sourcedTransportMode,validateAIPlanSelection,retainAISelectedPlan,projectPlanCoherence,type AISelectedPlan} from './ai-plan-selection';
 import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory,type ProfileTail} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
@@ -196,7 +196,7 @@ export async function plannerTurn(input:{
  let pendingOperation=(resume||Boolean(input.resumeResearch&&old?.delegatedDecision))?pending:['search','revise'].includes(decision.action)?{userText:input.userTexts.at(-1)??'',budgetBefore:old?.view.brief.budget??null,currencyBefore:old?.view.brief.currency??null,budgetAfter:brief.budget}:old?.pendingOperation;
  const operationBudgetBefore=pendingOperation?pendingOperation.budgetBefore:old?.view.brief.budget;
  const operationCurrencyBefore=pendingOperation?pendingOperation.currencyBefore??null:old?.view.brief.currency??null;
- const availablePrices=()=>sourceSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
+ const availablePrices=()=>sourceCandidateSlots(brief).flatMap(slot=>offers.filter(offer=>offer.sourceSlot===slot.id&&offer.semanticProof).flatMap(offer=>{
   const line=plannerLine(slotBrief(brief,slot),slot.kind,offer);
   return offer.amount===null?[]:[{...line,sourceSlot:slot.id,label:slot.label}];
  }).slice(0,2));
@@ -209,11 +209,11 @@ export async function plannerTurn(input:{
  if(!delegated&&(decision.action==='search'||decision.action==='revise')){
   const protectedSources=(slot?:ReturnType<typeof sourceSlots>[number])=>previousPlan?.lines.flatMap(line=>line.offer&&decision!.keepOfferIds.includes(line.offer.id)&&(!slot||line.sourceSlot===slot.id)?[{title:line.offer.title,url:line.offer.url,kind:line.offer.kind}]:[])??[];
   const cached=resume||(sameScope&&(decision.action==='revise'||input.resumeResearch===true)&&old?.key===key&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime);
-  const missingSlots=cached?sourceSlots(brief).filter(slot=>protectedSources(slot).some(product=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.url===product.url&&offer.title===product.title&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null))||!resume&&!input.reuseSourcedEvidenceOnly&&!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
+  const missingSlots=cached?sourceCandidateSlots(brief).filter(slot=>!slot.requiresFlightSlot||Boolean(plan?.lines.some(line=>line.sourceSlot===slot.requiresFlightSlot&&line.offer&&sourcedTransportMode(line.offer)==='flight'))).filter(slot=>protectedSources(slot).some(product=>!offers.some(offer=>offer.sourceSlot===slot.id&&offer.url===product.url&&offer.title===product.title&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null))||!resume&&!input.reuseSourcedEvidenceOnly&&!offers.some(offer=>offer.sourceSlot===slot.id&&offer.semanticProof&&plannerLine(slotBrief(brief,slot),slot.kind,offer).total!==null)):[];
   if(!cached||missingSlots.length){
    input.onProgress?.('searching_sources');
    const before=performance.now();
-   const slots=missingSlots.length?missingSlots:sourceSlots(brief);
+   const slots=missingSlots.length?missingSlots:sourceCandidateSlots(brief);
    const retainedOffers=missingSlots.length?offers.filter(offer=>!missingSlots.some(slot=>slot.id===offer.sourceSlot)):[];
    offers=[...retainedOffers];
    if(!cached)pricesReadAt=null;

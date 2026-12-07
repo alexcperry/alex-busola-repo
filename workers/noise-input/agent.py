@@ -13,9 +13,28 @@ from livekit import agents, rtc
 from livekit.agents import AgentServer, cli, stt
 from livekit.plugins import deepgram, krisp
 
-AGENT_NAME = 'busola-noise-input-v1'
+AGENT_NAME = os.environ.get('SANDBOX_NOISE_AGENT', 'busola-noise-input-v1')
+if AGENT_NAME not in ('busola-noise-input-v1', 'busola-noise-input-v025-staging'):
+    raise ValueError('Invalid noise input agent')
 TOPIC = 'busola-noise-v1'
-server = AgentServer()
+server = AgentServer(port=0 if AGENT_NAME == 'busola-noise-input-v025-staging' else 8081)
+
+
+def true_utterance_boundary(event):
+    """Recognize the installed Deepgram plugin's explicit UtteranceEnd carrier.
+
+    Short speech_final endpoints carry prior nonempty transcript alternatives
+    (or none). Only UtteranceEnd creates one empty alternative with a positive
+    last-word end timestamp. Unknown SDK shapes stay soft endpoints.
+    """
+    alternatives = getattr(event, 'alternatives', None)
+    if not isinstance(alternatives, (list, tuple)) or len(alternatives) != 1:
+        return False
+    alternative = alternatives[0]
+    end = getattr(alternative, 'end_time', None)
+    return (getattr(alternative, 'text', None) == '' and
+            isinstance(end, (int, float)) and not isinstance(end, bool) and
+            0 < end < float('inf'))
 
 
 def load_config():
@@ -142,8 +161,11 @@ async def entrypoint(ctx: agents.JobContext):
                              speech_final=False, channel={'alternatives': [{'transcript': alternative.text,
                                                                           'confidence': alternative.confidence}]})
                 elif event.type == stt.SpeechEventType.END_OF_SPEECH:
-                    # The browser preserves its existing short-pause coalescing.
-                    emit('Results', is_final=True, speech_final=True, channel={'alternatives': [{'transcript': '', 'confidence': 1.0}]})
+                    if true_utterance_boundary(event):
+                        emit('UtteranceEnd', boundary='deepgram_utterance_end')
+                    else:
+                        # Short endpoint pauses still use browser coalescing.
+                        emit('Results', is_final=True, speech_final=True, boundary='deepgram_soft_endpoint', channel={'alternatives': [{'transcript': '', 'confidence': 1.0}]})
         running = [asyncio.create_task(feed()), asyncio.create_task(recognize())]
         try:
             await asyncio.gather(*running)

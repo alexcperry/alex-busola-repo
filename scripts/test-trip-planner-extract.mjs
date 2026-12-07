@@ -675,3 +675,19 @@ test('model-rejected partial products do not suppress queued full requested expe
  });
  assert.ok(calls>2,'partial/no-match judgments must leave later evidence batches available');assert.ok(rows.length>0);assert.ok(rows.every(row=>row.component==='activity'));
 });
+
+test('quality feedback counts proven claims before display caps and deduplication',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ for(const duplicate of [false,true]){
+  const count=duplicate?2:3,pages=Array.from({length:count},(_,i)=>({page:{...c.page,url:c.page.url+'?variant='+i},kinds:[c.kind]})),verdicts=[];
+  const claims=pages.map((entry,i)=>({...c.injectedSemanticResponse.offers[0],pageRef:'p'+(duplicate?0:i),productUrl:pages[duplicate?0:i].page.url}));
+  const rows=await extract({input:c.input,pages,signal:new AbortController().signal},async()=>({content:JSON.stringify({offers:claims}),reportQuality:async(...v)=>verdicts.push(v)}));
+  assert.equal(rows.length,duplicate?1:2);assert.equal(verdicts.length,1);assert.equal(verdicts[0][0],true);assert.equal(rows[0].unitPrice,c.expectedAccepted[0].amount);
+ }
+});
+test('genuinely invalid source claims still fail feedback beside valid duplicate claims',async()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),pages=Array.from({length:3},(_,i)=>({page:{...c.page,url:c.page.url+'?invalid='+i},kinds:[c.kind]})),verdicts=[];
+ const good={...c.injectedSemanticResponse.offers[0],pageRef:'p0',productUrl:pages[0].page.url};
+ const rows=await extract({input:c.input,pages,signal:new AbortController().signal},async()=>({content:JSON.stringify({offers:[good,good,{...good,pageRef:'p2',productUrl:pages[2].page.url,amount:999999,amountText:'999999'}]}),reportQuality:async(...v)=>verdicts.push(v)}));
+ assert.equal(rows.length,1);assert.deepEqual(verdicts[0],[false,'source_validation_failed']);assert.equal(rows[0].unitPrice,c.expectedAccepted[0].amount);
+});

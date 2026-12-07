@@ -409,7 +409,7 @@ function verifiedRow(x:PlannerBatchInput,row:unknown,reader?:{provider?:string;m
  const guidanceRange=pricePosition.index!==undefined&&/\d[\d,.]*\s*[-–—]\s*\d/.test(priceQuote.slice(pricePosition.index,pricePosition.index+80))&&/\b(?:often|typically|usually|roughly|about|approximately|guide)\b/i.test(priceQuote+' '+applicabilityQuote);
  return {component:kind,title,url,sourceHost:new URL(url).hostname,observedAt:entry.page.observedAt,unitPrice:row.amount,currency:row.currency,basis:admittedBasis,quantity,estimatedTotal:quantity===null?null:Math.round(Math.round(row.amount*100)*quantity)/100,match:matched?'dated':'advertised',fromPrice:row.fromPrice,cabin:row.cabin==='economy'||row.cabin==='business'?row.cabin:undefined,tags:[...facts.map(f=>f.tag),...(row.direction==='outbound'||row.direction==='inbound'?[row.direction]:[])],fare,semanticProof:proof,assumptions:[...(row.assumptions as string[]),...guidanceRange?['Published guidance range: the lower end is a starting estimate, not a dated supplier quote; actual costs may be higher.']:[],...!matched?['Published-price estimate; requested dates, party, room occupancy and final availability are not jointly confirmed.']:[],...row.fromPrice?['Advertised starting price.']:[],...quantity===null?['The source does not establish a comparable whole-component total.']:[]],evidenceText:[productQuote,priceQuote,unitQuote,applicabilityQuote,locationQuote].filter((v,n,a)=>a.indexOf(v)===n).join(' | ')};
 }
-export function verifyPlannerBatchExtraction(x:PlannerBatchInput,raw:string,reader?:{provider?:string;model?:string}):TripSourceOption[]{
+export function verifyPlannerBatchExtraction(x:PlannerBatchInput,raw:string,reader?:{provider?:string;model?:string},onVerifiedClaim?:()=>void):TripSourceOption[]{
  if(x.signal.aborted||raw.length>32000)return [];let v:unknown;try{v=JSON.parse(raw.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i,'$1'));}catch{return [];}
  if(!record(v)||!Array.isArray(v.offers)||v.offers.length>10)return [];
  const out:TripSourceOption[]=[],counts=new Map<PlannerKind,number>();for(const candidate of v.offers){
@@ -428,7 +428,7 @@ export function verifyPlannerBatchExtraction(x:PlannerBatchInput,raw:string,read
   const quote=referenced??(record(candidate)&&typeof candidate.evidenceQuote==='string'?candidate.evidenceQuote:undefined);
   const product=referenced&&page?(heading??compact(decode(page.page.title))):(heading??(record(candidate)&&typeof candidate.productQuote==='string'?candidate.productQuote:quote));
   const row=quote&&record(candidate)?{...candidate,...referenced?{productTitle:page?compact(decode(page.page.title)).slice(0,150):undefined,productUrl:page?.page.url,kind:candidate.kind??page?.kinds[0],facts:candidate.facts??[],fare:candidate.fare??null,direction:candidate.direction??'not_applicable',cabin:candidate.cabin??'unknown',scope:candidate.scope??{startDate:null,endDate:null,adults:null,children:null,rooms:null}}:{},productQuote:product,priceQuote:quote,unitQuote:unit??quote,applicabilityQuote:applicability??heading??product,...(location?{locationQuote:location}:{}),amount:price?.amount??candidate.amount,currency:price?.currency??candidate.currency,amountText:String(price?.amount??candidate.amount),currencyText:price?.currency??candidate.currency,assumptions:referenced?[]:candidate.assumptions}:candidate;
-  const value=verifiedRow(x,row,reader,price);if(value&&!out.some(o=>o.url===value.url&&o.title===value.title&&o.unitPrice===value.unitPrice&&o.basis===value.basis))out.push(value);}
+  const value=verifiedRow(x,row,reader,price);if(value)onVerifiedClaim?.();if(value&&!out.some(o=>o.url===value.url&&o.title===value.title&&o.unitPrice===value.unitPrice&&o.basis===value.basis))out.push(value);}
  // Missing-unit discoveries must not crowd out a later fully scoped rate.
  return out.sort((a,b)=>Number(b.estimatedTotal!==null)-Number(a.estimatedTotal!==null)||Number(b.match==='dated')-Number(a.match==='dated')).filter(value=>{const count=counts.get(value.component)??0;if(count>=(value.component==='flight'?4:2))return false;counts.set(value.component,count+1);return true;});
 }
@@ -556,8 +556,10 @@ export async function extractPlannerBatchOffers(x:PlannerBatchInput,runModel?:Pl
       const rejected:string[]=[];
       const context={...task.context,onRead:(kind:PlannerKind,url:string,outcome:string)=>{if(outcome.startsWith('Rejected source evidence:'))rejected.push(outcome);task.context.onRead?.(kind,url,outcome);}};
       const validShape=record(parsed)&&Array.isArray(parsed.offers)&&parsed.offers.length<=task.context.pages.length;
-      results[index]=validShape?verifyPlannerBatchExtraction(context,result.content,result):[];
-      const allClaimsVerified=validShape&&results[index].length===(parsed as {offers:unknown[]}).offers.length;
+      // Count evidence proofs before benign deduplication and display limits.
+      let verifiedClaims=0;
+      results[index]=validShape?verifyPlannerBatchExtraction(context,result.content,result,()=>{verifiedClaims++;}):[];
+      const allClaimsVerified=validShape&&verifiedClaims===(parsed as {offers:unknown[]}).offers.length;
       if(!allClaimsVerified)await result.reportQuality?.(false,'source_validation_failed');
       else await result.reportQuality?.(true);
       if(results[index].length||validShape&&(parsed as {offers:unknown[]}).offers.length===0)break;

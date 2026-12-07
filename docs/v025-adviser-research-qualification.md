@@ -29,3 +29,23 @@ The remaining measured adviser delay is primarily input/end-of-turn and central 
 ## Anthropic voice assessment
 
 Anthropic documents voice conversations, interruptions and connected tools in Claude's mobile, desktop and web apps: https://support.claude.com/en/articles/11101966-use-voice-mode . This review did not establish a documented embeddable equivalent compatible with Busola's current Headroom/OmniRoute path. No voice provider was switched; ElevenLabs remains the baseline.
+
+## Normal shared-route follow-up
+
+Additional evidence: `/Users/atescivitci/cammy/_artifacts/busola-v025-normal-route-20261207`.
+
+The follow-up runs use the actual shared Headroom8791 -> OmniRoute20128 path, build5343281, without the previous gateway snapshot or upstream override. The artifact-only model observer clones responses; it does not change routing, bodies, headers or provider results.
+
+Additional app fixes:
+
+- Quality feedback counts strictly verified claims before display caps and duplicate removal. Valid third offers/duplicates no longer create false source failures; invalid amounts remain rejected.
+- Intercity air selections require independently sourced airport-access legs at each end, with separate party arithmetic. Ground-only intercity selections do not acquire these charges. Airport slots include a bounded official-network fare discovery query; no reverse-direction fare is cloned.
+- Prospective research/planning within a budget is distinguished from claims that existing products fit. Separate affirmative product-fit clauses still require evidence.
+- A redundant continue field is a no-op only when trusted state says research is already running, no actual lifecycle directive exists, and its exact keys/evidence identify the latest traveler turn. It cannot start/resume stopped research or override Stop.
+- The input worker preserves distinguishable true Deepgram UtteranceEnd events; short endpoints keep the correction grace. Isolated staging worker name/ephemeral port avoid competing with the public worker. Production defaults remain unchanged.
+
+Measured ordinary prerecorded voice during genuine research: 5.5535 seconds acoustic end to first decoded sound. Components: input1.5364s, AI-to-speech-request3.3075s, ElevenLabs firstPCM0.1812s, decoded media0.5284s. New botanical-garden/pottery preferences were accepted and displayed. True UtteranceEnd was not observed in this sample, so no latency gain is attributed to that normalization. This remains above the desired humanlike speed; no physical-phone/noisy-room acceptance is claimed.
+
+Follow-up full offline suite: 1,349 passed, zero failed/skipped. Independent source review passed for the bounded airport search, strict evidence accounting, continuation no-op, speech-boundary provenance and budget-language changes.
+
+The complete normal-route trip/budget-cut rerun and final browser capture remain qualification gates. Mac lock blocked the next browser retest; the user was asked to unlock it. Public activation is not established by these source/offline findings.

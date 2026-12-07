@@ -26,8 +26,10 @@ export function createNoiseInputBroker({config,env,getLease,setLease,clearLease,
  }
  return async request=>{
   if(env.SANDBOX_NOISE_INPUT!=='1')return json({error:'Noise-isolated input is not enabled.'},404);
+  const agent=env.SANDBOX_NOISE_AGENT??NOISE_AGENT;
+  if(![NOISE_AGENT,'busola-noise-input-v025-staging'].includes(agent))return json({configured:false,error:'Invalid noise input agent.'},503);
   const settings=config();if(!settings)return json({configured:false,error:'Noise-isolated input is not configured.'},503);
-  if(request.method==='GET')return json({configured:true,transport:'livekit-noise',agent:NOISE_AGENT});
+  if(request.method==='GET')return json({configured:true,transport:'livekit-noise',agent});
   let input;try{const raw=await request.text();if(raw.length>2048)throw Error();input=raw?JSON.parse(raw):{};if(!input||typeof input!=='object'||Array.isArray(input))throw Error();}catch{return json({error:'Invalid noise input request.'},400);}
   if(request.method==='DELETE'){
    if(typeof input.attemptId==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(input.attemptId))markCancelled(input.attemptId);
@@ -46,7 +48,7 @@ export function createNoiseInputBroker({config,env,getLease,setLease,clearLease,
   const sessionId=id(),nonce=id(),room='busola-noise-'+id(),identity='traveler-input-'+id(),expiresAt=now()+seconds*1000;
   lease={sessionId,room,identity,nonce,expiresAt,attemptId:input.attemptId};setLease(lease);
   try{
-   const roomConfig={emptyTimeout:30,departureTimeout:15,maxParticipants:2,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt}),agents:[{agentName:NOISE_AGENT,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt})}]};
+   const roomConfig={emptyTimeout:30,departureTimeout:15,maxParticipants:2,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt}),agents:[{agentName:agent,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt})}]};
    if(request.signal.aborted){await roomAPI(settings,'DeleteRoom',{room});clearLease(lease.sessionId);return json({error:'Input startup cancelled.'},499);}
    const token=livekitToken(settings,{identity,grants:{roomJoin:true,room,canPublish:true,canSubscribe:true,canPublishData:false,canPublishSources:['microphone']},roomConfig,ttl:seconds+30,now});
    return json({url:settings.url,token,room,identity,nonce,sessionId,expiresAt,transport:'livekit-noise'});

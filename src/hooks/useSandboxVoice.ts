@@ -243,7 +243,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    const receiveTranscript=(event:{data:string})=>{
     if(run!==epoch.current||isMuted.current)return;
     let msg;try{msg=JSON.parse(event.data);}catch{return;}
-    if(msg.type==='SpeechStarted'){userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
+    if(msg.type==='SpeechStarted'){mark('stt_speech_started');userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
     if(msg.type==='Error'){setError('Speech recognition reported an error. Stop and reconnect manually.');void stop();return;}
     if(msg.type==='Results'){
      const alternative=msg.channel?.alternatives?.[0];const text=String(alternative?.transcript||'').trim();
@@ -261,9 +261,10 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
      // Empty end-of-speech notifications confirm the existing boundary; they
      // must not restart the grace window after a final text fragment. New
      // speech/interims cancel it above, and a new final text arms a fresh one.
-     if(text){clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
-     else if(msg.speech_final&&!interimSpeech.current&&!fragments.current)userSpeaking.current=false;
+     if(text){mark('stt_coalescing_armed',{turnId:fragmentTurn.current});clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
+     else if(msg.speech_final){mark('stt_soft_endpoint',{turnId:fragmentTurn.current});if(!interimSpeech.current&&!fragments.current)userSpeaking.current=false;}
     }else if(msg.type==='UtteranceEnd'){
+     mark('stt_utterance_end',{turnId:fragmentTurn.current});
      // A delayed provider boundary may arrive after new speech has already
      // cancelled the final-text timer. Never submit the earlier fragment
      // while its correction is still arriving as interim speech.

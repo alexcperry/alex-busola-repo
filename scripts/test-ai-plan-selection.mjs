@@ -158,3 +158,28 @@ test('budget-only partial air selection retains fresh sourced IDs without invent
 test('missing intercity airport prices reject an affirmative whole-budget fit claim',()=>{
  fails(transportCase({reply:'The plan fits your budget.',rationale:'Fly between the cities.'},'Flight Berlin to Hamburg'),'partial_budget_claim');
 });
+
+
+test('AI-selected intercity flight activates separately sourced airport journeys and exact arithmetic',()=>{
+ const b={...brief,destination:'Berlin, Hamburg',categories:['transfer'],stops:[{city:'Berlin',checkIn:'2027-05-13'},{city:'Hamburg',checkIn:'2027-05-15'}]};
+ const flight=offer('air','transfer',20,'transfer_oneway_per_person',{title:'Flight Berlin to Hamburg',sourceSlot:'transfer_1'});
+ const grounds=[offer('ground-out','transfer',3,'transfer_oneway_per_person',{sourceSlot:'transfer_1_to_airport'}),offer('ground-in','transfer',5,'transfer_oneway_per_person',{sourceSlot:'transfer_1_from_airport'})];
+ const selection={offerIds:{transfer_1:'air',transfer_1_to_airport:'ground-out',transfer_1_from_airport:'ground-in'},days:['13','14','15','16'].map(day=>({date:'2027-05-'+day,description:'Explore locally.'})),reply:'These published estimates fit the budget.',rationale:'Flight and both airport connections are included.'};
+ const p=pass(validate({brief:b,offers:[flight,...grounds],selection}));assert.equal(p.complete,true);assert.equal(p.lines.length,3);assert.equal(p.subtotal,56);assert.equal(p.remaining,944);assert.equal(p.lines[1].total,6);assert.equal(p.lines[2].total,10);assert.doesNotMatch(p.reply,/still needs sourcing/);
+ const missing={...selection,offerIds:{...selection.offerIds,transfer_1_from_airport:null},reply:'One airport leg is still unpriced.'};const partial=pass(validate({brief:b,offers:[flight,...grounds],selection:missing}));assert.equal(partial.complete,false);assert.equal(partial.subtotal,46);assert.equal(partial.remaining,null);
+ fails(validate({brief:b,offers:[flight,...grounds],selection:{...selection,offerIds:{...selection.offerIds,transfer_1_from_airport:'ground-out'}}}),'offer_category_mismatch');
+ const mixed=grounds.map(o=>o.id==='ground-in'?{...o,currency:'GBP'}:o);const partialCurrency=pass(validate({brief:b,offers:[flight,...mixed],selection:{...selection,reply:'One airport leg needs comparable pricing.'}}));assert.equal(partialCurrency.complete,false);
+ const coach={...flight,title:'Coach Berlin to Hamburg'};const coachPlan=pass(validate({brief:b,offers:[coach,...grounds],selection:{...selection,offerIds:{transfer_1:'air',transfer_1_to_airport:null,transfer_1_from_airport:null}}}));assert.equal(coachPlan.complete,true);assert.equal(coachPlan.lines.length,1);assert.equal(coachPlan.subtotal,40);
+ fails(validate({brief:b,offers:[coach,...grounds],selection}),'unexpected_component');
+ const slots=load('trip-source-slots').sourceCandidateSlots(b);assert.equal(slots.length,3);assert.equal(slots[1].destination,'Berlin');assert.equal(slots[2].destination,'Hamburg');assert.equal(slots[1].startDate,'2027-05-15');assert.equal(slots[1].requiresFlightSlot,'transfer_1');
+});
+test('prospective research criteria are not evidence of current budget fit',()=>{
+ const {unsupportedBudgetFit:claim}=load('ai-plan-selection');
+ for(const text of ["I'll research options within your budget.",'I’ll check the options under your budget.','We will build an itinerary within your budget.','I’m researching options within your budget.'])assert.equal(claim(text),false,text);
+ for(const text of ["I'll research options, but the current plan fits your budget.","I’ll check the itinerary; the selected trip is within your budget.",'We will build options and your current total stays under budget.','The itinerary fits your budget.'])assert.equal(claim(text),true,text);
+});
+test('research introduction never exempts an independent current product-fit assertion',()=>{
+ const {unsupportedBudgetFit:claim}=load('ai-plan-selection');
+ for(const text of ["I'm building choices, our hotel fits your budget.","I'll research options, the flight is within budget.","I'm checking options and our package falls under budget."])assert.equal(claim(text),true,text);
+ for(const text of ["I'll research hotels within your budget.","I'm building options under budget."])assert.equal(claim(text),false,text);
+});
