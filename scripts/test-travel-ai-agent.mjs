@@ -1354,3 +1354,14 @@ test('conditional selection retention does not condition an independently explic
  const r=await decideTravelTurn({messages:[msg('Our total budget is EUR 5500.'),msg(latest)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:async()=>{calls++;return model(proposal)();}});assert.equal(r.brief.budget,5250);assert.equal(r.reply,'I have reduced your budget by {{budget_cut}} to {{budget}}.');assert.equal(calls,1);
  for(const text of ['Cut our budget by €250 if the trip still fits.','Cut our budget by €250. Actually, keep our budget unchanged.','Cut our budget by €250. Retain the choices unless you must reduce our budget again.'])await assert.rejects(decideTravelTurn({messages:[msg('Our total budget is EUR 5500.'),msg(text)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model(proposal)}));
 });
+test('redundant continue cannot reject an independently authorized explicit fresh search',async()=>{
+ const request='Please research the quiet double room and small-group food experience. Keep our interests while we talk.';
+ const value={action:'search',reply:'I’ll research the requested options.',researchControl:{action:'continue',evidence:0},briefPatch:{},notes:[],keepOfferIds:[]};let calls=0;
+ const r=await decideTravelTurn({messages:[msg(request)],savedState:{brief:{...brief,categories:['stay','activity']},researchInProgress:false},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async()=>{calls++;return model(value)();}});assert.equal(r.action,'search');assert.equal(r.researchAllowed,true);assert.equal(calls,1);
+ for(const text of ['If I say please research the options, what would happen?','Do not research now.','I enjoy photography.'])await assert.rejects(decideTravelTurn({messages:[msg(text)],savedState:{brief,researchInProgress:false},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model(value)}),e=>e.code==='model_evidence_invalid');
+});
+test('neither nor inventory uncertainty stays scoped to its own coordinated predicate',async()=>{
+ const truthful='This preserves the requested choices, but neither exact-date availability nor a quiet room is confirmed; transport and other activities are excluded.';
+ const r=await recommendTravelPlan({messages:[msg('Plan the trip.')],brief,offers,signal:signal(),runModel:model({...selection,rationale:truthful})});assert.equal(r.selection.rationale,truthful);
+ for(const rationale of ['Neither price nor availability is confirmed; your room is confirmed.','Neither price nor availability is confirmed, but I booked your room.','Neither price nor availability is confirmed; I have reserved the hotel.'])await assert.rejects(recommendTravelPlan({messages:[msg('Plan the trip.')],brief,offers,signal:signal(),runModel:model({...selection,rationale})}),e=>e.code==='model_evidence_invalid');
+});

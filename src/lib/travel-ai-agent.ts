@@ -124,6 +124,10 @@ function unsupportedSuccess(reply:string){
   const object=head.match(inventory)??(/^(?:paid(?:\s+for)?|confirmed)$/i.test(action)?head.match(financial):null);
   if(!object)return null;
   const prefix=head.slice(0,object.index);
+  // Neither/nor negates this coordinated subject only. Clause boundaries are
+  // already split above; no exemption reaches a later booking assertion.
+  const coordinatedNegation=/^\s*neither\s+[^.!?;,]{1,140}\s+nor\s+(?:[\p{L}-]+\s+){0,8}$/iu.test(prefix)&&!/\b(?:is|are|was|were|has|have|had|booked|reserved|purchased|secured|paid|confirmed|but|however)\b/i.test(prefix);
+  if(coordinatedNegation)return false;
   return !/\b(?:no|none(?:\s+of)?|not\s+all)(?:\s+(?:the|your|our|these|those|their|selected|requested|single|double|private|shared|hotel)){0,6}\s*$/i.test(prefix);
  };
  for(const clause of reply.replace(/[*_`]/g,'').split(/[.!?;,\n]|\b(?:but|however)\b/i)){
@@ -217,7 +221,8 @@ function checkEstimateHonesty(prose:string,selected:readonly PlannerOffer[]){
   const pendingCheck=/^\s+(?:(?:is|are)\s+)?(?:still\s+)?to\s+be\s+(?:checked|confirmed|verified)\b/i.test(unresolvedTail);
   const unresolved=!assertedPredicate&&(pendingCheck||negativePredicate.test(unresolvedTail)||/^\s*(?:for\s+(?:(?!\b(?:is|are|was|were|has|have|will|guaranteed|confirmed|verified|so|but)\b)[^.!?;\n]){0,70}?)?\s*(?:still\s+)?(?:needs?|requires?|awaits?)\s+(?:checking|confirming|verification|confirmation|to\s+be\s+(?:checked|confirmed|verified))\b/i.test(unresolvedTail));
   const conditional=/\b(?:if|unless)\s+(?:(?:an?|the|your|our)\s+)?$/i.test(before)&&/^\s+(?:drops?|falls?|becomes?|is\s+found|can\s+be\s+found)\b/i.test(after);
-  const negated=conditional||comparisonNegates||unresolved||/\b(?:not|never|no|without|unverified|unconfirmed|cannot be|can't be|aren't|isn't|rather than|instead of|as opposed to|until)\s+(?:(?:a|an|the)\s+)?(?:(?:confirmed|verified|exact-date|date-matched)\s+)?$/i.test(before)||/\b(?:not|never|no|without|unverified|unconfirmed|cannot|can't|aren't|isn't)\b/i.test(claim[0])||/\b(?:rather than|instead of)\s+(?:(?:a|an|the|supplier|date-specific|exact-date)\s+)?(?:confirmed|verified|exact)\b/i.test(claim[0]);
+  const coordinatedNeither=/\bneither\s*$/i.test(before)&&/^\s+nor\s+(?:(?!\b(?:is|are|was|were|has|have|booked|reserved|confirmed|verified|but|however)\b)[\p{L}-]+\s+){1,10}(?:is|are|was|were)\s+(?:confirmed|verified|guaranteed|available)\b/iu.test(after);
+  const negated=coordinatedNeither||conditional||comparisonNegates||unresolved||/\b(?:not|never|no|without|unverified|unconfirmed|cannot be|can't be|aren't|isn't|rather than|instead of|as opposed to|until)\s+(?:(?:a|an|the)\s+)?(?:(?:confirmed|verified|exact-date|date-matched)\s+)?$/i.test(before)||/\b(?:not|never|no|without|unverified|unconfirmed|cannot|can't|aren't|isn't)\b/i.test(claim[0])||/\b(?:rather than|instead of)\s+(?:(?:a|an|the|supplier|date-specific|exact-date)\s+)?(?:confirmed|verified|exact)\b/i.test(claim[0]);
   if(!negated)throw new TravelAIError('model_evidence_invalid','The selected sources contain advertised or unmatched prices. Rewrite this unsupported claim as a published-price estimate, not an exact-date or confirmed quote: '+JSON.stringify(clause.trim().slice(0,240)));
  }
 }
@@ -528,9 +533,10 @@ export async function decideTravelTurn(input:{requestId?:string;consultationFirs
  const blockedPlanning=researchDirective(latest)==='stop'||new RegExp('\\b(?:do not|don\'t|dont|no|without|avoid|stop|never)\\s+(?:(?:start|continue|keep|the|any|more|further|background|current)\\s+){0,3}'+researchVerb+'\\b|\\bnot\\s+ready\\s+to\\s+(?:start\\s+)?'+researchVerb+'\\b','i').test(latest)||uncertainAction.test(latest)||hypotheticalAction.test(latest)||conditionalAction.test(latest);
  const directive=researchDirective(latest);
  // A redundant keep-running marker cannot grant new research authority.
- // On an already running job only, omit that semantic no-op and keep all
- // preference extraction; real stop/pause directives retain priority below.
- if(input.savedState?.researchInProgress===true&&directive===null&&object(v.researchControl)&&v.researchControl.action==='continue'&&v.researchControl.evidence===users.length-1&&Object.keys(v.researchControl).every(key=>['action','evidence'].includes(key)))v.researchControl=null;
+ // On an already running job, or an independently authorized explicit search,
+ // omit that semantic no-op. Normal trip/evidence/planning checks still apply;
+ // the marker cannot authorize an ordinary chat or override stop/pause.
+ if((input.savedState?.researchInProgress===true||planningImperative&&!blockedPlanning&&['search','revise'].includes(String(v.action)))&&directive===null&&object(v.researchControl)&&v.researchControl.action==='continue'&&v.researchControl.evidence===users.length-1&&Object.keys(v.researchControl).every(key=>['action','evidence'].includes(key)))v.researchControl=null;
  if(v.researchControl!==undefined&&v.researchControl!==null){
   if(!object(v.researchControl)||!['continue','pause','stop'].includes(String(v.researchControl.action))||v.researchControl.evidence!==users.length-1||directive!==(v.researchControl.action==='continue'?'continue':'stop'))throw new TravelAIError('model_evidence_invalid','Research control needs an actual current traveler stop, pause or continuation instruction, not a hypothetical or conversational preference.');
  }

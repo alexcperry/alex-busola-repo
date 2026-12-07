@@ -218,7 +218,15 @@ export async function plannerTurn(input:{
    offers=[...retainedOffers];
    if(!cached)pricesReadAt=null;
    traces=(old?.sourceTrace??[]).filter(t=>retainedOffers.some(o=>'sourceSlot' in t&&o.sourceSlot===t.sourceSlot));
-   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void,phase?:'coverage'|'refinement')=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot,protectedProducts:protectedSources(slot)},{signal,currency:b.currency??undefined,forceRefresh:decision!.action==='search',onPartial,phase,workId:input.requestId});
+   const airportHints=(slot?:ReturnType<typeof sourceSlots>[number])=>{
+    if(!slot||!['airport-arrival','airport-departure'].includes(slot.mode))return [];
+    const candidates=sourceCandidateSlots(brief),seen=new Set<string>();
+    return offers.flatMap(offer=>{const sibling=candidates.find(candidate=>candidate.id===offer.sourceSlot),age=Date.now()-Date.parse(offer.observedAt);
+     if(!sibling||sibling.id===slot.id||!['airport-arrival','airport-departure'].includes(sibling.mode)||sibling.destination.trim().toLocaleLowerCase()!==slot.destination.trim().toLocaleLowerCase()||!offer.semanticProof||offer.kind!=='transfer'||offer.amount===null||!Number.isFinite(age)||age<0||age>priceLifetime||seen.has(offer.url))return [];
+     seen.add(offer.url);return [{url:offer.url,title:offer.title,city:sibling.destination}];
+    }).slice(0,2);
+   };
+   const read=(b:PlannerBrief,signal:AbortSignal,slot?:ReturnType<typeof sourceSlots>[number],onPartial?:(report:TripSourceReport)=>void,phase?:'coverage'|'refinement')=>(input.readSources??sourceTripComponents)({origin:b.origin??'',destination:b.destination!,startDate:b.startDate!,endDate:b.endDate!,travelers:b.adults!+(b.children??0),adults:b.adults??undefined,children:b.children??undefined,rooms:b.rooms??undefined,interests:b.interests,preferences,pinnedInterests:b.pinnedInterests,categories:slot?[slot.kind]:b.categories,currency:b.currency??undefined,slot,discoveryHints:airportHints(slot),protectedProducts:protectedSources(slot)},{signal,currency:b.currency??undefined,forceRefresh:decision!.action==='search',onPartial,phase,workId:input.requestId});
    if(slots.length){
     const sourcing=AbortSignal.any([input.signal,AbortSignal.timeout(110000)]);
     type Slot=ReturnType<typeof sourceSlots>[number];

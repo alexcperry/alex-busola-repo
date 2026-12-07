@@ -15,6 +15,7 @@ import type { PlannerBasis, PlannerKind, PlannerOffer, PlannerSemanticProof } fr
 export interface TripSourceInput {
   origin: string; destination: string; startDate: string; endDate: string; travelers: number; slot?:SourceSlot;
   protectedProducts?:{title:string;url:string;kind:PlannerKind}[];
+  discoveryHints?:{url:string;title:string;city:string}[];
   adults?: number; children?: number; rooms?: number; currency?: string; interests?: string[]; pinnedInterests?: string[]; preferences?: string[]; categories?: PlannerKind[];
 }
 export interface TripSourceOption {
@@ -418,7 +419,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const key=createHash('sha256').update(JSON.stringify([i.origin,i.destination,i.startDate,i.endDate,i.travelers,i.children??0,i.rooms??1,i.currency,interest(i),categories.map(k=>lookupHints(i,k)),(i.preferences??[]).map(value=>value.trim().toLowerCase()).sort(),i.categories?.slice().sort(),i.slot,i.protectedProducts])).digest('hex');
   const previous=deps===transport?reportCache.get(key):null;
   if(options.signal?.aborted)throw options.signal.reason;
-  if(!options.forceRefresh&&previous&&Date.now()-previous.at<240_000)return {...previous.report,cached:true,elapsedMs:Math.round(performance.now()-began),traces:[...previous.report.traces,{kind:'flight',phase:'reuse',elapsedMs:0,outcome:'Reused the same route, dates, party, currency and interests within four minutes; original observation timestamps retained.'}]};
+  if(!options.forceRefresh&&!i.discoveryHints?.length&&previous&&Date.now()-previous.at<240_000)return {...previous.report,cached:true,elapsedMs:Math.round(performance.now()-began),traces:[...previous.report.traces,{kind:'flight',phase:'reuse',elapsedMs:0,outcome:'Reused the same route, dates, party, currency and interests within four minutes; original observation timestamps retained.'}]};
   const sourceWorkKey=createHash('sha256').update(key+'\0'+(options.workId??'')).digest('hex');
   const cachedDiscovery=options.phase==='refinement'?discoveryWork.get(sourceWorkKey):undefined;
   const reuseDiscovery=!!cachedDiscovery&&Date.now()-cachedDiscovery.at<240_000;
@@ -430,7 +431,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   let browserReads=0;const localKinds=new Set<PlannerKind>();
   const pages=new Map<string,{page:PublicPage;kinds:Set<PlannerKind>;lanes:Set<string>;priority:number}>();
   const remember=(page:PublicPage,l:Lane,priority=0)=>{// Unverified regex hits must not promote ancillary prices over actual room pages.
-    const lane=l.kind+':'+(l.reverse?'inbound':l.cabin==='business'?'business':'outbound'),prior=pages.get(page.url);if(prior){prior.kinds.add(l.kind);prior.lanes.add(lane);prior.priority=Math.max(prior.priority,priority);}else pages.set(page.url,{page,kinds:new Set([l.kind]),lanes:new Set([lane]),priority});};
+    const lane=l.kind+':'+(l.reverse?'inbound':l.cabin==='business'?'business':'outbound'),prior=pages.get(page.url);if(prior){prior.page=page;prior.kinds.add(l.kind);prior.lanes.add(lane);prior.priority=Math.max(prior.priority,priority);}else pages.set(page.url,{page,kinds:new Set([l.kind]),lanes:new Set([lane]),priority});};
   if(reuseDiscovery)for(const entry of cachedDiscovery!.pages){pages.set(entry.page.url,{page:entry.page,kinds:new Set(entry.kinds),lanes:new Set(entry.lanes),priority:entry.priority});if(entry.kinds.includes('activity')&&isActivityProductListing(entry.page,i.destination))activityListings.add(entry.page.url);}
   // Fetch conversion evidence in parallel with public retrieval; semantic interpretation gets its own deadline.
   const fxSignal=AbortSignal.any([options.signal??new AbortController().signal,AbortSignal.timeout(3200)]);
@@ -546,6 +547,19 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     }catch{options.signal?.throwIfAborted();}
     if(page){httpCache.set(product.url,Promise.resolve(page));remember(page,{kind:product.kind},100000);}
     traces.push({kind:product.kind,phase:'read',url:product.url,elapsedMs:Math.round(performance.now()-at),outcome:page?'Re-read protected product page; its fresh price still requires qualification':'Protected product page unavailable; no prior price was reused'});
+  }
+  // A sibling's URL is discovery only. Re-read and prove this requested leg independently.
+  const hintUrls=new Set<string>();
+  const airportHints=['airport-arrival','airport-departure'].includes(i.slot?.mode??'')?(i.discoveryHints??[]).filter(hint=>hint.city.trim().toLocaleLowerCase()===i.destination.trim().toLocaleLowerCase()&&publicWebUrl(hint.url)&&!hintUrls.has(hint.url)&&Boolean(hintUrls.add(hint.url))).slice(0,2):[];
+  for(const hint of airportHints){
+    if(signal.aborted)break;
+    let page:PublicPage|null=null;const at=performance.now();
+    try{
+      if(deps===transport)page=await directTripPage(hint.url,signal);
+      if(!page&&!signal.aborted){const fetched=await withinWebLimit(signal,()=>deps.read(hint.url,{signal,timeoutMs:6200}));if(fetched.ok)page=fetched.page;}
+    }catch{options.signal?.throwIfAborted();}
+    if(page){httpCache.set(hint.url,Promise.resolve(page));remember(page,{kind:'transfer'},90000);}
+    traces.push({kind:'transfer',phase:'read',url:hint.url,elapsedMs:Math.round(performance.now()-at),outcome:page?'Re-read same-city airport discovery hint; this journey still requires its own source proof':'Same-city airport discovery hint unavailable; no prior price reused'});
   }
   const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
   const jobs:Lane[]=wanted.flatMap((k):Lane[]=>k==='flight'&&!i.slot?[{kind:'flight',cabin:'economy'},{kind:'flight',cabin:'economy',reverse:true},{kind:'flight',cabin:'business'}]:[{kind:k}]);

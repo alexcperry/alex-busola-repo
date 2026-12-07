@@ -813,3 +813,21 @@ test('intercity flight airport candidates are researched independently and retai
  assert.equal(reads.length,3);assert.equal(reads.find(slot=>slot.id==='transfer_1_to_airport').destination,'Seville');assert.equal(reads.find(slot=>slot.id==='transfer_1_from_airport').destination,'Granada');const p=out.response.planner.plan;assert.equal(p.complete,true);assert.equal(p.subtotal,100);assert.equal(p.lines.length,3);assert.equal(p.lines.find(line=>line.sourceSlot==='transfer_1_to_airport').total,10);assert.match(p.days.find(day=>day.date==='2027-06-11').description,/Seville to the airport.*Seville to Granada.*airport into Granada/);
  const text='Cut the budget by EUR250 and keep all the same choices.';const revised=await plannerTurn(baseInput([user(text)],{savedState:{...out.state,token:'air-access'},readSources:async()=>{throw Error('Must not repeat search on budget-only edit');},runModel:queueModel([decision('revise',{budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},keepOfferIds:p.lines.map(line=>line.offer.id),reply:'The same sourced travel choices remain within your budget.'})])}));assert.equal(revised.response.planner.brief.budget,1550);assert.equal(revised.response.planner.plan.complete,true);assert.equal(revised.response.planner.plan.subtotal,100);assert.equal(revised.response.planner.plan.lines.length,3);
 });
+
+test('airport refinement receives only fresh verified same-city sibling URLs, never sibling prices',async()=>{
+ for(const stale of [false,true,'invalid']){
+  const b={...brief,destination:'Seville, Granada',budget:1800,stops:[{city:'Seville',checkIn:'2027-06-09'},{city:'Granada',checkIn:'2027-06-11'}],categories:['flight','transfer'],interests:[],pinnedInterests:[]},seen=[];
+  const saved={token:'hint-source-'+stale,key:'old-key',delegatedDecision:{action:'search',brief:b,notes:[],keepOfferIds:[],reply:'',reason:'Research',provider,modelCallMs:0},offers:[],view:{brief:b,preferences:[],plan:null,pricesReadAt:null,reused:false,elapsedMs:0},at:Date.now()};
+  const out=await plannerTurn(baseInput([user('Build the trip.')],{savedState:saved,resumeResearch:true,readSources:async(i,o)=>{
+   const slot=i.slot;seen.push({id:slot.id,phase:o.phase,hints:i.discoveryHints});let rows=[];
+   if(slot.id!=='transfer_1_to_airport'||o.phase==='refinement'){
+    const kind=slot.kind,title=slot.mode==='intercity'?'Flight Seville to Granada':slot.label,row=option(kind,title,slot.id==='transfer_1_to_airport'?7:5,kind==='flight'?'oneway_per_person':'transfer_oneway_per_person');
+    if(stale&&slot.id==='airport_arrival')row.observedAt=stale==='invalid'?'not-an-observation-time':new Date(Date.now()-21*60_000).toISOString();rows=[row];
+   }
+   return {components:{flight:[],stay:[],activity:[],transfer:[],[slot.kind]:rows},traces:[],elapsedMs:0,cached:false};
+  },runModel:async messages=>{const data=JSON.parse(messages[1].content.slice(5));return {provider,content:JSON.stringify({offerIds:Object.fromEntries(data.executedPublicOffers.map(o=>[o.sourceSlot,o.id])),days:['09','10','11','12'].map(day=>({date:'2027-06-'+day,description:'Explore at a relaxed pace.'})),reply:'Each journey has its own published estimate.',rationale:'All legs are included.'})};}})).catch(error=>{if(stale!=='invalid')throw error;assert.equal(error.code,'model_evidence_invalid');return null;});
+  const retry=seen.find(row=>row.id==='transfer_1_to_airport'&&row.phase==='refinement');assert.ok(retry);assert.equal(retry.hints.length,stale?0:1);if(!stale){assert.equal(retry.hints[0].city,'Seville');assert.match(retry.hints[0].url,/seville-airport-city/);assert.deepEqual(Object.keys(retry.hints[0]).sort(),['city','title','url']);}
+  if(stale==='invalid'){assert.equal(out,null);continue;}
+  assert.equal(out.response.planner.plan.complete,true);assert.equal(out.response.planner.plan.lines.find(line=>line.sourceSlot==='transfer_1_to_airport').offer.amount,7);assert.equal(out.response.planner.plan.lines.find(line=>line.sourceSlot==='airport_arrival').offer.amount,5);
+ }
+});

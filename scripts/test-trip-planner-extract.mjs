@@ -691,3 +691,33 @@ test('genuinely invalid source claims still fail feedback beside valid duplicate
  const rows=await extract({input:c.input,pages,signal:new AbortController().signal},async()=>({content:JSON.stringify({offers:[good,good,{...good,pageRef:'p2',productUrl:pages[2].page.url,amount:999999,amountText:'999999'}]}),reportQuality:async(...v)=>verdicts.push(v)}));
  assert.equal(rows.length,1);assert.deepEqual(verdicts[0],[false,'source_validation_failed']);assert.equal(rows[0].unitPrice,c.expectedAccepted[0].amount);
 });
+
+
+test('component relevance keeps protected activity features without requiring tours in airport tickets',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),input={...c.input,destination:'Lyon',interests:['Alfama food tour','gardens'],pinnedInterests:['Alfama food tour'],preferences:['step-free access'],slot:{id:'airport',kind:'transfer',mode:'airport-departure'}};
+ const page={...c.page,title:'Lyon Airport Metro',markdown:'Lyon Airport Metro. Adult single ticket EUR4 per person. Step-free access.',html:''};
+ const request=componentRequests({input,pages:[{page,kinds:['transfer']}],signal:new AbortController().signal})[0],policy=request.messages[0].content,data=JSON.parse(request.messages[1].content.split('PUBLIC SOURCE DATA\n')[1]);
+ assert.match(policy,/For activity products, relevance means the FULL requested product experience/);assert.match(policy,/Other planned experiences and hobbies are planning context/);assert.match(policy,/relevant accessibility, mobility and transport constraints/);assert.deepEqual(Array.from(data.trip.pinnedInterests),['Alfama food tour']);assert.deepEqual(Array.from(data.trip.preferences),['step-free access']);
+});
+
+
+test('suffix currency prices retain their network unit and airport coverage in compact references',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid');
+ for(const [literal,currency,amount] of [['1,92€','EUR',1.92],['4.50 £','GBP',4.5]]){
+  const coverage='Lyon Metro connects the airport and city centre.',network='Your bank card is the ticket for travel around the metro network. '+literal+' per journey. One card per person.';
+  const page={...c.page,title:'Lyon Airport Metro',markdown:'Navigation '.repeat(90)+'\n'+coverage+'\n'+network,html:''},input={...c.input,destination:'Lyon',slot:{id:'airport',kind:'transfer',mode:'airport-departure'}};
+  const req=componentRequests({input,pages:[{page,kinds:['transfer']}],signal:new AbortController().signal})[0];assert.ok(req,literal);
+  const data=JSON.parse(req.messages[1].content.split('PUBLIC SOURCE DATA\n')[1]),source=data.pages[0],unit=source.spans.find(span=>span.text.includes(literal)&&span.text.includes('per journey')),airport=source.spans.find(span=>span.text.includes(coverage));assert.ok(unit,literal);assert.ok(airport,literal);const price=source.prices.find(price=>price.spanRef===unit.id&&price.amount===amount&&price.currency===currency);assert.ok(price,literal);
+  const row={pageRef:'p0',priceRole:'base_product',relevance:'requested_component',basis:'transfer_oneway_per_person',fromPrice:false,appliesToParty:'general_adult',scope:null,priceRef:price.ref,productRef:null,unitRef:unit.id,applicabilityRef:unit.id,locationRef:airport.id};
+  const accepted=verify(req.context,JSON.stringify({offers:[row]}));assert.equal(accepted.length,1);assert.equal(accepted[0].unitPrice,amount);assert.equal(accepted[0].estimatedTotal,amount*input.travelers);
+  assert.equal(verify(req.context,JSON.stringify({offers:[{...row,priceRef:price.ref+'-invented'}]})).length,0);
+ }
+});
+
+
+test('tight airport context retains a priced network unit beside separate airport coverage',()=>{
+ const c=fixture.cases.find(c=>c.id==='spanish-room-rate-is-valid'),coverage='The metro connects Lyon airport and the city centre.',network='Your bank card is the ticket. Use contactless travel around the network. 1,92 € per trip. One card per person.';
+ const p={...c.page,title:'Lyon Airport Metro',html:'',markdown:coverage+' Airport arrivals: 1,92 € per journey with contactless. '+' Visitor directions '.repeat(100)+'\n'+network+' Route explanation '.repeat(100)},evidence=doc(p,2200,'Lyon',undefined,true);
+ assert.ok(evidence.includes(coverage));assert.ok(evidence.includes(network));assert.ok(evidence.includes('[OMITTED SOURCE TEXT]'));
+ const unknown={...p,markdown:p.markdown.replaceAll('1,92 €','fare unknown')};assert.equal(componentRequests({input:{...c.input,destination:'Lyon',slot:{id:'airport',kind:'transfer',mode:'airport-departure'}},pages:[{page:unknown,kinds:['transfer']}],signal:new AbortController().signal}).length,0);
+});

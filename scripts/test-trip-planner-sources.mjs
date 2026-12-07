@@ -281,3 +281,17 @@ test('airport targeted discovery cannot continue after cancellation',async()=>{
  const deps={search:async q=>{calls.push(q);controller.abort(Error('Cancelled source budget'));return {ok:true,results:[]};},read:async()=>{throw Error('Must not read');},browser:async()=>{throw Error('Must not browse');},fx:async()=>null};
  try{await sourceTripComponents(input,{signal:controller.signal},deps);}catch(error){assert.match(error.message,/Cancelled source budget/);}assert.equal(calls.length,1);
 });
+
+test('same-city airport discovery URLs are reread and independently proved during refinement',async()=>{
+ const url='https://network.example.org/airport-ticket',other='https://other.example.org/foreign-airport',reads=[];
+ const input={...trip,origin:'',categories:['transfer'],slot:{id:'flight-city-airport',kind:'transfer',mode:'airport-departure',origin:'',destination:'Lyon',startDate:trip.startDate,endDate:trip.startDate}};
+ let price=4,searches=0;const deps={search:async()=>{searches++;return {ok:true,results:[]};},read:async u=>{reads.push(u);return {ok:true,page:page('Lyon Airport Metro','Lyon Airport Metro adult single ticket EUR '+price+' per person.',u)};},browser:async()=>({ok:false,code:'unused'}),fx:async()=>null,semantic:async batch=>semanticFixture(batch,[{url,kind:'transfer',amount:price,currency:'EUR',basis:'transfer_oneway_per_person'}])};
+ const signal=new AbortController().signal;
+ await sourceTripComponents(input,{signal,phase:'coverage',workId:'sibling-urls'},deps);
+ price=7;const out=await sourceTripComponents({...input,discoveryHints:[{url,title:'Old title never proves price',city:'Lyon'},{url:other,title:'Airport',city:'Paris'},{url:'http://127.0.0.1/private',title:'Airport',city:'Lyon'}]},{signal,phase:'refinement',workId:'sibling-urls'},deps);
+ assert.deepEqual(reads,[url]);assert.equal(searches,2,'refinement reuses its initial discovery instead of repeating searches');const fare=out.components.transfer.find(row=>row.semanticProof);assert.ok(fare);assert.equal(fare.unitPrice,7);assert.equal(fare.estimatedTotal,14);assert.ok(out.traces.some(trace=>/Re-read same-city airport discovery hint/.test(trace.outcome)));
+});
+test('an unavailable same-city URL hint cannot restore a sibling quote',async()=>{
+ const url='https://network.example.org/unavailable',input={...trip,origin:'',categories:['transfer'],slot:{id:'unavailable-hint',kind:'transfer',mode:'airport-arrival',origin:'',destination:'Lyon',startDate:trip.startDate,endDate:trip.startDate},discoveryHints:[{url,title:'Previously priced airport ticket',city:'Lyon'}]};
+ const out=await sourceTripComponents(input,{}, {search:async()=>({ok:true,results:[]}),read:async()=>({ok:false,code:'unavailable'}),browser:async()=>({ok:false,code:'unused'}),fx:async()=>null});assert.equal(out.components.transfer.some(row=>row.unitPrice!==null),false);assert.ok(out.traces.some(trace=>/hint unavailable; no prior price reused/.test(trace.outcome)));
+});
