@@ -428,9 +428,14 @@ export async function decideTravelTurn(input:{requestId?:string;consultationFirs
   const change=v.budgetChange;
   const kind=imperative&&/^(?:reduce|cut|lower|trim)$/i.test(imperative[1])?'reduce_by':imperative?'increase_by':null;
   const monetaryClause=imperative?.[2].split(/\s+and\s+|\s+keeping\b|\s+while\b/i)[0]??'';
+  // A later condition may qualify keeping products, not the preceding
+  // monetary imperative. Permit only explicit retention-only continuations;
+  // reversals and conditions on the operation itself remain unsupported.
+  const remainder=imperative?normalizedLatest.slice(imperative.index+imperative[0].indexOf(imperative[2])+monetaryClause.length).replace(/^[\s.!?;,]+/,'').replace(/^and\s+/i,''):'';
+  const retentionOnly=!remainder||remainder.split(/[.!?;]+/).filter(part=>part.trim()).every(part=>/^\s*(?:keep|keeping|retain|retaining|preserve|preserving)\b/i.test(part)&&!/\b(?:cut|reduce|lower|trim|increase|raise|set|change|cancel|reverse|undo)\b|\b(?:keep|retain|preserve)\s+(?:(?:our|my|the|same|original)\s+)*(?:budget|cap)\b/i.test(part));
   const numbers=[...monetaryClause.matchAll(/\d[\d,.]*/g)];
   const computed=typeof change.amount==='number'?Math.round((prior.budget+(kind==='reduce_by'?-change.amount:change.amount))*100)/100:null;
-  if(kind&&!/\b(?:if|unless|maybe|perhaps|hypothetical|would|could|not|never|don[’']t)\b/i.test(normalizedLatest)&&change.kind===kind&&typeof change.amount==='number'&&change.amount>0&&numbers.length===1&&hasAmount(monetaryClause,change.amount)&&change.currency===statedEdit.currency&&computed===statedEdit.amount&&!hasAmount(sourceQuote(change.evidence,legacyInjected),change.amount)){
+  if(kind&&retentionOnly&&!/\b(?:if|unless|maybe|perhaps|hypothetical|would|could|not|never|don[’']t)\b/i.test(monetaryClause)&&change.kind===kind&&typeof change.amount==='number'&&change.amount>0&&numbers.length===1&&hasAmount(monetaryClause,change.amount)&&change.currency===statedEdit.currency&&computed===statedEdit.amount&&!hasAmount(sourceQuote(change.evidence,legacyInjected),change.amount)){
    change.evidence=users.length-1;
   }
  }

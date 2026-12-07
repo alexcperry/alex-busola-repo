@@ -1348,3 +1348,9 @@ test('redundant continue during running research is a no-op that preserves a new
  for(const action of ['pause','stop'])await assert.rejects(decideTravelTurn({messages:[msg(request)],savedState:{brief,researchInProgress:true},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model({...p,researchControl:{action,evidence:0}})}),e=>e.code==='model_evidence_invalid');
  await assert.rejects(decideTravelTurn({messages:[msg('Stop researching now.')],savedState:{brief,researchInProgress:true},backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:model({...p,briefPatch:{},researchControl:{action:'continue',evidence:0}})}),e=>e.code==='model_evidence_invalid');
 });
+test('conditional selection retention does not condition an independently explicit budget reduction',async()=>{
+ const latest='Cut our total budget by €250. Keep all ten selected products and retain the same choices if they still fit.';let calls=0;
+ const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],budgetChange:{kind:'reduce_by',amount:250,currency:'EUR',evidence:0},reply:'I have reduced your budget by €250 to {{budget}}.',reason:'The requested reduction is applied.'};
+ const r=await decideTravelTurn({messages:[msg('Our total budget is EUR 5500.'),msg(latest)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:async()=>{calls++;return model(proposal)();}});assert.equal(r.brief.budget,5250);assert.equal(r.reply,'I have reduced your budget by {{budget_cut}} to {{budget}}.');assert.equal(calls,1);
+ for(const text of ['Cut our budget by €250 if the trip still fits.','Cut our budget by €250. Actually, keep our budget unchanged.','Cut our budget by €250. Retain the choices unless you must reduce our budget again.'])await assert.rejects(decideTravelTurn({messages:[msg('Our total budget is EUR 5500.'),msg(text)],savedState:{brief:{...brief,budget:5500}},signal:signal(),runModel:model(proposal)}));
+});

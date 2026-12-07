@@ -46,6 +46,12 @@ Additional app fixes:
 
 Measured ordinary prerecorded voice during genuine research: 5.5535 seconds acoustic end to first decoded sound. Components: input1.5364s, AI-to-speech-request3.3075s, ElevenLabs firstPCM0.1812s, decoded media0.5284s. New botanical-garden/pottery preferences were accepted and displayed. True UtteranceEnd was not observed in this sample, so no latency gain is attributed to that normalization. This remains above the desired humanlike speed; no physical-phone/noisy-room acceptance is claimed.
 
-Follow-up full offline suite: 1,349 passed, zero failed/skipped. Independent source review passed for the bounded airport search, strict evidence accounting, continuation no-op, speech-boundary provenance and budget-language changes.
+Follow-up full offline suite: 1,350 passed, zero failed/skipped. Independent source review passed for the bounded airport search, strict evidence accounting, continuation no-op, speech-boundary provenance and budget-language changes.
 
 The complete normal-route trip/budget-cut rerun and final browser capture remain qualification gates. Mac lock blocked the next browser retest; the user was asked to unlock it. Public activation is not established by these source/offline findings.
+
+### Complete priced itinerary and corrected budget-cut check
+
+`pricing-8/VERIFICATION.private.json` records a functional pass: London -> Lisbon11–15May -> Madrid15–20May2027, three adults/two rooms, four Lisbon nights/five Madrid nights, ten dated itinerary days and12 independently sourced published-price components including both intermediate airport legs. The5500->5250EUR cut retained the Alfama tour and every selected source/price/date; subsequent app and One Brain readback passed. These are advertised estimates, not confirmed date/party bookings. The initial8.835s reply and6.188s cut exceeded the5s foreground test target.
+
+A subsequent narrow evidence-link repair handles an unambiguous leading budget-cut imperative followed by a condition on retaining choices. It does not infer an amount, change the AI-selected operation or accept conditional/reversed cuts. `budget-citation-live/RESULT.private.json` verifies the same sourced itinerary,5500->5250EUR and unchanged12 evidence lines after reload, with the cut accepted in3.28543s and retention returned in31.48ms. No repeat source lookup was needed. The remaining voice-speed limitation and locked-Mac browser qualification hold remain explicit; there has been no public activation.
