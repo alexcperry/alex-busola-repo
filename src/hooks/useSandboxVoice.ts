@@ -228,6 +228,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    if(run!==epoch.current||abort.signal.aborted){void renderer.stop().catch(()=>{});video.remove();player.remove();return;}
    ensure();if(!avatarRef.current)throw Error('Avatar display is unavailable.');avatarRef.current.replaceChildren(video,player);mark('renderer_connected');
    void player.play().catch(()=>{if(run===epoch.current)setSoundBlocked(true);});
+   let awaitingStableAfterStart=false;
    const flush=()=>{
     clearTimeout(turnTimer.current);turnTimer.current=undefined;
     const text=fragments.current.trim(),turnId=fragmentTurn.current||crypto.randomUUID();
@@ -243,7 +244,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    const receiveTranscript=(event:{data:string})=>{
     if(run!==epoch.current||isMuted.current)return;
     let msg;try{msg=JSON.parse(event.data);}catch{return;}
-    if(msg.type==='SpeechStarted'){mark('stt_speech_started');userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
+    if(msg.type==='SpeechStarted'){mark('stt_speech_started');awaitingStableAfterStart=true;userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
     if(msg.type==='Error'){setError('Speech recognition reported an error. Stop and reconnect manually.');void stop();return;}
     if(msg.type==='Results'){
      const alternative=msg.channel?.alternatives?.[0];const text=String(alternative?.transcript||'').trim();
@@ -251,24 +252,27 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
      if(!msg.is_final){if(text){interimSpeech.current=true;userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);turnTimer.current=undefined;
       if(shouldInterruptSpeech(text,spoken.current,alternative?.confidence)){mark('interim_barge_in',playbackTurn.current);interrupt();}
      }return;}
-     if(text){interimSpeech.current=false;if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){if(msg.speech_final&&!fragments.current)userSpeaking.current=false;setInterim('Speech was unclear. Please repeat that.');return;}
+     if(text){awaitingStableAfterStart=false;interimSpeech.current=false;if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){if(msg.speech_final&&!fragments.current)userSpeaking.current=false;setInterim('Speech was unclear. Please repeat that.');return;}
       if(!fragmentTurn.current)fragmentTurn.current=crypto.randomUUID();
       fragments.current+=(fragments.current?' ':'')+text;setInterim(fragments.current);mark('stt_final',{turnId:fragmentTurn.current});
       if(performance.now()<speakingUntil.current)interrupt();
      }
-     // A provider endpoint can be a short pause inside one correction. Let
-     // resumed speech cancel this grace window before dispatching a new AI turn.
-     // Empty end-of-speech notifications confirm the existing boundary; they
-     // must not restart the grace window after a final text fragment. New
-     // speech/interims cancel it above, and a new final text arms a fresh one.
-     if(text){mark('stt_coalescing_armed',{turnId:fragmentTurn.current});clearTimeout(turnTimer.current);turnTimer.current=setTimeout(flush,750);}
-     else if(msg.speech_final){mark('stt_soft_endpoint',{turnId:fragmentTurn.current});if(!interimSpeech.current&&!fragments.current)userSpeaking.current=false;}
+     // Stable words are not an utterance boundary. Wait for the provider's
+     // actual endpoint; resumed stable text cancels a previous pause timer.
+     if(text){clearTimeout(turnTimer.current);turnTimer.current=undefined;userSpeaking.current=true;}
+     if(msg.speech_final){
+      mark('stt_soft_endpoint',{turnId:fragmentTurn.current});
+      if(!interimSpeech.current&&!awaitingStableAfterStart&&fragments.current&&turnTimer.current===undefined){mark('stt_coalescing_armed',{turnId:fragmentTurn.current});turnTimer.current=setTimeout(flush,750);}
+      else if(!interimSpeech.current&&!fragments.current){awaitingStableAfterStart=false;userSpeaking.current=false;}
+     }
     }else if(msg.type==='UtteranceEnd'){
      mark('stt_utterance_end',{turnId:fragmentTurn.current});
      // A delayed provider boundary may arrive after new speech has already
      // cancelled the final-text timer. Never submit the earlier fragment
      // while its correction is still arriving as interim speech.
-     if(userSpeaking.current&&turnTimer.current===undefined){if(!fragments.current&&!interimSpeech.current)userSpeaking.current=false;else return;}
+     if(interimSpeech.current)return;
+     if(!fragments.current){awaitingStableAfterStart=false;userSpeaking.current=false;return;}
+     if(awaitingStableAfterStart)return;
      if(turnTimer.current!==undefined&&continuationGrace.current===fragmentTurn.current+':'+fragments.current.trim())return;
      flush();
     }

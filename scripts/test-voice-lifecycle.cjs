@@ -195,32 +195,35 @@ function fakeSpeechGraceClock(){
  globalThis.clearTimeout=id=>{if(timers.has(id))timers.delete(id);else originalClear(id)};
  return{tick(ms){const end=now+ms;for(;;){const nextDue=[...timers.entries()].filter(([,t])=>t.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!nextDue)break;now=nextDue[1].at;timers.delete(nextDue[0]);nextDue[1].fn(...nextDue[1].args);}now=end;},restore(){globalThis.setTimeout=originalSet;globalThis.clearTimeout=originalClear;timers.clear();}};
 }
-test('an empty speech endpoint does not postpone an already-running final-text grace deadline',async()=>{
+test('stable chunks wait for a genuine endpoint and duplicate empty endpoints do not postpone it',async()=>{
  setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
- try{
-  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
-  const result=(transcript,is_final=true,speech_final=false)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
-  await act(async()=>result('Our budget is fifteen hundred euros.'));
-  await act(async()=>clock.tick(700));assert.equal(calls.length,0);
-  await act(async()=>result('',true,true));
-  await act(async()=>clock.tick(49));assert.equal(calls.length,0);
-  await act(async()=>clock.tick(1));assert.deepEqual(calls,['Our budget is fifteen hundred euros.'],'the original750ms deadline must survive an empty endpoint at700ms');
-  await act(async()=>{result('',true,true);clock.tick(750)});assert.equal(calls.length,1,'a later empty endpoint must not replay the accepted or failed turn');
+ try{await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+ const result=(transcript,speech_final=false)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final:true,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
+ await act(async()=>{result('From London, four nights in Lisbon');clock.tick(1500)});assert.equal(calls.length,0);
+ await act(async()=>{result('then five nights in Madrid.');clock.tick(1500)});assert.equal(calls.length,0);
+ await act(async()=>{result('',true);clock.tick(700);result('',true);clock.tick(49)});assert.equal(calls.length,0);
+ await act(async()=>clock.tick(1));assert.deepEqual(calls,['From London, four nights in Lisbon then five nights in Madrid.']);
+ await act(async()=>{result('',true);clock.tick(1500)});assert.equal(calls.length,1);
  }finally{await close();clock?.restore()}
 });
-test('new speech still cancels and extends coalescing while an empty endpoint preserves the new deadline',async()=>{
+test('resumed interim and new stable words cancel an old soft boundary until a fresh endpoint',async()=>{
  setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
- try{
-  await act(async()=>hook.start());clock=fakeSpeechGraceClock();
-  const result=(transcript,is_final=true,speech_final=false)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
-  await act(async()=>result('Our budget is twelve hundred euros.'));
-  await act(async()=>clock.tick(300));
-  await act(async()=>{socket.onmessage({data:JSON.stringify({type:'SpeechStarted'})});result('Actually fifteen hundred',false,false)});
-  await act(async()=>clock.tick(500));assert.equal(calls.length,0,'resumed speech cancels the original deadline');
-  await act(async()=>result('Actually fifteen hundred euros. Keep Copenhagen and do not search yet.'));
-  await act(async()=>clock.tick(600));await act(async()=>result('',true,true));
-  await act(async()=>clock.tick(149));assert.equal(calls.length,0);
-  await act(async()=>clock.tick(1));assert.deepEqual(calls,['Our budget is twelve hundred euros. Actually fifteen hundred euros. Keep Copenhagen and do not search yet.']);
+ try{await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+ const result=(transcript,is_final=true,speech_final=false)=>socket.onmessage({data:JSON.stringify({type:'Results',is_final,speech_final,channel:{alternatives:[{transcript,confidence:.99}]}})});
+ await act(async()=>{result('Our budget is twelve hundred euros.');result('',true,true);clock.tick(300);result('Actually fifteen hundred',false);clock.tick(900)});assert.equal(calls.length,0);
+ await act(async()=>{result('Actually fifteen hundred euros.');clock.tick(1500)});assert.equal(calls.length,0);
+ await act(async()=>{result('',true,true);clock.tick(300);result('Keep Copenhagen and do not search yet.');clock.tick(1500)});assert.equal(calls.length,0);
+ await act(async()=>{result('',true,true);clock.tick(750)});assert.deepEqual(calls,['Our budget is twelve hundred euros. Actually fifteen hundred euros. Keep Copenhagen and do not search yet.']);
+ }finally{await close();clock?.restore()}
+});
+test('a genuine utterance end alone flushes buffered stable words once; Stop clears words without an endpoint',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{await act(async()=>hook.start());clock=fakeSpeechGraceClock();
+ const stable=transcript=>socket.onmessage({data:JSON.stringify({type:'Results',is_final:true,speech_final:false,channel:{alternatives:[{transcript,confidence:.99}]}})});
+ await act(async()=>{stable('Reduce our total budget by two hundred fifty euros.');clock.tick(3000)});assert.equal(calls.length,0);assert.match(hook.interim,/two hundred fifty/);
+ await act(async()=>socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})}));assert.deepEqual(calls,['Reduce our total budget by two hundred fifty euros.']);
+ await act(async()=>socket.onmessage({data:JSON.stringify({type:'UtteranceEnd'})}));assert.equal(calls.length,1);
+ await act(async()=>{stable('Do not submit this unfinished thought.');clock.tick(3000);const lateEndpoint=socket.onmessage;await hook.stop();lateEndpoint({data:JSON.stringify({type:'UtteranceEnd'})});clock.tick(1500)});assert.equal(calls.length,1);
  }finally{await close();clock?.restore()}
 });
 
@@ -315,4 +318,13 @@ test('Stop invalidates a late consultation callback and its final reply',async()
   await act(async()=>hook.start());spoken.length=0;await act(async()=>hook.submit('Plan please'));await act(async()=>hook.cutOff());
   await act(async()=>{consult('Stale consultation');pending.resolve({text:'Stale final'});await new Promise(r=>setTimeout(r,20))});assert.deepEqual(spoken,[]);
  }finally{pending.resolve({text:'Done'});await close()}
+});
+
+
+test('SpeechStarted blocks a delayed old hard endpoint until new stable words arrive',async()=>{
+ setup();const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{await act(async()=>hook.start());clock=fakeSpeechGraceClock();const receive=msg=>socket.onmessage({data:JSON.stringify(msg)});const stable=transcript=>receive({type:'Results',is_final:true,speech_final:false,channel:{alternatives:[{transcript,confidence:.99}]}});
+ await act(async()=>{stable('Our budget is twelve hundred euros.');receive({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:'',confidence:1}]}});clock.tick(300);receive({type:'SpeechStarted'});receive({type:'UtteranceEnd'});clock.tick(1500)});assert.equal(calls.length,0,'resumption with no interim yet must still block an old endpoint');
+ await act(async()=>{stable('Actually fifteen hundred euros.');receive({type:'UtteranceEnd'})});assert.deepEqual(calls,['Our budget is twelve hundred euros. Actually fifteen hundred euros.']);
+ }finally{await close();clock?.restore()}
 });
