@@ -122,7 +122,7 @@ export async function plannerTurn(input:{
  }
  let decisionFeedback:string|undefined;
  let profileTail:ProfileTail|undefined;
- let intakeElapsedMs=0,consultationDelivered=false;
+ let intakeElapsedMs=0,consultationDelivered=false,deliveredConsultationReply='';
  let decisionMemory:AITravelMemory|null=old?{researchInProgress:Boolean(old.delegatedDecision&&old.view.researchPending),brief:old.view.brief,notes:old.view.notes??old.view.preferences,plan:old.view.plan??old.previousPlan,pendingOperation:old.pendingOperation,pricesReadAt:old.view.pricesReadAt}:input.sharedMemory?{...input.sharedMemory,researchInProgress:false}:null;
  // Existing profile summaries and ephemeral research-team state guide this
  // decision, but are not newly learned trip notes. Keeping these separate
@@ -134,7 +134,7 @@ export async function plannerTurn(input:{
   const attemptStart=performance.now();
   let attemptedTail:ProfileTail|undefined;
   try {
-   const candidate=await decideTravelTurn({requestId:input.requestId,compactInitial:compactInitialEligible,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{const delivered=await input.onConsultation!(reply);consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:input.advisorNotes,signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
+   const candidate=await decideTravelTurn({requestId:input.requestId,compactInitial:compactInitialEligible,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{if(consultationDelivered)return false;const delivered=await input.onConsultation!(reply);if(delivered)deliveredConsultationReply=reply;consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:[...(input.advisorNotes??[]),...(consultationDelivered?['Already delivered provisional assistant utterance; do not repeat or replace it: '+deliveredConsultationReply]:[])],signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
    attemptedTail=candidate.profileTail;
    if(candidate.researchAllowed!==false&&(old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||candidate.brief.currency!==old.view.brief.currency||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action)){await candidate.reportQuality?.(false,'model_evidence_invalid');throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');}
    await candidate.reportQuality?.(true);
@@ -160,12 +160,13 @@ export async function plannerTurn(input:{
     else input.onCheckpoint?.({priceContract:SOURCE_CONTRACT,briefUpdatedAt,sharedMemoryVersion,key,offers:sameSources?old!.offers:[],at:Date.now(),previousPlan:decisionMemory.plan,pendingOperation:correctionOperation,sourceTrace:sameSources?old?.sourceTrace:undefined,
      view:{brief:retained.brief,notes:retained.notes,preferences,plan:null,pricesReadAt:decisionMemory.pricesReadAt??null,reused:sameSources,canResumeItinerary:false,sourcedOptions:sameSources?old!.view.sourcedOptions:[],elapsedMs:Math.round(performance.now()-start)}});
    }
-   if(attempt===1||consultationDelivered)throw error;
+   const correctableRequiredFields=error.code==='model_output_invalid'&&error.diagnostic?.code==='decision_required_fields';
+   if(attempt===1||consultationDelivered&&!correctableRequiredFields)throw error;
    if(error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_stream_retryable'&&error.diagnostic?.kind==='http'&&error.diagnostic?.status===503){console.info(JSON.stringify({event:'busola_intake_transient_retry',requestId:input.requestId,attempt:attempt+1,status:503}));continue;}
    console.warn(JSON.stringify({event:'busola_intake_rejected',requestId:input.requestId,attempt:attempt+1,code:error.code,message:error.message.slice(0,500)}));
    const rejectedResponse=error.code==='model_unavailable'&&error.diagnostic?.code==='gateway_shape';
    if(error.code==='model_unavailable'&&!rejectedResponse)throw error;
-   decisionFeedback=rejectedResponse?'The previous response was incomplete. Return one complete, short JSON decision.':error.message;
+   decisionFeedback=(rejectedResponse?'The previous response was incomplete. Return one complete, short JSON decision.':error.message)+(consultationDelivered?' The provisional utterance was already delivered. Use consultation mode wait_for_decision, do not repeat that utterance, and return a complete valid decision including every supplied current traveler preference and fact.':'');
   } finally { intakeElapsedMs+=performance.now()-attemptStart; }
  }
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');

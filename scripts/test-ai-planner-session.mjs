@@ -852,3 +852,20 @@ test('a new turn after specialist completion still rebases before final inferenc
  const controller=new AbortController();await assert.rejects(plannerTurn(baseInput(messages,{signal:controller.signal,runModel:queueModel([setBriefDecision()]),readSources:async()=>report,runSpecialistTeam:async()=>{models++;throw Error('Team must not dispatch after Stop');},beforeRecommendation:async()=>{controller.abort(new Error('Stop'));}})),/Stop/);assert.equal(models,0);
  }finally{if(priorEnv===undefined)delete process.env.BUSOLA_SPECIALIST_TEAM;else process.env.BUSOLA_SPECIALIST_TEAM=priorEnv;}
 });
+test('null decision reply after one consultation gets one bounded schema correction with merged preferences intact',async()=>{
+ const text='I enjoy botanical gardens and independent art galleries. Please keep researching while we talk.';let calls=0,delivered=0;const signals=[],preview='Would you prefer a relaxed pace or a packed schedule?';
+ const parent=new AbortController();const saved={token:'null-reply',key:'fixture',offers:[],delegatedDecision:{action:'search',brief,notes:[],keepOfferIds:[],reply:'Researching',reason:'Requested',provider,modelCallMs:0},view:{brief,notes:[],preferences:brief.preferences,plan:null,pricesReadAt:null,reused:false,researchPending:true,elapsedMs:0},at:Date.now()};
+ const result=await plannerTurn(baseInput([user(text)],{savedState:saved,signal:parent.signal,deferResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},readSources:async()=>{throw Error('Foreground correction must not restart source research');},runModel:async(messages,signal,options)=>{
+ calls++;signals.push(signal);const data=JSON.parse(messages[1].content.slice(5));assert.equal(data.travelerHistory.at(-1).content??data.travelerHistory.at(-1),text);
+ if(calls===2){assert.ok(messages[0].content.includes('wait_for_decision'));assert.ok(JSON.stringify(data).includes(preview));}
+ const decision=calls===1?{action:'answer',reply:null}:{action:'answer',reply:'Botanical gardens and independent art galleries sound like a lovely combination.',briefPatch:{interests:{value:[...brief.interests,'botanical gardens','independent art galleries'],evidence:0}}};
+ const content=JSON.stringify({consultation:{mode:'consult',reply:preview},decision});await options.onContentSnapshot({content,provider,model:'fixture'});return {content,provider};
+ }}));
+ assert.equal(calls,2);assert.equal(delivered,1);assert.ok(signals.every(signal=>!signal.aborted));parent.abort();assert.ok(signals.every(signal=>signal.aborted));assert.deepEqual(Array.from(result.response.planner.brief.interests),[...brief.interests,'botanical gardens','independent art galleries']);assert.equal(result.response.planner.brief.budget,brief.budget);assert.equal(result.response.planner.brief.startDate,brief.startDate);assert.equal(result.response.planner.brief.endDate,brief.endDate);assert.equal(result.response.planner.brief.adults,brief.adults);assert.equal(result.response.planner.brief.rooms,brief.rooms);assert.equal(result.response.searchStatus,'not_run');
+});
+test('null decision correction never exceeds two calls or retries after Stop',async()=>{
+ for(const stop of [false,true]){
+ let calls=0,delivered=0;const parent=new AbortController();const input=baseInput([user('I enjoy botanical gardens.')],{signal:parent.signal,deferResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation:{mode:'consult',reply:'Would you enjoy local gardens?'},decision:{action:'answer',reply:null}});await o.onContentSnapshot({content,provider,model:'fixture'});if(stop)parent.abort();return {content,provider};}});
+ await assert.rejects(plannerTurn(input));assert.equal(calls,stop?1:2);assert.equal(delivered,1);
+ }
+});

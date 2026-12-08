@@ -589,7 +589,7 @@ export async function decideTravelTurn(input:{requestId?:string;compactInitial?:
  // A no-change decision must preserve inherited context even when shared
  // profile/team notes exceed the model's bounded replacement-list size.
  const notes=inheritedNotes&&additions?(additions.length?array([...new Set([...inheritedNotes,...additions])],Math.max(60,inheritedNotes.length)):inheritedNotes):null,keep=array(v.keepOfferIds??[],16);
- if(!reply||!reason||!notes||!keep||new Set(keep).size!==keep.length)throw new TravelAIError('model_output_invalid','The AI action lacks a usable reply, reason or memory.');
+ if(!reply||!reason||!notes||!keep||new Set(keep).size!==keep.length)throw new TravelAIError('model_output_invalid','The AI action lacks a usable reply, reason or memory.',{code:'decision_required_fields'});
  const profileFacts=input.backgroundResearch?profileDisclosures(v.profileFacts,users):[];
  const priorIds=new Set(input.savedState?.plan?.lines.map(l=>l.offer?.id).filter(Boolean));if(keep.some(id=>!priorIds.has(id)))throw new TravelAIError('model_evidence_invalid','The AI asked to preserve an offer absent from the saved plan.');
  // Completed-operation prose must agree with validated arithmetic, including
