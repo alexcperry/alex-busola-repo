@@ -33,10 +33,10 @@ const signal=()=>new AbortController().signal;
 const user=content=>({role:'user',content});
 const assistant=content=>({role:'assistant',content});
 const provider='offline-integration-injected-model';
-const first='We would like to travel from Helsinki to Seville. We eat vegetarian food, prefer quiet rooms and definitely want a food tour.';
+const first='We would like to travel from Helsinki to Seville. We eat vegetarian food, prefer quiet rooms and definitely want to keep the food tour.';
 const details='Two adults, one room, June 9 to June 12, 2027, with €1300 for the whole trip including flights, hotel, airport travel and a food tour.';
 const cut='Cut our budget by €250, but keep the exact same food tour.';
-const brief={origin:'Helsinki',destination:'Seville',startDate:'2027-06-09',endDate:'2027-06-12',adults:2,children:0,rooms:1,budget:1300,currency:'EUR',interests:['food tour'],pinnedInterests:[],preferences:['vegetarian food','quiet room']};
+const brief={origin:'Helsinki',destination:'Seville',startDate:'2027-06-09',endDate:'2027-06-12',adults:2,children:0,rooms:1,budget:1300,currency:'EUR',interests:['food tour'],pinnedInterests:['food tour'],preferences:['vegetarian food','quiet room']};
 function option(component,title,unitPrice,basis,tags=[]){
  const url='https://supplier.example.org/'+title.toLowerCase().replace(/[^a-z]+/g,'-'),observedAt=new Date().toISOString();
  return {component,title,url,observedAt,sourceHost:'supplier.example.org',
@@ -65,12 +65,12 @@ function selection(report,hotel='Seville quiet courtyard room',reply='The quiete
 }
 function decision(action,extra={}){return {action,briefPatch:{},evidence:{},budgetChange:null,notes:['Vegetarian food','Quiet room','A food tour is a priority'],reply:'I will compare the whole trip around your priorities.',reason:'Keep the traveler’s priorities together.',keepOfferIds:[],...extra};}
 function setBriefDecision(){return decision('search',{briefPatch:brief,evidence:{
- origin:'from Helsinki',destination:'to Seville',startDate:'June 9 to June 12, 2027',endDate:'June 9 to June 12, 2027',adults:'Two adults',children:'Two adults',rooms:'one room',budget:'€1300',currency:'€1300',interests:'want a food tour',preferences:'eat vegetarian food, prefer quiet rooms',
+ origin:'from Helsinki',destination:'to Seville',startDate:'June 9 to June 12, 2027',endDate:'June 9 to June 12, 2027',adults:'Two adults',children:'Two adults',rooms:'one room',budget:'€1300',currency:'€1300',interests:'keep the food tour',pinnedInterests:'keep the food tour',preferences:'eat vegetarian food, prefer quiet rooms',
  }});}
 function queueModel(values,observed=[]){return async messages=>{
  observed.push(messages);const value=values.shift();assert.ok(value,'Unexpected extra inference request');
  if(value instanceof Error)throw value;
- if(value?.offerIds&&messages[1].content.startsWith('DATA\n')){const data=JSON.parse(messages[1].content.slice('DATA\n'.length));const pinned=data.brief?.pinnedInterests??[];if(pinned.length){const product=data.executedPublicOffers.find(o=>o.id===value.offerIds.activity);assert.equal(product?.title,'Seville vegetarian food tour','This fixture assessment only supports its actual vegetarian food-tour product');value.protectedExperienceMatches=pinned.map(request=>({request,slotId:'activity',offerId:product.id,evidence:product.title}));}}
+ if(value?.offerIds&&(messages[1].content.startsWith('DATA\n')||messages[1].content.includes('Trip and sourced options: '))){const text=messages[1].content;const data=JSON.parse(text.startsWith('DATA\n')?text.slice('DATA\n'.length):text.split('Trip and sourced options: ')[1]);const pinned=(data.brief??data.trip)?.pinnedInterests??[];if(pinned.length){const product=(data.executedPublicOffers??data.offers).find(o=>o.id===value.offerIds.activity);assert.equal(product?.title,'Seville vegetarian food tour','This fixture assessment only supports its actual vegetarian food-tour product');value.protectedExperienceMatches=pinned.map(request=>({request,slotId:'activity',offerId:product.id,evidence:product.title}));}}
  if(value&&typeof value==='object'&&'action' in value&&messages[0].content.includes('profileFacts'))value.profileFacts??=[];
  return {content:typeof value==='string'?value:JSON.stringify(value),provider};
  };}
@@ -79,7 +79,7 @@ const baseInput=(messages,extra={})=>({messages,userTexts:messages.filter(m=>m.r
 test('model-led gathering, real tool math, budget revision and follow-up retain trip memory without scripted advice',async()=>{
  const report=sourceReport(),ids=catalog(report),calls=[],sourceArgs=[];
  const question='What dates and total budget would make this escape work for you?';
- const ask=decision('ask',{briefPatch:{origin:'Helsinki',destination:'Seville',interests:['food tour'],preferences:['vegetarian food','quiet room']},evidence:{origin:'from Helsinki',destination:'to Seville',interests:'want a food tour',preferences:'eat vegetarian food, prefer quiet rooms'},reply:question,reason:'Dates and total budget are still unknown.'});
+ const ask=decision('ask',{briefPatch:{origin:'Helsinki',destination:'Seville',interests:['food tour'],preferences:['vegetarian food','quiet room']},evidence:{origin:'from Helsinki',destination:'to Seville',interests:'keep the food tour',preferences:'eat vegetarian food, prefer quiet rooms'},reply:question,reason:'Dates and total budget are still unknown.'});
  const revised='I’ve kept your exact vegetarian food tour and switched to the simpler quiet room. With your {{budget_cut}} reduction, the new cap is {{budget}} and the published-price estimate is {{trip_total}}, leaving {{remaining}}.';
  const model=queueModel([
  ask,setBriefDecision(),selection(report),
@@ -454,7 +454,7 @@ test('multi-city source failure after verified evidence retains partial prices i
  const initial=decision('search',{briefPatch:b,evidence:Object.fromEntries(Object.keys(b).map(k=>[k,statement]))});let reads=0;
  const model=async messages=>{
   const data=JSON.parse(messages[1].content.slice('DATA\n'.length));
-  if(data.executedPublicOffers){const ids=Object.fromEntries(data.requiredSourceSlots.map(slot=>[slot.id,slot.requiresFlightSlot?null:data.executedPublicOffers.find(o=>o.sourceSlot===slot.id&&o.kind===slot.kind).id]));return {content:JSON.stringify({offerIds:ids,days:['2027-06-09','2027-06-10','2027-06-11','2027-06-12'].map(date=>({date,description:'Leave time to explore and rest.'})),rationale:'Keep the traveler priorities.',reply:'Here is the proposed trip with sourced choices.'}),provider};}
+  if(data.executedPublicOffers){const ids=Object.fromEntries(data.requiredSourceSlots.map(slot=>[slot.id,slot.requiresFlightSlot?null:data.executedPublicOffers.find(o=>o.sourceSlot===slot.id&&o.kind===slot.kind).id]));const protectedExperienceMatches=(data.brief.pinnedInterests??[]).map(request=>{const selected=data.executedPublicOffers.find(offer=>offer.id===ids[offer.sourceSlot]&&offer.kind==='activity');return {request,slotId:selected.sourceSlot,offerId:selected.id,evidence:selected.title};});return {content:JSON.stringify({protectedExperienceMatches,offerIds:ids,days:['2027-06-09','2027-06-10','2027-06-11','2027-06-12'].map(date=>({date,description:'Leave time to explore and rest.'})),rationale:'Keep the traveler priorities.',reply:'Here is the proposed trip with sourced choices.'}),provider};}
   return {content:JSON.stringify(initial),provider};
  };
  const result=await plannerTurn(baseInput([user(statement)],{runModel:model,readSources:async(i,options)=>{reads++;const report=sourceReport();for(const kind of Object.keys(report.components))if(kind!==i.slot.kind)report.components[kind]=[];options.onPartial(report);throw Error('Injected interruption after evidence');}}));
@@ -867,5 +867,22 @@ test('null decision correction never exceeds two calls or retries after Stop',as
  for(const stop of [false,true]){
  let calls=0,delivered=0;const parent=new AbortController();const input=baseInput([user('I enjoy botanical gardens.')],{signal:parent.signal,deferResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation:{mode:'consult',reply:'Would you enjoy local gardens?'},decision:{action:'answer',reply:null}});await o.onContentSnapshot({content,provider,model:'fixture'});if(stop)parent.abort();return {content,provider};}});
  await assert.rejects(plannerTurn(input));assert.equal(calls,stop?1:2);assert.equal(delivered,1);
+ }
+});
+test('a changed protected identity invalidates priced source reuse even when general interests are unchanged',async()=>{
+ const report=sourceReport(),baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
+ const correction='I mean the Seville private vegetarian food tour. Finish the itinerary.';let reads=0,calls=0;
+ await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(correction)],{savedState:{...baseline.state,token:'protected-correction'},readSources:async()=>{reads++;return report;},runModel:async()=>{if(++calls===1)return {content:JSON.stringify(decision('revise',{briefPatch:{pinnedInterests:['Seville private vegetarian food tour']},evidence:{pinnedInterests:correction},reply:'I’ll recheck that exact experience.'})),provider};throw Error('Stop after observing source invalidation');}})));
+ assert.equal(reads,1,'A newly clarified protected identity cannot reuse the old already-priced activity unchanged.');
+ let passiveReads=0;
+ const passive=await plannerTurn(baseInput([user(first),user(details),user(correction+' Do not search yet.')],{savedState:{...baseline.state,token:'no-search-correction'},readSources:async()=>{passiveReads++;throw Error('No search authorized');},runModel:queueModel([decision('answer',{briefPatch:{pinnedInterests:['Seville private vegetarian food tour']},evidence:{pinnedInterests:correction},reply:'I understand the corrected experience; research remains paused.'})])}));assert.equal(passiveReads,0);assert.equal(passive.response.searchStatus,'not_run');assert.equal(passive.response.planner.brief.pinnedInterests[0],'Seville private vegetarian food tour');
+});
+test('protecting an existing interest and removing protection each invalidate the separate protected-source key',async()=>{
+ for(const promote of [true,false]){
+ const report=sourceReport(),initial=setBriefDecision();initial.briefPatch={...initial.briefPatch,pinnedInterests:promote?[]:['food tour']};
+ const baseline=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([initial,selection(report)]),readSources:async()=>report}));
+ const text=promote?'Protect the food tour while revising the trip.':'Remove protection from the food tour and revise the trip.';let reads=0,calls=0;
+ await assert.rejects(plannerTurn(baseInput([user(first),user(details),user(text)],{savedState:{...baseline.state,token:'pin-promotion-'+promote},readSources:async()=>{reads++;return report;},runModel:async()=>{if(++calls===1)return {provider,content:JSON.stringify(decision('revise',{briefPatch:{pinnedInterests:promote?['food tour']:[]},evidence:{pinnedInterests:text},reply:'I’ll review the revised protection.'}))};throw Error('Stop after source invalidation proof');}})));
+ assert.equal(reads,1,promote?'Promoting an existing interest to protected is a source-scope change.':'Removing protection changes the source-scope key.');
  }
 });

@@ -63,7 +63,7 @@ export function cacheAdvisorResearch(state:Omit<PlannerState,'token'>){
 export function savePlannerState(tripId:string|undefined,token:string,state:Omit<PlannerState,'token'>){store.saveConversation(keyFor(tripId),{...state,token});}
 export function clearPlannerState(tripId?:string){store.removeConversation(keyFor(tripId));}
 const norm=(s:string|null|undefined)=>(s??'').trim().toLocaleLowerCase();
-function sourceKey(b:PlannerBrief,preferences:string[]){return JSON.stringify([norm(b.origin),norm(b.destination),b.startDate,b.endDate,b.adults,b.children,b.rooms,b.currency,b.stops??null,b.roomOccupancies??null,b.categories?.slice().sort(),[...new Set(b.interests.map(norm))].sort(),normalizedPreferenceHints(preferences)]);}
+function sourceKey(b:PlannerBrief,preferences:string[]){return JSON.stringify([norm(b.origin),norm(b.destination),b.startDate,b.endDate,b.adults,b.children,b.rooms,b.currency,b.stops??null,b.roomOccupancies??null,b.categories?.slice().sort(),[...new Set(b.interests.map(norm))].sort(),[...new Set((b.pinnedInterests??[]).map(norm))].sort(),normalizedPreferenceHints(preferences)]);}
 function planningPreferences(brief:PlannerBrief,profile?:PreferenceSet|null){return [...new Set([...(brief.preferences??[]),...Object.entries(profile??{}).flatMap(([field,value])=>Array.isArray(value)?value.filter(v=>typeof v==='string').slice(0,20).map(v=>`${field}: ${v}`):typeof value==='string'&&value?[`${field}: ${value}`]:[])])].slice(0,80);}
 export async function mapSourceSlots<T,R>(items:readonly T[],signal:AbortSignal,work:(item:T)=>Promise<R>,concurrency=3):Promise<R[]> {
  const results=new Array<R>(items.length);let next=0;
