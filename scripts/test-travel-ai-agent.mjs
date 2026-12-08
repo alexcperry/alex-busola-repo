@@ -1512,3 +1512,18 @@ test('explicit same-entity spelling clarification replaces erroneous interests a
  const r=await decideTravelTurn({messages:[msg(statement)],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:async m=>{policy=m[0].content;return model({action:'revise',briefPatch:{interests:{value:['Alfama neighborhood food tour','photography'],evidence:0},pinnedInterests:{value:['Alfama neighborhood food tour'],evidence:0}},reply:'I’ll recheck the clarified experience and retain the rest.'})();}});
  assert.match(policy,/Replace the erroneous name in BOTH interests and pinnedInterests/);assert.match(policy,/finish or complete an incomplete itinerary/);assert.match(policy,/no-search, pause or stop instruction always wins/);assert.equal(r.action,'revise');assert.deepEqual(Array.from(r.brief.interests),['Alfama neighborhood food tour','photography']);assert.equal(r.brief.pinnedInterests[0],'Alfama neighborhood food tour');assert.equal(r.brief.budget,brief.budget);assert.equal(r.brief.startDate,brief.startDate);
 });
+
+
+test('consultation prompt requires exactly mode and reply; malformed extra fields keep full-decision fallback in one call',async()=>{
+ const consultation={mode:'consult',reply:'Would you prefer a relaxed pace?',reply_note:null},decision={action:'answer',reply:'We can shape the pace around your preferences.'};
+ let calls=0,delivered=0;
+ const out=await decideTravelTurn({messages:[msg('Help me plan a break.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(messages,_signal,options)=>{
+  calls++;assert.match(messages[0].content,/exactly two fields, mode and reply/);assert.match(messages[0].content,/no other keys, notes, metadata or null padding/);
+  assert.equal(options.jsonSchema.properties.consultation.additionalProperties,false);
+  assert.deepEqual(Object.keys(options.jsonSchema.properties.consultation.properties),['mode','reply']);
+  const content=JSON.stringify({consultation,decision,profileFacts:[]});
+  await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }});
+ assert.equal(calls,1);assert.equal(delivered,0);assert.equal(out.reply,decision.reply);
+ if(out.profileTail)assert.equal((await out.profileTail).status,'complete');
+});

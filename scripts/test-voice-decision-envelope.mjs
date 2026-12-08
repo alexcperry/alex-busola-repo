@@ -162,3 +162,24 @@ test('consultation duplicate keys and replacement never become another spoken fr
  const r=createVoiceDecisionEnvelopeReader({consultationFirst:true});assert.throws(()=>r.observeConsultation('{"consultation":{"mode":"consult","reply":"A?","reply":"B?"}'));
  const q={mode:'consult',reply:'What pace do you enjoy?'},reader=createVoiceDecisionEnvelopeReader({consultationFirst:true});reader.observeConsultation(JSON.stringify({consultation:q}).slice(0,-1));assert.throws(()=>reader.observe(JSON.stringify({consultation:{...q,reply:'Different?'},decision})));
 });
+
+
+test('extra consultation fields suppress the early frame without losing a valid complete decision',()=>{
+ const consultation={mode:'consult',reply:'Botanical gardens and independent galleries make a lovely pairing.',reply_note:null};
+ const text=JSON.stringify({consultation,decision,profileFacts:facts}),reader=createVoiceDecisionEnvelopeReader({consultationFirst:true});
+ assert.throws(()=>reader.observeConsultation(text.slice(0,text.indexOf(',"decision"'))),/voice_envelope_invalid/);
+ assert.throws(()=>reader.observeConsultation(text),/voice_envelope_invalid/);
+ assert.deepEqual(clone(reader.finish(text)),{decision,profileFacts:facts,consultation});
+});
+
+test('exact two-field consultation emits once before the core while the full envelope remains valid',()=>{
+ const consultation={mode:'consult',reply:'Would you prefer a relaxed pace?'},reader=createVoiceDecisionEnvelopeReader({consultationFirst:true});
+ const prefix='{"consultation":'+JSON.stringify(consultation);
+ assert.deepEqual(clone(reader.observeConsultation(prefix)),consultation);
+ assert.equal(reader.observe(prefix),undefined);
+ assert.equal(reader.observeConsultation(prefix),undefined);
+ const text=JSON.stringify({consultation,decision,profileFacts:facts});
+ assert.equal(reader.observeConsultation(text),undefined);
+ assert.deepEqual(clone(reader.observe(text)),decision);
+ assert.deepEqual(clone(reader.finish()),{decision,profileFacts:facts,consultation});
+});
