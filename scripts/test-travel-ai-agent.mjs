@@ -1486,3 +1486,23 @@ test('clarification brevity remains prompt guidance without truncation or a styl
  const reply='Before we choose the right dates, could you tell me which departure and return dates you intended, including the year, so the itinerary reflects the trip you actually want?';
  const r=await decideTravelTurn({messages:[msg('I am unsure of the dates.')],signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Clarify the travel dates.'})});assert.equal(r.reply,reply);
 });
+test('source-backed spelling interpretation preserves the original protected request and quotes only the selected canonical product',async()=>{
+ const original='Alphema food tour',canonical='Alfama neighborhood food tour';
+ const source={...offers[4],title:canonical,semanticProof:{productQuote:'A food tour through the Alfama neighborhood with local tastings.'}};let prompt;
+ const result=await recommendTravelPlan({messages:[msg('Keep the Alphema food tour.')],brief:{...brief,pinnedInterests:[original]},offers:[...offers.slice(0,4),source],signal:signal(),runModel:async messages=>{prompt=messages[0].content;return model({...selection,protectedExperienceMatches:[{request:original,slotId:'activity',offerId:source.id,evidence:source.semanticProof.productQuote}]})();}});
+ assert.equal(result.selection.offerIds.activity,source.id);assert.match(prompt,/same geography/);assert.match(prompt,/ALL defining requested attributes/);assert.match(prompt,/Preserve the original traveler request verbatim/);assert.match(prompt,/Similar spelling alone is not proof/);
+ await assert.rejects(recommendTravelPlan({messages:[msg('Keep the Alphema food tour.')],brief:{...brief,pinnedInterests:[original]},offers:[...offers.slice(0,4),source],signal:signal(),runModel:model({...selection,protectedExperienceMatches:[{request:original,slotId:'activity',offerId:source.id,evidence:'A different private premium experience with guaranteed availability.'}]})}),e=>e.code==='model_evidence_invalid');
+});
+test('acknowledged ambiguous or changed premium experience cannot silently select a replacement',async()=>{
+ for(const original of ['Aster private food tour','Aster premium tasting with dinner']){
+ const source={...offers[4],title:'Aster standard group tasting',semanticProof:{productQuote:'Standard shared group tasting; dinner is not included.'}};
+ const input={messages:[msg('Keep '+original+'.')],brief:{...brief,pinnedInterests:[original]},offers:[...offers.slice(0,4),source],signal:signal()};
+ const uncertain={...selection,reply:`I could not verify ${original}. Which exact experience did you mean?`,protectedExperienceMatches:[{request:original,slotId:'activity',offerId:null,evidence:''}]};
+ await assert.rejects(recommendTravelPlan({...input,runModel:model(uncertain)}),e=>e.code==='model_evidence_invalid');
+ const result=await recommendTravelPlan({...input,runModel:model({...uncertain,offerIds:{...selection.offerIds,activity:null},days:selection.days.map(day=>({...day,offerIds:day.offerIds?.filter(id=>id!=='food-a')}))})});assert.equal(result.selection.offerIds.activity,null);assert.match(result.selection.reply,/Which exact experience/);
+ }
+});
+test('volunteered interests are accepted without pressing an unanswered optional question',async()=>{
+ let policy;const r=await decideTravelTurn({messages:[{role:'assistant',content:'Would you prefer a relaxed or packed pace?'},msg('I enjoy botanical gardens and independent art galleries.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:async messages=>{policy=messages[0].content;return model({action:'answer',reply:'Botanical gardens and independent galleries sound like a lovely combination.',briefPatch:{interests:{value:[...brief.interests,'botanical gardens','independent art galleries'],evidence:0}}})();}});
+ assert.match(policy,/do not press, repeat or rephrase the unanswered optional question/);assert.match(policy,/Required trip clarifications still take priority/);assert.equal(r.brief.interests.at(-1),'independent art galleries');assert.doesNotMatch(r.reply,/pace|\?/);
+});
