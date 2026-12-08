@@ -1,5 +1,5 @@
 /** Optional input-only noise isolation. Does not own conversation, memory, TTS or avatar. */
-import {createHmac,randomUUID} from 'node:crypto';
+import {createHash,createHmac,randomUUID} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 export const NOISE_AGENT='busola-noise-input-v1';
 const seconds=1800;
@@ -18,8 +18,9 @@ export function livekitToken(config,{identity,grants,roomConfig,ttl=seconds,now=
  const signed=encode({alg:'HS256',typ:'JWT'})+'.'+body;
  return signed+'.'+createHmac('sha256',config.secret).update(signed).digest('base64url');
 }
-export function createNoiseInputBroker({config,env,getLease,setLease,clearLease,isCancelled=(_attempt)=>false,markCancelled=(_attempt)=>{},fetcher=fetch,now=Date.now,id=randomUUID}){
- async function roomAPI(settings,method,body){
+export function createNoiseInputBroker({config,env,getLease,setLease,clearLease,isCancelled=(_attempt)=>false,markCancelled=(_attempt)=>{},fetcher=fetch,now=Date.now,id=randomUUID,diagnostic=record=>console.info(JSON.stringify(record))}){
+ async function roomAPI(settings,method,body,initiator='unknown'){
+  if(method==='DeleteRoom'){try{diagnostic({event:'busola_noise_delete_attempt',initiator,roomHash:createHash('sha256').update(body.room).digest('hex').slice(0,16)});}catch{}}
   const token=livekitToken(settings,{identity:'busola-noise-broker',grants:{roomCreate:true},ttl:30,now});
   const response=await fetcher(settings.url.replace(/^wss:/,'https:')+'/twirp/livekit.RoomService/'+method,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(10000),redirect:'error'});
   if(!response.ok&&!(method==='DeleteRoom'&&response.status===404))throw Error('noise_room_unavailable');
@@ -35,26 +36,26 @@ export function createNoiseInputBroker({config,env,getLease,setLease,clearLease,
    if(typeof input.attemptId==='string'&&/^[a-zA-Z0-9-]{16,80}$/.test(input.attemptId))markCancelled(input.attemptId);
    const lease=getLease();if(!lease)return json({closed:true});
    if(input.sessionId!==lease.sessionId&&input.attemptId!==lease.attemptId)return json({error:'This input session changed.'},409);
-   try{await roomAPI(settings,'DeleteRoom',{room:lease.room});clearLease(lease.sessionId);return json({closed:true});}catch{return json({error:'Input cleanup is unconfirmed; reconnect has not been started.'},503);}
+   try{await roomAPI(settings,'DeleteRoom',{room:lease.room},'broker_explicit_delete');clearLease(lease.sessionId);return json({closed:true});}catch{return json({error:'Input cleanup is unconfirmed; reconnect has not been started.'},503);}
   }
   if(request.method!=='POST')return json({error:'Method not allowed.'},405);
   if(input.consent!==true||typeof input.attemptId!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(input.attemptId))return json({error:'A microphone start action is required.'},400);
   if(isCancelled(input.attemptId)||request.signal.aborted)return json({error:'Input startup cancelled.'},499);
   let lease=getLease();
   if(lease&&lease.expiresAt>now()&&!isCancelled(lease.attemptId))return json({error:'An input session is already open. Stop it before starting another.'},409);
-  if(lease){try{await roomAPI(settings,'DeleteRoom',{room:lease.room});clearLease(lease.sessionId);}catch{return json({error:'The previous input session needs cleanup.'},503);}}
+  if(lease){try{await roomAPI(settings,'DeleteRoom',{room:lease.room},'broker_previous_lease_cleanup');clearLease(lease.sessionId);}catch{return json({error:'The previous input session needs cleanup.'},503);}}
   if(isCancelled(input.attemptId)||request.signal.aborted)return json({error:'Input startup cancelled.'},499);
   if(getLease())return json({error:'An input session was started in another request.'},409);
   const sessionId=id(),nonce=id(),room='busola-noise-'+id(),identity='traveler-input-'+id(),expiresAt=now()+seconds*1000;
   lease={sessionId,room,identity,nonce,expiresAt,attemptId:input.attemptId};setLease(lease);
   try{
    const roomConfig={emptyTimeout:30,departureTimeout:15,maxParticipants:2,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt}),agents:[{agentName:agent,metadata:JSON.stringify({kind:'busola-noise-input-v1',identity,nonce,expiresAt})}]};
-   if(request.signal.aborted){await roomAPI(settings,'DeleteRoom',{room});clearLease(lease.sessionId);return json({error:'Input startup cancelled.'},499);}
+   if(request.signal.aborted){await roomAPI(settings,'DeleteRoom',{room},'broker_start_aborted');clearLease(lease.sessionId);return json({error:'Input startup cancelled.'},499);}
    const token=livekitToken(settings,{identity,grants:{roomJoin:true,room,canPublish:true,canSubscribe:true,canPublishData:false,canPublishSources:['microphone']},roomConfig,ttl:seconds+30,now});
    return json({url:settings.url,token,room,identity,nonce,sessionId,expiresAt,transport:'livekit-noise'});
   }catch{
    // One known room name, no automatic replacement/second provider dispatch.
-   try{await roomAPI(settings,'DeleteRoom',{room});clearLease(lease.sessionId);}catch{}
+   try{await roomAPI(settings,'DeleteRoom',{room},'broker_start_failure');clearLease(lease.sessionId);}catch{}
    return json({error:'Noise input could not start. No replacement session was opened.'},503);
   }
  };

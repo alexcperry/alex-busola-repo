@@ -1471,3 +1471,18 @@ test('an evidenced unchanged canonical pin still suppresses raw phonetic duplica
  const result=await decideTravelTurn({messages:[msg(heard)],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model(value)});assert.deepEqual(Array.from(result.brief.pinnedInterests),['Alfama food tour']);assert.deepEqual(Array.from(result.brief.interests),['Alfama food tour']);
  for(const evidence of [9,null,'fabricated quote'])await assert.rejects(decideTravelTurn({messages:[msg(heard)],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model({...value,briefPatch:{pinnedInterests:{value:['Alfama food tour'],evidence}}})}),e=>e.code==='model_evidence_invalid');
 });
+test('initial clarifications request one concise question while flat and wrapped extraction retain all supported facts',async()=>{
+ const request='Three adults from London, one double and one single room, EUR 5500 for Lisbon and Madrid. Keep the Alfama food tour. Lisbon May 11 to May 5, 2027.';
+ const flat={origin:'London',destination:'Lisbon, Madrid',adults:3,rooms:2,roomOccupancies:[2,1],budget:5500,currency:'EUR',interests:['Alfama food tour'],pinnedInterests:['Alfama food tour'],categories:['flight','stay','transfer','activity']};
+ const reply='Which date should I use for leaving Lisbon?';let prior;
+ for(const compact of [false,true]){
+ let prompt;const decision={action:'ask',reply,briefPatch:compact?flat:Object.fromEntries(Object.entries(flat).map(([key,value])=>[key,{value,evidence:0}])),...(compact?{briefEvidence:0}:{})};
+ const r=await decideTravelTurn({compactInitial:compact,messages:[msg(request)],backgroundResearch:true,incrementalDecision:true,signal:signal(),runModel:async(m)=>{prompt=m[0].content;return {content:JSON.stringify({decision}),provider:'offline'};}});
+ assert.match(prompt,/For EVERY ask or clarification, including the first intake/);assert.match(prompt,/normally 20–25 words or fewer/);assert.match(prompt,/Do not recap the already-known route, party, rooms, budget/);assert.match(prompt,/do not promise future work/);assert.equal(r.reply,reply);assert.equal(r.brief.budget,5500);assert.equal(r.brief.adults,3);assert.deepEqual(Array.from(r.brief.roomOccupancies),[2,1]);assert.equal(r.brief.pinnedInterests[0],'Alfama food tour');assert.equal(r.brief.startDate,null);assert.equal(r.brief.endDate,null);
+ if(prior)assert.deepEqual(JSON.parse(JSON.stringify(r.brief)),JSON.parse(JSON.stringify(prior)));prior=r.brief;
+ }
+});
+test('clarification brevity remains prompt guidance without truncation or a style failure gate',async()=>{
+ const reply='Before we choose the right dates, could you tell me which departure and return dates you intended, including the year, so the itinerary reflects the trip you actually want?';
+ const r=await decideTravelTurn({messages:[msg('I am unsure of the dates.')],signal:signal(),runModel:model({action:'ask',briefPatch:{},notes:[],keepOfferIds:[],reply,reason:'Clarify the travel dates.'})});assert.equal(r.reply,reply);
+});

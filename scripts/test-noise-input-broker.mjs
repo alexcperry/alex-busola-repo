@@ -5,9 +5,9 @@ import {createHmac} from 'node:crypto';
 import {createNoiseInputBroker,NOISE_AGENT} from '../src/lib/noise-input-broker.mjs';
 const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
 const req=(method,body)=>new Request('https://busola.invalid/api/voice/noise-input',{method,...(body?{body:JSON.stringify(body)}:{})});
-function fixture({initialLease=null,fetcher=async()=>Response.json({}),env={}}={}){
+function fixture({initialLease=null,fetcher=async()=>Response.json({}),env={},diagnostic=()=>{}}={}){
  let lease=initialLease,clock=1000,ids=0;const calls=[],cancelled=new Set();
- const broker=createNoiseInputBroker({config:()=>({url:'wss://fixture.livekit.cloud',key:'fixture-key',secret:'fixture-secret'}),env:{SANDBOX_NOISE_INPUT:'1',...env},getLease:()=>lease,setLease:v=>lease=v,clearLease:expected=>{if(lease?.sessionId===expected)lease=null;},isCancelled:id=>cancelled.has(id),markCancelled:id=>cancelled.add(id),now:()=>clock,id:()=>('fixture-id-'+ ++ids),fetcher:async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return fetcher(url,init);}});
+ const broker=createNoiseInputBroker({diagnostic,config:()=>({url:'wss://fixture.livekit.cloud',key:'fixture-key',secret:'fixture-secret'}),env:{SANDBOX_NOISE_INPUT:'1',...env},getLease:()=>lease,setLease:v=>lease=v,clearLease:expected=>{if(lease?.sessionId===expected)lease=null;},isCancelled:id=>cancelled.has(id),markCancelled:id=>cancelled.add(id),now:()=>clock,id:()=>('fixture-id-'+ ++ids),fetcher:async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return fetcher(url,init);}});
  return {broker,calls,getLease:()=>lease,setClock:v=>clock=v};
 }
 const start=(f,attemptId='fixture-start-attempt-1')=>f.broker(req('POST',{consent:true,attemptId}));
@@ -58,3 +58,11 @@ test('isolated staging agent is dispatched only by explicit exact configuration'
 test('unknown noise agent is rejected before creating a lease or grant',async()=>{
  for(const name of ['other-agent','','busola-noise-input-v025-staging ']){const f=fixture({env:{SANDBOX_NOISE_AGENT:name}});assert.equal((await start(f)).status,503);assert.equal(f.getLease(),null);assert.equal(f.calls.length,0);}
 });
+
+test('delete initiator is emitted before exactly one request and contains only room hash',async()=>{
+ const order=[],records=[];const f=fixture({diagnostic:r=>{order.push('diagnostic');records.push(r);},fetcher:async()=>{order.push('delete');return Response.json({});}});
+ const grant=await(await start(f)).json();await f.broker(req('DELETE',{sessionId:grant.sessionId}));
+ assert.deepEqual(order,['diagnostic','delete']);assert.equal(f.calls.length,1);assert.equal(records[0].initiator,'broker_explicit_delete');assert.match(records[0].roomHash,/^[a-f0-9]{16}$/);assert.doesNotMatch(JSON.stringify(records),/fixture-room|fixture-id|fixture-secret|fixture-key/);
+ const next=await(await start(f,'fixture-next-attempt-987')).json();f.setClock(next.expiresAt+1);await start(f,'fixture-third-attempt-987');assert.equal(records.at(-1).initiator,'broker_previous_lease_cleanup');assert.equal(f.calls.length,2);
+});
+test('diagnostic sink failure cannot change existing delete lifecycle',async()=>{const f=fixture({diagnostic:()=>{throw Error('sink unavailable');}});const grant=await(await start(f)).json();assert.equal((await f.broker(req('DELETE',{sessionId:grant.sessionId}))).status,200);assert.equal(f.calls.length,1);assert.equal(f.getLease(),null);});

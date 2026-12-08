@@ -3,6 +3,7 @@
 No LLM, traveler profile, app session cookie, itinerary, TTS or avatar runs here.
 """
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -97,6 +98,14 @@ class StrictIsolation(rtc.FrameProcessor):
         self.delegate._close()
 
 
+def safe_diagnostic(record):
+    # Diagnostics must never become a lifecycle dependency (closed stdout, etc.).
+    try:
+        print(json.dumps(record), flush=True)
+    except Exception:
+        pass
+
+
 def finite_disconnect_reason(value):
     # Installed protocol numeric values only; never serialize provider payloads.
     return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 16 else None
@@ -110,10 +119,10 @@ def finite_shutdown_reason(value):
 async def entrypoint(ctx: agents.JobContext):
     @ctx.room.on('disconnected')
     def room_disconnected(reason):
-        print(json.dumps({'event': 'busola_noise_room_disconnected', 'disconnectReason': finite_disconnect_reason(reason)}), flush=True)
+        safe_diagnostic({'event': 'busola_noise_room_disconnected', 'disconnectReason': finite_disconnect_reason(reason)})
 
     async def shutdown_diagnostic(reason):
-        print(json.dumps({'event': 'busola_noise_job_shutdown', 'reason': finite_shutdown_reason(reason)}), flush=True)
+        safe_diagnostic({'event': 'busola_noise_job_shutdown', 'reason': finite_shutdown_reason(reason)})
 
     ctx.add_shutdown_callback(shutdown_diagnostic)
     await ctx.connect(auto_subscribe=agents.AutoSubscribe.AUDIO_ONLY)
@@ -125,10 +134,13 @@ async def entrypoint(ctx: agents.JobContext):
         if not isinstance(identity, str) or not isinstance(nonce, str) or not 0 < expires-time.time() <= 1860:
             raise ValueError('Invalid input session')
     except Exception as error:
-        print(json.dumps({'event':'busola_noise_metadata_rejected','reason':type(error).__name__,'roomMetadataLength':len(ctx.room.metadata or '')}), flush=True)
+        safe_diagnostic({'event':'busola_noise_metadata_rejected','reason':type(error).__name__,'roomMetadataLength':len(ctx.room.metadata or '')})
+        safe_diagnostic({'event': 'busola_noise_delete_attempt', 'initiator': 'worker_metadata_rejected', 'roomHash': hashlib.sha256(ctx.room.name.encode()).hexdigest()[:16]})
         await ctx.delete_room()
         return
 
+    delete_trigger = 'unknown'
+    room_hash = hashlib.sha256(ctx.room.name.encode()).hexdigest()[:16]
     queue = asyncio.Queue(maxsize=100)
     tasks = set()
     claimed = False
@@ -136,11 +148,13 @@ async def entrypoint(ctx: agents.JobContext):
     sequence = 0
 
     def emit(kind, **fields):
+        nonlocal delete_trigger
         if done.is_set():
             return
         try:
             queue.put_nowait({'type': kind, **fields})
         except asyncio.QueueFull:
+            delete_trigger = 'event_queue_full'
             done.set()
 
     async def publish():
@@ -213,7 +227,9 @@ async def entrypoint(ctx: agents.JobContext):
 
     @ctx.room.on('participant_disconnected')
     def participant_disconnected(participant):
+        nonlocal delete_trigger
         if participant.identity == identity:
+            delete_trigger = 'traveler_participant_left'
             done.set()
 
     for participant in ctx.room.remote_participants.values():
@@ -224,12 +240,13 @@ async def entrypoint(ctx: agents.JobContext):
     try:
         await asyncio.wait_for(done.wait(), timeout=max(1, expires-time.time()))
     except asyncio.TimeoutError:
-        pass
+        delete_trigger = 'grant_expired'
     finally:
         done.set()
         for task in list(tasks) + [publisher]:
             task.cancel()
         await asyncio.gather(*tasks, publisher, return_exceptions=True)
+        safe_diagnostic({'event': 'busola_noise_delete_attempt', 'initiator': 'worker_finally', 'trigger': delete_trigger, 'roomHash': room_hash})
         await ctx.delete_room()
 
 
