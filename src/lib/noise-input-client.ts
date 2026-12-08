@@ -2,6 +2,8 @@
 import type {Room as LiveKitRoom,RemoteParticipant} from 'livekit-client';
 interface Grant {url:string;token:string;room:string;identity:string;nonce:string;sessionId:string;expiresAt:number}
 export interface RecognitionEvent {type:string;[key:string]:unknown}
+// Protocol DisconnectReason values in installed LiveKit SDK; unknown/future data is never logged.
+export function finiteDisconnectReason(value:unknown):number|null {return typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=16?value:null;}
 export class NoiseEventGuard {
  private sender:string|null=null;private sequence=0;
  constructor(private nonce:string){}
@@ -46,11 +48,11 @@ export async function openNoiseInput({track,signal,onMessage,onFailure}:{track:M
   let readyResolve:()=>void=()=>{},readyReject:(error:Error)=>void=()=>{};
   const ready=new Promise<void>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
   void ready.catch(()=>{});
-  const fail=(message:string,reason:'worker_error'|'event_sequence_or_shape'|'room_disconnected'|'worker_disconnected',workerCode?:'speech_input_unavailable'|'voice_isolation_unavailable'|'unknown')=>{
+  const fail=(message:string,reason:'worker_error'|'event_sequence_or_shape'|'room_disconnected'|'worker_disconnected',workerCode?:'speech_input_unavailable'|'voice_isolation_unavailable'|'unknown',disconnectReason?:number|null)=>{
    readyReject(Error(message));
    if(!failed&&!closing){failed=true;
     // Finite reason only: never emit worker payloads, audio or credentials.
-    try{if(typeof window!=='undefined'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('busola-voice-timing',{detail:{stage:'noise_input_failed',at:performance.now(),reason,...(workerCode?{workerCode}:{})}}));}catch{}
+    try{if(typeof window!=='undefined'&&typeof window.CustomEvent==='function')window.dispatchEvent(new window.CustomEvent('busola-voice-timing',{detail:{stage:'noise_input_failed',at:performance.now(),reason,...(workerCode?{workerCode}:{}),...(disconnectReason!==undefined?{disconnectReason}:{})}}));}catch{}
     onFailure();void close().catch(()=>{});
    }
   };
@@ -65,7 +67,7 @@ export async function openNoiseInput({track,signal,onMessage,onFailure}:{track:M
     onMessage({data:JSON.stringify(event)});
    }catch{fail('Noise input could not be verified.','event_sequence_or_shape');}
   });
-  room.on(RoomEvent.Disconnected,()=>{if(!closing)fail('Noise input disconnected.','room_disconnected');});
+  room.on(RoomEvent.Disconnected,(value)=>{if(!closing)fail('Noise input disconnected.','room_disconnected',undefined,finiteDisconnectReason(value));});
   room.on(RoomEvent.ParticipantDisconnected,(participant:RemoteParticipant)=>{if(!closing&&(guard.isAssigned(participant.identity)||participant.kind===ParticipantKind.AGENT))fail('The noise-isolation worker disconnected.','worker_disconnected');});
   try{await room.connect(grant.url,grant.token,{autoSubscribe:false});signal.throwIfAborted();await room.localParticipant.publishTrack(track,{source:Track.Source.Microphone});await ready;signal.throwIfAborted();}finally{clearTimeout(timeout);}
   return {close};

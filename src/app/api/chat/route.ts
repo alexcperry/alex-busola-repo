@@ -270,7 +270,7 @@ async function respond(request: Request) {
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({consultationFirst:process.env.BUSOLA_CONSULTATION_FIRST==='1'&&!!voiceWork&&!!emitConsultation,onConsultation:async reply=>{
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({compactInitial:process.env.BUSOLA_COMPACT_INITIAL_DECISION==='1'&&!prior&&!parsed.conversationToken,consultationFirst:process.env.BUSOLA_CONSULTATION_FIRST==='1'&&!!voiceWork&&!!emitConsultation,onConsultation:async reply=>{
             if(consultation||!voiceWork||!parsed.voiceTurn||!emitConsultation||voiceTurnJournal(parsed.tripId).requiredClarification?.())return false;
             workSignal.throwIfAborted();voiceWork.assertBasis();
             const event:ConsultationEvent={kind:'consultation',requestId,turnId:parsed.voiceTurn.turnId,revision:parsed.voiceTurn.revision,deliveryId:crypto.randomUUID(),reply,question:/[?？]\s*$/u.test(reply)};

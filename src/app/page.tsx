@@ -478,7 +478,7 @@ export default function Page() {
           setResponse(data);setPlannerView(data.planner??null);
           publishMessages(delivered?[...outgoing,{role:'assistant',content:consultation!.reply},...(data.consultationFollowup==='failure'?[{role:'assistant' as const,content:data.reply}]:[])]:[...outgoing,{role:'assistant',content:data.reply}]);
           setPendingClarification(data.pendingClarification??null);
-          if(consultation?.question===false&&data.pendingClarification)setResearchAnnouncement({id:data.requestId+'-clarification',text:data.pendingClarification,required:true});
+          if(delivered&&data.pendingClarification)setResearchAnnouncement({id:data.requestId+'-clarification',text:data.pendingClarification,required:true});
           if(data.trip)setTrip(data.trip);setCompareIds([]);
         };
         const data = await call<OrchestratorResponse>('/api/chat', {
@@ -512,7 +512,7 @@ export default function Page() {
         }
         if(options.voiceReceipt&&(data as OrchestratorResponse&{voicePending?:boolean}).voicePending){
           setResponse(data);setPlannerView(data.planner??null);
-          if(consultation?.question===false&&data.consultationFollowup==='failure')setResearchAnnouncement({id:data.requestId+'-failure',text:data.reply,required:true});
+          if(consultation&&data.consultationDeliveryId===consultation.deliveryId&&data.consultationFollowup==='failure')setResearchAnnouncement({id:data.requestId+'-failure',text:data.reply,required:true});
           publishMessages([...outgoing,...(consultation?[{role:'assistant' as const,content:consultation.reply}]:[]),{role:'assistant',content:data.reply}]);
           return data;
         }

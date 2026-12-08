@@ -97,8 +97,25 @@ class StrictIsolation(rtc.FrameProcessor):
         self.delegate._close()
 
 
+def finite_disconnect_reason(value):
+    # Installed protocol numeric values only; never serialize provider payloads.
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 16 else None
+
+
+def finite_shutdown_reason(value):
+    return value if value in ('room disconnected', 'parent process shutdown', 'user requested', 'job crashed', 'simulation completed') else 'unknown'
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def entrypoint(ctx: agents.JobContext):
+    @ctx.room.on('disconnected')
+    def room_disconnected(reason):
+        print(json.dumps({'event': 'busola_noise_room_disconnected', 'disconnectReason': finite_disconnect_reason(reason)}), flush=True)
+
+    async def shutdown_diagnostic(reason):
+        print(json.dumps({'event': 'busola_noise_job_shutdown', 'reason': finite_shutdown_reason(reason)}), flush=True)
+
+    ctx.add_shutdown_callback(shutdown_diagnostic)
     await ctx.connect(auto_subscribe=agents.AutoSubscribe.AUDIO_ONLY)
     try:
         metadata = json.loads(ctx.job.metadata or ctx.room.metadata)

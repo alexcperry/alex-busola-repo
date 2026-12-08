@@ -273,15 +273,15 @@ test('adviser speaks while actual research stream and committed profile tail rem
 });
 
 
-for(const failure of [false,true])test(`early statement queues ${failure?'failure explanation':'essential clarification'} without losing the spoken prefix`,async()=>{
+for(const question of [false,true])for(const failure of [false,true])test(`early ${question?'question':'statement'} queues ${failure?'failure explanation':'essential clarification'} without losing the spoken prefix`,async()=>{
  const f=fixture();f.chatHook=async(body,_n,result,signal)=>createChatEventStream(signal,async(_s,_p,_t,accept,consult)=>{
-  consult({kind:'consultation',requestId:'statement',turnId:body.voiceTurn.turnId,revision:body.voiceTurn.revision,deliveryId:'early-statement',reply:'Sketching buildings sounds like a lovely way to explore.',question:false});
+  consult({kind:'consultation',requestId:'statement',turnId:body.voiceTurn.turnId,revision:body.voiceTurn.revision,deliveryId:'early-statement',reply:question?'Would you enjoy sketching buildings?':'Sketching buildings sounds like a lovely way to explore.',question});
   if(failure)return Response.json({...result,voicePending:true,consultationDeliveryId:'early-statement',consultationFollowup:'failure',reply:'I could not apply that change. Your words are saved.'});
   const core={...result,aiStatus:'ready',consultationDeliveryId:'early-statement',pendingClarification:'Which travel dates should I use?'};accept(core);return Response.json(core);
  });
  const close=await mount(f);const spoken=[];try{
   const call=await begin('I love sketching buildings.',{turnId:randomUUID(),onConsultationReply:text=>spoken.push(text),onCommittedReply:text=>spoken.push(text)});await finish(call.promise);
-  assert.deepEqual(spoken,['Sketching buildings sounds like a lovely way to explore.']);assert.equal(voice.announcement.required,true);assert.equal(voice.announcement.text,failure?'I could not apply that change. Your words are saved.':'Which travel dates should I use?');
+  assert.deepEqual(spoken,[question?'Would you enjoy sketching buildings?':'Sketching buildings sounds like a lovely way to explore.']);assert.equal(voice.announcement.required,true);assert.equal(voice.announcement.text,failure?'I could not apply that change. Your words are saved.':'Which travel dates should I use?');
  }finally{await close()}
 });
 

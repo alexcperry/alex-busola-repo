@@ -46,3 +46,13 @@ test('noise failure diagnostics expose only a finite reason and timing, never wo
  room.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Error',nonce:grant.nonce,sequence:2,message:'private-provider-payload'})),{identity:'agent-fixture',kind:4},undefined,'busola-noise-v1');await connection.close();
  assert.equal(diagnostics.length,1);assert.equal(diagnostics[0].detail.reason,'worker_error');assert.equal(diagnostics[0].detail.stage,'noise_input_failed');assert.ok(Number.isFinite(diagnostics[0].detail.at));assert.doesNotMatch(JSON.stringify(diagnostics),/private-provider-payload|fixture-token|fixture-nonce/);
 });
+
+test('disconnect diagnostics retain only known numeric protocol values and do not restart',async()=>{
+ let room,posts=0,deletes=0,failures=0;const diagnostics=[];
+ class FakeRoom{constructor(){room=this;this.handlers={};this.localParticipant={publishTrack:async()=>queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent',kind:4},undefined,'busola-noise-v1'))};}on(e,f){this.handlers[e]=f;}async connect(){}async disconnect(){this.handlers.disconnected?.(1);}}
+ const api=load(async(_u,i)=>{if(i.method==='POST'){posts++;return Response.json(grant);}deletes++;return Response.json({closed:true});},FakeRoom,diagnostics);
+ for(const bad of [undefined,null,'private-token',NaN,Infinity,-1,17,1.5,{}])assert.equal(api.finiteDisconnectReason(bad),null);
+ for(const code of [0,1,5,9,14,16])assert.equal(api.finiteDisconnectReason(code),code);
+ const connection=await api.openNoiseInput({track:{},signal:new AbortController().signal,onMessage(){},onFailure(){failures++;}});
+ room.handlers.disconnected(5);await connection.close();assert.equal(diagnostics.length,1);assert.equal(diagnostics[0].detail.disconnectReason,5);assert.equal(failures,1);assert.equal(posts,1);assert.equal(deletes,1);assert.doesNotMatch(JSON.stringify(diagnostics),/fixture-token|fixture-nonce/);
+});

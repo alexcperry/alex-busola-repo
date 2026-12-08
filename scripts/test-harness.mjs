@@ -769,3 +769,8 @@ test('partial upstream 503 is sanitized retryable only before accepted core and 
   frames.push({error});await assert.rejects(requestSandboxLLM([{role:'user',content:'Budget cut'}],undefined,{env,authorize:()=> 'fixture-only',taskPurpose:'foreground',streamResponse:true,onContentSnapshot:()=>accepted,fetcher:async()=>sandboxSSE(frames)}),e=>{assert.equal(e.code,retryable?'gateway_stream_retryable':'gateway_json');if(retryable)assert.deepEqual(e.diagnostic,{kind:'http',status:503});assert.doesNotMatch(JSON.stringify(e),/private upstream text/);return true;});
  }
 });
+test('compact initial decision app flag is strictly parsed and disabled by omission',()=>{
+ assert.equal(parseConfig(baseEnv).BUSOLA_COMPACT_INITIAL_DECISION,undefined);
+ for(const value of ['0','1'])assert.equal(parseConfig(`${baseEnv}\nBUSOLA_COMPACT_INITIAL_DECISION=${value}\n`).BUSOLA_COMPACT_INITIAL_DECISION,value);
+ for(const value of ['true','false','2','yes'])assert.throws(()=>parseConfig(`${baseEnv}\nBUSOLA_COMPACT_INITIAL_DECISION=${value}\n`),/Invalid compact initial decision flag/);
+});

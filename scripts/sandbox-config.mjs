@@ -28,6 +28,7 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_INCREMENTAL_DECISION',
   'BUSOLA_INTERACTIVE_REASONING',
   'BUSOLA_CONSULTATION_FIRST',
+  'BUSOLA_COMPACT_INITIAL_DECISION',
   'SANDBOX_NOISE_INPUT',
   'SANDBOX_NOISE_AGENT',
   'SANDBOX_NOISE_CONFIG_PATH',
@@ -65,6 +66,7 @@ export function parseConfig(text) {
   if (config.BUSOLA_CONCURRENT_ADVISOR !== undefined && !['0','1'].includes(config.BUSOLA_CONCURRENT_ADVISOR)) throw Error('Invalid concurrent advisor flag');
   if (config.BUSOLA_INCREMENTAL_DECISION !== undefined && !['0','1'].includes(config.BUSOLA_INCREMENTAL_DECISION)) throw Error('Invalid incremental decision flag');
   if (config.BUSOLA_INTERACTIVE_REASONING !== undefined && !['0','1'].includes(config.BUSOLA_INTERACTIVE_REASONING)) throw Error('Invalid interactive reasoning flag');
+  if(config.BUSOLA_COMPACT_INITIAL_DECISION!==undefined&&!['0','1'].includes(config.BUSOLA_COMPACT_INITIAL_DECISION))throw Error('Invalid compact initial decision flag');
   if (config.BUSOLA_CONSULTATION_FIRST !== undefined && !['0','1'].includes(config.BUSOLA_CONSULTATION_FIRST)) throw Error('Invalid consultation first flag');
   if (config.BUSOLA_SPECIALIST_TEAM !== undefined && !['0','1'].includes(config.BUSOLA_SPECIALIST_TEAM)) throw Error('Invalid specialist team flag');
   if (config.BUSOLA_SUPPLIER_MODE && !['mock', 'live'].includes(config.BUSOLA_SUPPLIER_MODE)) throw Error('BUSOLA_SUPPLIER_MODE must be mock or live');

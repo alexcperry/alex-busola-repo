@@ -831,3 +831,24 @@ test('airport refinement receives only fresh verified same-city sibling URLs, ne
   assert.equal(out.response.planner.plan.complete,true);assert.equal(out.response.planner.plan.lines.find(line=>line.sourceSlot==='transfer_1_to_airport').offer.amount,7);assert.equal(out.response.planner.plan.lines.find(line=>line.sourceSlot==='airport_arrival').offer.amount,5);
  }
 });
+test('pre-specialist reconciliation skips an obsolete team and rebases retained source evidence',async()=>{
+ const priorEnv=process.env.BUSOLA_SPECIALIST_TEAM;process.env.BUSOLA_SPECIALIST_TEAM='1';
+ try{
+ const report=sourceReport(),messages=[user(first),user(details)];
+ const deferred=await plannerTurn(baseInput(messages,{deferResearch:true,runModel:queueModel([setBriefDecision()]),readSources:async()=>{throw Error('No foreground sources');}}));
+ let reads=0,teams=0,checkpoint;const rebase=new Error('new accepted traveler preference');
+ await assert.rejects(plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...deferred.state,token:'source-basis'},readSources:async()=>{reads++;return report;},runSpecialistTeam:async()=>{teams++;throw Error('Obsolete team must not run');},beforeRecommendation:async()=>{throw rebase;},onCheckpoint:s=>checkpoint=structuredClone(s),runModel:async()=>{throw Error('No obsolete final inference');}})),e=>e===rebase);
+ assert.equal(reads,1);assert.equal(teams,0);assert.ok(checkpoint.offers.length);
+ const rebased={...checkpoint,token:'accepted-preference',view:{...checkpoint.view,notes:[...checkpoint.view.notes,'Enjoys photography']}};
+ let reconciliations=0;const result=await plannerTurn(baseInput([...messages,user('I also enjoy photography.')],{resumeResearch:true,reuseSourcedEvidenceOnly:true,savedState:rebased,readSources:async()=>{throw Error('Do not repeat source pass');},runSpecialistTeam:async input=>{teams++;assert.ok(input.offers.length);return {findings:[],coordinatorNotes:[]};},beforeRecommendation:async()=>{reconciliations++;},runModel:queueModel([selection(report)])}));
+ assert.equal(teams,1);assert.equal(reconciliations,2,'keep the after-team race check');assert.equal(result.response.planner.plan.complete,true);assert.ok(result.response.planner.notes.includes('Enjoys photography'));
+ }finally{if(priorEnv===undefined)delete process.env.BUSOLA_SPECIALIST_TEAM;else process.env.BUSOLA_SPECIALIST_TEAM=priorEnv;}
+});
+test('a new turn after specialist completion still rebases before final inference and Stop prevents team dispatch',async()=>{
+ const priorEnv=process.env.BUSOLA_SPECIALIST_TEAM;process.env.BUSOLA_SPECIALIST_TEAM='1';
+ try{
+ const report=sourceReport(),messages=[user(first),user(details)];let checks=0,teams=0,models=0;
+ const race=new Error('post-team traveler turn');await assert.rejects(plannerTurn(baseInput(messages,{runModel:queueModel([setBriefDecision()]),readSources:async()=>report,runSpecialistTeam:async()=>{teams++;return {findings:[],coordinatorNotes:[]};},beforeRecommendation:async()=>{if(++checks===2)throw race;}})),e=>e===race);assert.equal(teams,1);assert.equal(checks,2);
+ const controller=new AbortController();await assert.rejects(plannerTurn(baseInput(messages,{signal:controller.signal,runModel:queueModel([setBriefDecision()]),readSources:async()=>report,runSpecialistTeam:async()=>{models++;throw Error('Team must not dispatch after Stop');},beforeRecommendation:async()=>{controller.abort(new Error('Stop'));}})),/Stop/);assert.equal(models,0);
+ }finally{if(priorEnv===undefined)delete process.env.BUSOLA_SPECIALIST_TEAM;else process.env.BUSOLA_SPECIALIST_TEAM=priorEnv;}
+});

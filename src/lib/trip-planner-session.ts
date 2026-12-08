@@ -73,7 +73,7 @@ export async function mapSourceSlots<T,R>(items:readonly T[],signal:AbortSignal,
  return results;
 }
 export async function plannerTurn(input:{
- consultationFirst?:boolean;onConsultation?:(reply:string)=>Promise<boolean>;userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;incrementalDecision?:boolean;
+ compactInitial?:boolean;consultationFirst?:boolean;onConsultation?:(reply:string)=>Promise<boolean>;userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;incrementalDecision?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
  advisorNotes?:string[];assistantPersona?:'Busola'|'Cammy Busola Travel Agent';channelPurpose?:string;acceptedPreferences?:PreferenceSet|null;sharedMemory?:AITravelMemory|null;sharedMemoryUpdatedAt?:number;sharedMemoryVersion?:string;turnAt?:number;onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
  /** Staging-only: background specialist collaboration. Enabled only when
@@ -89,6 +89,7 @@ export async function plannerTurn(input:{
 }){
  const start=performance.now(),messages=input.messages??input.userTexts.map(content=>({role:'user' as const,content}));
  let old=input.savedState!==undefined?input.savedState:loadPlannerState(input.tripId,input.priorToken);
+ const compactInitialEligible=input.compactInitial===true&&!input.priorToken&&!store.getConversation<PlannerState>(keyFor(input.tripId));
  const turnAt=input.turnAt??Date.now();
  const newerShared=!!input.sharedMemory&&Number.isFinite(input.sharedMemoryUpdatedAt)&&(!old||input.sharedMemoryUpdatedAt!>(old.briefUpdatedAt??old.at));
  if(newerShared&&old&&input.sharedMemory){
@@ -133,7 +134,7 @@ export async function plannerTurn(input:{
   const attemptStart=performance.now();
   let attemptedTail:ProfileTail|undefined;
   try {
-   const candidate=await decideTravelTurn({requestId:input.requestId,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{const delivered=await input.onConsultation!(reply);consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:input.advisorNotes,signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
+   const candidate=await decideTravelTurn({requestId:input.requestId,compactInitial:compactInitialEligible,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{const delivered=await input.onConsultation!(reply);consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:input.advisorNotes,signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
    attemptedTail=candidate.profileTail;
    if(candidate.researchAllowed!==false&&(old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||candidate.brief.currency!==old.view.brief.currency||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action)){await candidate.reportQuality?.(false,'model_evidence_invalid');throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');}
    await candidate.reportQuality?.(true);
@@ -274,6 +275,9 @@ export async function plannerTurn(input:{
   // Staging-only: real four-role specialist collaboration. A cached budget-only
   // replan that retains its prior AI selection never needs the team again, and
   // a turn with no offers at all produces no model calls (failure isolated).
+  // Adopt traveler updates accumulated during sourcing before spending on an
+  // obsolete specialist pass; the existing post-team check still fences races.
+  if(!selected){await input.beforeRecommendation?.();input.signal.throwIfAborted();}
   let teamNotes:string[]=[];
   const evidenceKey=JSON.stringify(offers.map(o=>[o.id,o.amount,o.currency,o.basis,o.observedAt]));
   if(teamAssessment?.evidenceKey===evidenceKey&&Date.now()-teamAssessment.at<priceLifetime){

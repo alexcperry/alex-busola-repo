@@ -13,7 +13,7 @@ const obj=(properties:Record<string,Schema>,required:string[]):Schema=>({type:'o
 const date=():Schema=>nullable({type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'});
 const currency=():Schema=>nullable({type:'string',pattern:'^[A-Z]{3}$'});
 const integer=(minimum:number,maximum:number):Schema=>nullable({type:'integer',minimum,maximum});
-function patchSchema(quote:()=>Schema){const fields:Record<string,Schema>={
+function patchSchema(quote:()=>Schema,flat=false){const fields:Record<string,Schema>={
  origin:nullable(text(160)),destination:nullable(text(160)),startDate:date(),endDate:date(),
  adults:integer(1,60),children:integer(0,60),rooms:integer(1,60),
  budget:nullable({type:'number',exclusiveMinimum:0,maximum:10000000}),currency:currency(),
@@ -21,20 +21,21 @@ function patchSchema(quote:()=>Schema){const fields:Record<string,Schema>={
  stops:{type:'array',minItems:0,maxItems:5,items:obj({city:text(100),checkIn:{type:'string',pattern:'^[0-9]{4}-[0-9]{2}-[0-9]{2}$'}},['city','checkIn'])},
  roomOccupancies:{type:'array',minItems:0,maxItems:6,items:{type:'integer',minimum:1,maximum:6}},
  categories:{type:'array',items:{type:'string',enum:KINDS},minItems:1,maxItems:4},
- };return obj(Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,obj({value,evidence:quote()},['value','evidence'])])),[]);}
+ };if(flat){fields.children={...fields.children,description:'Omit if not stated; do not infer children:0.'};fields.stops={...fields.stops,description:'Use supplied check-in dates; omit stayAllocation when stops are supplied. Never emit both calendar representations.'};return obj(fields,[]);}return obj(Object.fromEntries(Object.entries(fields).map(([key,value])=>[key,obj({value,evidence:quote()},['value','evidence'])])),[]);}
 
-export function travelDecisionSchema(priorOfferIds:readonly string[]=[],travelerMessages?:readonly string[],incremental=false):Schema {
+export function travelDecisionSchema(priorOfferIds:readonly string[]=[],travelerMessages?:readonly string[],incremental=false,compactInitial=false):Schema {
  const ids=[...new Set(priorOfferIds)],messageCount=travelerMessages?.length;
  const quote=():Schema=>({type:'integer',minimum:0,...(messageCount===undefined?{maximum:79}:{enum:Array.from({length:messageCount},(_,index)=>index)})});
  return obj({
   // Emit extraction first, citing the 0-based travelerHistory message index.
-  briefPatch:patchSchema(quote),
-  stayAllocation:nullable(obj({stays:{type:'array',minItems:2,maxItems:5,items:obj({city:text(100),nights:{type:'integer',minimum:1,maximum:365}},['city','nights'])}},['stays'])),
-  budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:quote()},['kind','amount','currency','evidence'])),
+  ...(compactInitial?{briefEvidence:{type:'integer',const:0}}:{}),
+  briefPatch:patchSchema(quote,compactInitial),
+  stayAllocation:{...nullable(obj({stays:{type:'array',minItems:2,maxItems:5,items:obj({city:text(100),nights:{type:'integer',minimum:1,maximum:365}},['city','nights'])}},['stays'])),...(compactInitial?{description:'Use supplied night counts or a delegated split only; omit when briefPatch.stops carries supplied check-in dates.'}:{})},
+  budgetChange:nullable(obj({kind:{type:'string',enum:['set','reduce_by','increase_by']},amount:{type:'number',minimum:0,maximum:10000000},currency:currency(),evidence:{...quote(),description:'For a NEW budget edit cite the current final travelerHistory index '+(messageCount===undefined?'(last)':String(messageCount-1))+', not an older initial cap. Earlier traveler amounts remain eligible for genuine current confirmations; never replay an already-applied edit.'}},['kind','amount','currency','evidence'])),
   researchControl:nullable(obj({action:{type:'string',enum:['continue','pause','stop']},evidence:quote()},['action','evidence'])),
   notes:list(),...(incremental?{addNotes:list(),keepCurrentSelection:{type:'boolean'}}:{}),keepOfferIds:{type:'array',items:ids.length?{type:'string',enum:ids}:{type:'string'},maxItems:ids.length?Math.min(ids.length,16):0},
   reply:text(700),reason:text(incremental?100:300),action:{type:'string',enum:['ask','search','revise','answer']},
- },incremental?['action','reply']:['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
+ },incremental?['action','reply',...(compactInitial?['briefEvidence']:[])]:['briefPatch','budgetChange','notes','keepOfferIds','reply','reason','action']);
 }
 
 export function travelDecisionEnvelopeSchema(decision:Schema,profileFacts:Schema,consultationFirst=false):Schema {
