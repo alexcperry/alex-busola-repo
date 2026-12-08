@@ -886,3 +886,14 @@ test('protecting an existing interest and removing protection each invalidate th
  assert.equal(reads,1,promote?'Promoting an existing interest to protected is a source-scope change.':'Removing protection changes the source-scope key.');
  }
 });
+
+
+test('partial multi-city clarification retains raw nights and never reads sources before dates',async()=>{
+ const raw='From London, four nights in Lisbon then five nights in Madrid. Do not search yet.';let reads=0;const calls=[];
+ const stays={stays:[{city:'Lisbon',nights:4},{city:'Madrid',nights:5}]};
+ const a=await plannerTurn(baseInput([user(raw)],{readSources:async()=>{reads++;throw Error('No source calls permitted');},runModel:queueModel([decision('ask',{briefPatch:{origin:'London',destination:'Lisbon, Madrid'},evidence:{origin:'From London',destination:'Lisbon then five nights in Madrid'},stayAllocation:stays,reply:'What dates would you like to travel?'})],calls)}));
+ assert.equal(calls.length,1);assert.equal(reads,0);assert.equal(a.response.planner.brief.startDate,null);assert.equal(a.response.planner.brief.stops,undefined);
+ const dateText='May 11 to May 20, 2027. Do not search yet.';
+ const b=await plannerTurn(baseInput([user(raw),assistant(a.response.reply),user(dateText)],{savedState:{...a.state,token:'partial-dates'},readSources:async()=>{reads++;throw Error('No source calls permitted');},runModel:queueModel([decision('answer',{briefPatch:{startDate:'2027-05-11',endDate:'2027-05-20'},evidence:{startDate:'May 11 to May 20, 2027',endDate:'May 11 to May 20, 2027'},stayAllocation:stays,reply:'I have the dates; research remains paused.'})],calls)}));
+ assert.equal(calls.length,2);assert.equal(reads,0);assert.ok(calls[1].some(m=>m.content.includes(raw)));assert.equal(b.response.searchStatus,'not_run');assert.deepEqual(JSON.parse(JSON.stringify(b.response.planner.brief.stops)),[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-15'}]);
+});

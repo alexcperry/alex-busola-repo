@@ -1527,3 +1527,26 @@ test('consultation prompt requires exactly mode and reply; malformed extra field
  assert.equal(calls,1);assert.equal(delivered,0);assert.equal(out.reply,decision.reply);
  if(out.profileTail)assert.equal((await out.profileTail).status,'complete');
 });
+
+
+test('partial conversational night allocation defers arithmetic until both date bounds arrive',async()=>{
+ const initial='From London, four nights in Lisbon then five nights in Madrid. Do not search yet.';
+ const stays={stays:[{city:'Lisbon',nights:4},{city:'Madrid',nights:5}]};let calls=0;
+ const saved={...brief,origin:'London',destination:'Lisbon, Madrid',startDate:null,endDate:null,stops:undefined};
+ for(const action of ['ask','answer'])for(const dates of [{},{startDate:'2027-05-11'},{endDate:'2027-05-20'}]){
+  const result=await decideTravelTurn({messages:[msg(initial)],savedState:{brief:{...saved,...dates}},backgroundResearch:true,signal:signal(),runModel:async m=>{calls++;assert.match(m[0].content,/omit stayAllocation until both trip startDate and endDate are known/);return {provider:'offline',content:JSON.stringify({action,reply:'What travel dates should I use?',stayAllocation:stays})};}});
+  assert.equal(result.brief.origin,'London');assert.equal(result.brief.startDate,dates.startDate??null);assert.equal(result.brief.endDate,dates.endDate??null);assert.equal(result.brief.stops,undefined);
+ }
+ assert.equal(calls,6);
+ const final=await decideTravelTurn({messages:[msg(initial),msg('May 11 to May 20, 2027. Still no search.')],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model({action:'answer',reply:'I have the dates.',briefPatch:{startDate:{value:'2027-05-11',evidence:1},endDate:{value:'2027-05-20',evidence:1}},stayAllocation:stays})});
+ assert.deepEqual(JSON.parse(JSON.stringify(final.brief.stops)),[{city:'Lisbon',checkIn:'2027-05-11'},{city:'Madrid',checkIn:'2027-05-15'}]);
+ for(const action of ['search','revise'])await assert.rejects(decideTravelTurn({messages:[msg(initial)],savedState:{brief:saved},backgroundResearch:true,signal:signal(),runModel:model({action,reply:'I will plan it.',stayAllocation:stays})}),e=>e.code==='tool_arguments_invalid');
+ for(const [dates,allocation] of [[{startDate:'2027-05-11',endDate:'2027-05-20'},{stays:[{city:'Madrid',nights:4},{city:'Lisbon',nights:5}]}],[{startDate:'2027-05-11',endDate:'2027-05-20'},{stays:[{city:'Lisbon',nights:4},{city:'Madrid',nights:4}]}],[{startDate:'2027-05-20',endDate:'2027-05-11'},stays],[{startDate:'invalid',endDate:null},stays]])await assert.rejects(decideTravelTurn({messages:[msg(initial)],savedState:{brief:{...saved,...dates}},backgroundResearch:true,signal:signal(),runModel:model({action:'ask',reply:'What would you like?',stayAllocation:allocation})}),e=>e.code==='tool_arguments_invalid');
+});
+
+
+test('existing common question starters are grammatical only at real sentence boundaries',async()=>{
+ const actual='Botanical gardens and indie galleries are a lovely pairing — Lisbon and Madrid both have wonderful options. Do you prefer a relaxed pace with one main experience a day, or do you like packing more in?';
+ const cases=[[actual,true],['Gardens sound lovely. Would you prefer relaxed exploring?',true],['Gardens sound lovely. “Do you prefer relaxed exploring?',true],['Gardens sound lovely. Paris offers wonderful options; would you like relaxed exploring?',false],['Gardens sound lovely. Alex enjoys exploring; would you like a relaxed pace?',false],['Gardens with Would offer lovely exploring; what pace do you enjoy?',false]];
+ for(const [reply,allowed]of cases){let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'We can shape the pace around your preferences.'};await decideTravelTurn({messages:[msg('I like botanical gardens and indie galleries in Lisbon and Madrid.')],savedState:{brief:{...brief,destination:'Lisbon, Madrid'}},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,allowed?1:0,reply);}
+});
