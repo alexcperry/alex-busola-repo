@@ -451,19 +451,23 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
       const listing=l.kind==='activity'&&isActivityProductListing(page,i.destination);if(listing)activityListings.add(page.url);
       const cardPrices=l.kind==='activity'?readPricedActivityCards(i,page):[];
       const hints=listing?[]:qualifyTripPage(i,l,page);
-      if(deps===transport&&l.kind==='activity'&&!cardPrices.length&&followedEventLinks.size<2){
+      if(l.kind==='activity'&&!cardPrices.length&&followedEventLinks.size<2){
         const requested=(i.interests??[]).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word=>word.length>3);
-        const details=[...structuredEventLinks(page,i.destination),...pricedActivityLinks(page,i.destination)].sort((a,b)=>requested.filter(word=>b.title.toLowerCase().includes(word)).length-requested.filter(word=>a.title.toLowerCase().includes(word)).length);
+        const {primaryActivityDetailLinks}=await import('./trip-planner-extract');
+        const primary=primaryActivityDetailLinks(page),primaryUrls=new Set(primary.map(link=>link.url));
+        const details=[...primary,...structuredEventLinks(page,i.destination),...pricedActivityLinks(page,i.destination)].sort((a,b)=>Number(primaryUrls.has(b.url))-Number(primaryUrls.has(a.url))||requested.filter(word=>b.title.toLowerCase().includes(word)).length-requested.filter(word=>a.title.toLowerCase().includes(word)).length);
         for(const link of details.slice(0,2)){
-          if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||signal.aborted)continue;
-          followedEventLinks.add(link.url);const at=performance.now();let detail=await directTripPage(link.url,signal);
+          // Keep one of the same two reads for an own primary product instead of
+          // spending both on unrelated recommendation cards from a faster page.
+          if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||!primaryUrls.has(link.url)&&followedEventLinks.size>=1||signal.aborted)continue;
+          followedEventLinks.add(link.url);const at=performance.now();let detail=deps===transport?await directTripPage(link.url,signal):null;
           if(!detail){const fetched=await withinWebLimit(signal,()=>deps.read(link.url,{signal,timeoutMs:6200}));if(fetched.ok)detail=fetched.page;}
           if(detail){remember(detail,l,40);cardPrices.push(...readPricedActivityCards(i,detail));}
-          traces.push({kind:'activity',phase:'read',url:link.url,elapsedMs:Math.round(performance.now()-at),outcome:detail?'Read exact named Event product; adult/individual ticket unit still requires verification':'Named Event product could not be read'});
+          traces.push({kind:'activity',phase:'read',url:link.url,elapsedMs:Math.round(performance.now()-at),outcome:detail?(primaryUrls.has(link.url)?'Read own priced primary product detail; its price and ticket unit require independent proof':'Read exact named Event product; adult/individual ticket unit still requires verification'):'Named Event product could not be read'});
         }
       }
 
-      if(deps!==transport)return hints;
+      if(deps!==transport)return [...cardPrices,...hints];
       const {verifyLiteralPlannerOptions}=await import('./trip-planner-extract');
       if(i.slot?.mode==='room')for(const evidence of await publicPlaceEvidenceForHotel(page,i.destination,signal)){
         if(!locations.some(row=>row.place===evidence.place&&row.region===evidence.region&&row.page.url===evidence.page.url)){locations.push(evidence);traces.push({kind:'stay',phase:'read',url:evidence.page.url,elapsedMs:Math.round(performance.now()-began),outcome:`Verified public place hierarchy: ${evidence.place} is within ${evidence.region}; no price transferred.`});}
@@ -616,7 +620,11 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   }
   publishPartial();
   const prefersRail=i.slot?.mode==='intercity'&&/\b(?:trains?|rail)\b/i.test((i.preferences??[]).join(' '));
-  const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null)||protectedProducts.some(p=>p.kind===kind&&!components[kind].some(row=>row.url===p.url&&row.semanticProof&&row.estimatedTotal!==null)));
+  // Money for a different card is not evidence that a named protected experience is covered.
+  // Literal own-product identity is only a conservative skip-read optimization;
+  // ambiguous speech references remain the bounded source analyst's decision.
+  const protectedActivityGap=(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!components.activity.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
+  const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||kind==='activity'&&protectedActivityGap||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null)||protectedProducts.some(p=>p.kind===kind&&!components[kind].some(row=>row.url===p.url&&row.semanticProof&&row.estimatedTotal!==null)));
   const semanticPages=batchPages.map(entry=>({...entry,kinds:entry.kinds.filter(kind=>missingKinds.includes(kind)&&!(kind==='activity'&&activityListings.has(entry.page.url)))})).filter(entry=>entry.kinds.length);
   let interpretation:DiscoveryWork['interpretation']='not_started';
   if(options.phase==='coverage')saveDiscoveryWork(sourceWorkKey,{components,traces,elapsedMs:Math.round(performance.now()-began),cached:false},selected.slice(0,10).map(entry=>({page:entry.page,kinds:[...entry.kinds],lanes:[...entry.lanes],priority:entry.priority})),interpretation,locations);

@@ -106,8 +106,9 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    const reader=response.body.getReader();let carry=new Uint8Array(0);
    for(;;){const {done,value}=await reader.read();if(run!==epoch.current||abort.signal.aborted){await reader.cancel();return;}if(done)break;
     const joined=joinPcm(carry,value);carry=joined.remaining;
-    for(let offset=0;offset<joined.complete.length;offset+=8000){const packet=joined.complete.slice(offset,offset+8000);if(browserPlayback.current){if(context.current?.state==='suspended')setSoundBlocked(true);browserPlayback.current.write(packet);}else {try{client.current?.sendAudioData(packet);}catch{avatarFailure.current();if(!browserPlayback.current)throw Error('Voice output is unavailable.');mark('renderer_packet_delivery_unknown',correlation);}}bytes+=packet.length;}
-    if(!first&&joined.complete.length){first=performance.now();mark('first_pcm_to_renderer',correlation);}
+    let sentAny=false;
+    for(let offset=0;offset<joined.complete.length;offset+=8000){const packet=joined.complete.slice(offset,offset+8000);if(browserPlayback.current){if(context.current?.state==='suspended')setSoundBlocked(true);browserPlayback.current.write(packet);sentAny=true;}else {try{if(!client.current)throw Error('Renderer unavailable');client.current.sendAudioData(packet);sentAny=true;}catch{avatarFailure.current();if(!browserPlayback.current)throw Error('Voice output is unavailable.');mark('renderer_packet_delivery_unknown',correlation);}}bytes+=packet.length;}
+    if(!first&&sentAny){first=performance.now();mark(browserPlayback.current?'first_pcm_to_browser':'first_pcm_to_renderer',correlation);}
     speakingUntil.current=browserPlayback.current?performance.now()+browserPlayback.current.remainingMs()+80:first+bytes/32+700;
    }
    if(carry.length)throw Error('Speech stream ended with an incomplete audio sample.');

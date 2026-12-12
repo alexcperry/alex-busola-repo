@@ -187,7 +187,7 @@ test('upgrading legacy price memory retains traveler facts and selected identiti
  const before=JSON.stringify(legacy),key='dialogue:legacy-upgrade:web-plan-v1';
  rows.set(key,structuredClone(legacy));
  const recovered=loadPlannerState('legacy-upgrade','legacy-price-token');
- assert.equal(recovered.priceContract,'public-source-validity-v4');
+ assert.equal(recovered.priceContract,'public-source-validity-v5');
  assert.deepEqual(recovered.view.brief,legacy.view.brief);assert.deepEqual(recovered.view.notes,legacy.view.notes);
  assert.deepEqual(recovered.pendingOperation,legacy.pendingOperation);
  assert.equal(recovered.view.plan,null);assert.equal(recovered.view.pricesReadAt,null);assert.equal(recovered.offers.length,0);
@@ -519,7 +519,7 @@ test('a fresh trip receives lasting traveler profile notes without assuming its 
 
 test('research cache carries matching source evidence but never a stale selected plan or budget',()=>{
  rows.clear();const at=Date.now();
- const current={priceContract:'public-source-validity-v4',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
+ const current={priceContract:'public-source-validity-v5',key:'scope',offers:[],at,view:{brief:{...brief,budget:1050},plan:null,pricesReadAt:null,preferences:[],reused:false,elapsedMs:0}};
  savePlannerState(undefined,'current',current);
  cacheAdvisorResearch({...current,offers:[{id:'source-evidence'}],view:{...current.view,brief:{...brief,budget:9999},plan:{budget:9999},pricesReadAt:at}});
  const loaded=loadPlannerState(undefined,'current');assert.equal(loaded.view.brief.budget,1050);assert.equal(loaded.view.plan,null);assert.equal(loaded.previousPlan,undefined);assert.equal(loaded.offers[0].id,'source-evidence');
@@ -642,12 +642,14 @@ test('a casual might preference cannot clear an already delegated research job f
  assert.equal(stopped.state.view.researchPending,false);assert.equal(stopped.state.delegatedDecision,undefined);
 });
 
-test('v4 migration retires cached JSON-LD-only activity pricing without erasing traveler facts or product identity',async()=>{
+test('current source contract retires v3/v4 pricing pools without erasing traveler facts or product identity',async()=>{
  const report=sourceReport(),base=await plannerTurn(baseInput([user(first),user(details)],{runModel:queueModel([setBriefDecision(),selection(report)]),readSources:async()=>report}));
- const legacy={...structuredClone(base.state),token:'v3-unit-proof',priceContract:'public-source-validity-v3'};legacy.view.brief.budget=1050;legacy.view.notes=['Vegetarian food','Quiet rooms'];const activity=legacy.view.plan.lines.find(line=>line.kind==='activity');activity.offer.semanticProof.unitQuote='{"@type":"Offer","price":"80","priceCurrency":"EUR"}';
+ for(const legacyContract of ['public-source-validity-v3','public-source-validity-v4']){
+ const legacy={...structuredClone(base.state),token:'v3-unit-proof',priceContract:legacyContract};legacy.view.brief.budget=1050;legacy.view.notes=['Vegetarian food','Quiet rooms'];const activity=legacy.view.plan.lines.find(line=>line.kind==='activity');activity.offer.semanticProof.unitQuote='{"@type":"Offer","price":"80","priceCurrency":"EUR"}';
  const key='dialogue:v3-unit-migration:web-plan-v1';rows.set(key,structuredClone(legacy));const before=JSON.stringify(legacy),migrated=loadPlannerState('v3-unit-migration',legacy.token);
- assert.equal(migrated.priceContract,'public-source-validity-v4');assert.equal(migrated.view.brief.budget,1050);assert.equal(migrated.view.brief.startDate,brief.startDate);assert.equal(migrated.view.brief.endDate,brief.endDate);assert.deepEqual(Array.from(migrated.view.notes),['Vegetarian food','Quiet rooms']);assert.equal(migrated.offers.length,0);assert.equal(migrated.view.sourcedOptions.length,0);assert.equal(migrated.view.pricesReadAt,null);assert.equal(migrated.view.plan,null);
+ assert.equal(migrated.priceContract,'public-source-validity-v5');assert.equal(migrated.view.brief.budget,1050);assert.equal(migrated.view.brief.startDate,brief.startDate);assert.equal(migrated.view.brief.endDate,brief.endDate);assert.deepEqual(Array.from(migrated.view.notes),['Vegetarian food','Quiet rooms']);assert.equal(migrated.offers.length,0);assert.equal(migrated.view.sourcedOptions.length,0);assert.equal(migrated.view.pricesReadAt,null);assert.equal(migrated.view.plan,null);
  const retained=migrated.previousPlan.lines.find(line=>line.kind==='activity');assert.equal(retained.offer.id,activity.offer.id);assert.equal(retained.offer.url,activity.offer.url);assert.equal(retained.offer.amount,null);assert.equal(retained.total,null);assert.equal(migrated.previousPlan.complete,false);assert.equal(JSON.stringify(legacy),before);
+ }
 });
 test('deferred all-ID budget retention preserves original brief and avoids every background call',async()=>{
  const report=sourceReport(),initialText=details.replace('€1300','€5500');

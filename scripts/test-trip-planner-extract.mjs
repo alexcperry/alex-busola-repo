@@ -721,3 +721,16 @@ test('tight airport context retains a priced network unit beside separate airpor
  assert.ok(evidence.includes(coverage));assert.ok(evidence.includes(network));assert.ok(evidence.includes('[OMITTED SOURCE TEXT]'));
  const unknown={...p,markdown:p.markdown.replaceAll('1,92 €','fare unknown')};assert.equal(componentRequests({input:{...c.input,destination:'Lyon',slot:{id:'airport',kind:'transfer',mode:'airport-departure'}},pages:[{page:unknown,kinds:['transfer']}],signal:new AbortController().signal}).length,0);
 });
+
+
+test('protected activity source interpretation permits only own-source contextual speech resolution',()=>{
+ const c=fixture.cases.find(c=>c.id==='adult-food-tour-basis-in-context'),request=componentRequests({input:{...c.input,pinnedInterests:['Heritidge food tour']},pages:[{page:c.page,kinds:['activity']}],signal:new AbortController().signal})[0];
+ assert.ok(request);assert.match(request.messages[0].content,/own retrieved canonical name\/place, geography and ALL defining requested features/);assert.match(request.messages[0].content,/Similar spelling alone is insufficient/);assert.match(request.messages[0].content,/Preserve the traveler request unchanged/);assert.match(request.messages[0].content,/different operator, route, private\/premium inclusion/);
+ const data=JSON.parse(request.messages[1].content.split('PUBLIC SOURCE DATA\n')[1]);assert.deepEqual(Array.from(data.trip.pinnedInterests),['Heritidge food tour']);
+});
+
+test('primary detail discovery binds only an actual same-product priced heading and published anchor',()=>{
+ const {primaryActivityDetailLinks}=load('trip-planner-extract'),base={url:'https://operator.example.org/',title:'Lyon Heritage Tours',markdown:'',observedAt:'2026-12-12T13:00:00Z'},html='<h5>Heritage Food Tour</h5><div>18 tastings 93€</div><a href="/heritage-tour/">Explore &amp; Book</a><h5>Private tailor-made</h5><p>Price on request</p><a href="/private/">Explore &amp; Book</a>';
+ assert.deepEqual(JSON.parse(JSON.stringify(primaryActivityDetailLinks({...base,html}))),[{url:'https://operator.example.org/heritage-tour/',title:'Heritage Food Tour'}]);
+ for(const invalid of [html.replace('93€','price unknown'),'<h5>Heritage Food Tour</h5><div>93€</div><h5>Other Food Tour</h5><a href="/other/">Explore &amp; Book</a>',html.replace('/heritage-tour/','https://unrelated.example.org/offer'),html.replace('/heritage-tour/','/checkout/payment')])assert.equal(primaryActivityDetailLinks({...base,html:invalid}).length,0);
+});

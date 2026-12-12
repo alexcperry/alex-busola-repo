@@ -22,7 +22,9 @@ export interface PlannerState {teamAssessment?:{evidenceKey:string;notes:string[
 const researchCacheKey=(key:string)=>'advisor-research-cache:'+createHash('sha256').update(key).digest('hex');
 const keyFor=(id?:string)=>`dialogue:${id?encodeURIComponent(id):'general'}:web-plan-v1`;
 const priceLifetime=20*60_000;
-const SOURCE_CONTRACT='public-source-validity-v4';
+// Retire source pools where unrelated activity cards could suppress protected-product interpretation.
+// Traveler facts and selected identities survive; new-contract budget edits still reuse prices.
+const SOURCE_CONTRACT='public-source-validity-v5';
 /** Keep traveler memory and product identities, while retiring old unqualified prices. */
 function refreshLegacyPrices(value:PlannerState):PlannerState {
  if(value.priceContract===SOURCE_CONTRACT)return value;
