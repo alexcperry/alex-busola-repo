@@ -414,6 +414,21 @@ test('one incomplete itinerary completion is repaired without repeating the sour
  const result=await plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),incomplete,selection(report)],calls)}));
  assert.equal(searches,1);assert.equal(calls.length,3);assert.equal(result.response.planner.plan.complete,true);assert.equal(result.response.planner.plan.decisionSource,'ai');
 });
+test('an incomplete retry preserves prior partial-budget feedback without extending the itinerary retry cap',async()=>{
+ for(const corrected of [true,false]){
+  const report=sourceReport();report.components.activity[0].basis='unknown';report.components.activity[0].semanticProof.basis='unknown';
+  const incomplete=Object.assign(Error('incomplete completion'),{code:'gateway_shape'}),calls=[];let searches=0;
+  const unsupported=selection(report,undefined,'This plan fits comfortably within {{budget}}.');
+  const safe=selection(report,undefined,'The flight, room and airport-transport estimates are sourced; the food-tour party price still needs checking, so the full trip total is unconfirmed.');
+  const attempt=plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),unsupported,incomplete,corrected?safe:unsupported],calls)}));
+  if(corrected){const result=await attempt;assert.equal(result.response.planner.plan.complete,false);assert.equal(result.response.planner.plan.withinBudget,null);assert.equal(result.response.planner.plan.remaining,null);assert.equal(result.response.planner.plan.lines.find(line=>line.kind==='activity').total,null);assert.ok(result.response.reply.includes(safe.reply));}
+  else await assert.rejects(attempt,error=>error.code==='model_evidence_invalid');
+  assert.equal(searches,1);assert.equal(calls.length,4,'One decision and at most three existing itinerary attempts; no extra repair or source search.');
+  const finalData=JSON.parse(calls[3][1].content.slice('DATA\n'.length));
+  assert.ok(finalData.toolValidationFeedback.some(issue=>issue.code==='partial_budget_claim'),'The substantive price-evidence failure must survive an intervening incomplete completion.');
+  assert.ok(finalData.toolValidationFeedback.some(issue=>issue.code==='incomplete_reply'),'The final request also requires complete JSON.');
+ }
+});
 test('repeated incomplete itinerary completions stop after one repair and retain their source checkpoint',async()=>{
  const report=sourceReport(),incomplete=()=>Object.assign(Error('incomplete completion'),{code:'gateway_shape'});let searches=0,checkpoint;const calls=[];
  await assert.rejects(plannerTurn(baseInput([user(first),user(details)],{readSources:async()=>{searches++;return report;},runModel:queueModel([setBriefDecision(),incomplete(),incomplete()],calls),onCheckpoint:state=>checkpoint=state})));

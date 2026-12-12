@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';import {createRequire} from 'node:module';import vm from 'node:vm';import ts from 'typescript';
-const native=createRequire(import.meta.url),cache=new Map();
-function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')||id==='parse5'?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,DOMException,setTimeout,clearTimeout,console});return exports;}
+const native=createRequire(import.meta.url),cache=new Map(),runtimeEnvironment={};
+function load(name){if(cache.has(name))return cache.get(name);const exports={};cache.set(name,exports);const code=ts.transpileModule(readFileSync(new URL('../src/lib/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(code,{module:{exports},exports,require:id=>id.startsWith('node:')||id==='parse5'?native(id):load(id.split('/').at(-1)),URL,Intl,Date,JSON,Math,Number,Set,Map,RegExp,Error,performance,structuredClone,AbortController,AbortSignal,DOMException,setTimeout,clearTimeout,console,process:{env:runtimeEnvironment}});return exports;}
 const {decideTravelTurn,recommendTravelPlan,renderTravelReply,emptyAITravelBrief}=load('travel-ai-agent');
 const {plannerLine}=load('trip-planner-plan');
 const signal=()=>new AbortController().signal;
@@ -1550,3 +1550,100 @@ test('existing common question starters are grammatical only at real sentence bo
  const cases=[[actual,true],['Gardens sound lovely. Would you prefer relaxed exploring?',true],["Noted the gardens — any particular pace you'd like for the other days?",true],["Alex enjoys gardens; would you like relaxed exploring?",false],['Gardens sound lovely. “Do you prefer relaxed exploring?',true],['Gardens sound lovely. Paris offers wonderful options; would you like relaxed exploring?',false],['Gardens sound lovely. Alex enjoys exploring; would you like a relaxed pace?',false],['Gardens with Would offer lovely exploring; what pace do you enjoy?',false]];
  for(const [reply,allowed]of cases){let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'We can shape the pace around your preferences.'};await decideTravelTurn({messages:[msg('I like botanical gardens and indie galleries in Lisbon and Madrid.')],savedState:{brief:{...brief,destination:'Lisbon, Madrid'}},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,allowed?1:0,reply);}
 });
+
+async function independentConsultation(run){runtimeEnvironment.BUSOLA_INDEPENDENT_CONSULTATION='1';try{return await run();}finally{delete runtimeEnvironment.BUSOLA_INDEPENDENT_CONSULTATION;}}
+const consultationMode=options=>Object.hasOwn(options.jsonSchema.properties,'mode');
+const untilAborted=signal=>new Promise((_resolve,reject)=>{if(signal.aborted)reject(signal.reason);else signal.addEventListener('abort',()=>reject(signal.reason),{once:true});});
+const independentInput=extra=>({messages:[msg('I enjoy botanical gardens and indie galleries.')],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>true,signal:signal(),...extra});
+const basicCore={action:'answer',reply:'We can shape the pace around your preferences.'};
+const waitConsultation={mode:'wait_for_decision',reply:null};
+
+test('independent consultation stays off by default and requires Busola consultation-first owner callback',async()=>{
+ const cases=[{}, {flag:'0'}, {flag:'1',consultationFirst:false}, {flag:'1',onConsultation:undefined}, {flag:'1',assistantPersona:'Cammy Busola Travel Agent'}];
+ for(const item of cases){let calls=0;if(item.flag!==undefined)runtimeEnvironment.BUSOLA_INDEPENDENT_CONSULTATION=item.flag;
+  try{const result=await decideTravelTurn(independentInput({...item,runModel:async(_messages,_signal,options)=>{calls++;assert.equal(consultationMode(options),false);return {content:JSON.stringify({...options.jsonSchema.properties.consultation?{consultation:waitConsultation}:{},decision:basicCore}),provider:'offline'};}}));assert.equal(result.reply,basicCore.reply);assert.equal(calls,1);}finally{delete runtimeEnvironment.BUSOLA_INDEPENDENT_CONSULTATION;}
+ }
+});
+
+test('independent tiny consultation speaks while full intake is blocked and shares existing traveler context',{timeout:2000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),spoken=deferredFrame(),acceptedPreferences={interests:['street photography']},advisoryContext=['One Brain accepted context: traveler enjoys independent galleries.'];
+ const question='Do you prefer relaxed exploring or fuller sightseeing days?',fullQuestion='Would you prefer a relaxed pace?',delivered=[];let calls=0,tinyData,tinyOptions,fullOptions,resolved=false;
+ const core={...basicCore,briefPatch:{interests:{value:['food tour','botanical gardens','indie galleries'],evidence:0}}};
+ const waiting=decideTravelTurn(independentInput({messages:[{role:'assistant',content:'Do you enjoy guided walks?'},msg('I enjoy botanical gardens and indie galleries.')],acceptedPreferences,advisoryContext,onConsultation:async reply=>{delivered.push(reply);spoken.resolve();return true;},runModel:async(messages,_signal,options)=>{
+  calls++;assert.equal(options.taskPurpose,'foreground');assert.equal(options.reasoningEffort,'low');
+  if(consultationMode(options)){tinyOptions=options;tinyData=JSON.parse(messages[1].content.slice('DATA\n'.length));return {content:JSON.stringify({mode:'consult',reply:question}),provider:'offline'};}
+  fullOptions=options;await fullGate.promise;const content=JSON.stringify({consultation:{mode:'consult',reply:fullQuestion},decision:core,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }})).then(result=>{resolved=true;return result;});
+ await spoken.promise;assert.equal(resolved,false,'Speech does not wait for the full extraction.');assert.equal(calls,2);assert.equal(tinyOptions.maxTokens,160);assert.equal(tinyOptions.jsonSchema.additionalProperties,false);assert.deepEqual(Object.keys(tinyOptions.jsonSchema.properties),['mode','reply']);assert.equal(fullOptions.maxTokens,1600);assert.ok(fullOptions.jsonSchema.properties.decision);
+ assert.equal(tinyData.latestTravelerMessage,'I enjoy botanical gardens and indie galleries.');assert.equal(tinyData.knownTripFacts.origin,brief.origin);assert.equal(tinyData.knownTripFacts.budget,brief.budget);assert.equal(tinyData.advisoryContext[0],advisoryContext[0]);assert.equal(tinyData.acceptedProfilePreferences.interests[0],acceptedPreferences.interests[0]);assert.equal(tinyData.recentAssistantReplies[0].content,'Do you enjoy guided walks?');assert.equal(tinyData.currentPlan,undefined,'No duplicated supplier payload is needed for an early preference question.');
+ fullGate.resolve();const result=await waiting;assert.deepEqual(delivered,[question]);assert.ok(result.brief.interests.includes('botanical gardens'));assert.ok(result.brief.interests.includes('indie galleries'));assert.equal(result.brief.budget,brief.budget);if(result.profileTail)await result.profileTail;
+}));
+
+test('existing intake-prefix consultation can win and late independent output is cancelled',{timeout:2000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),tinyGate=deferredFrame(),spoken=deferredFrame(),tinyStarted=deferredFrame(),delivered=[];let tinySignal,calls=0;
+ const question='Would you prefer a relaxed pace?';
+ const waiting=decideTravelTurn(independentInput({onConsultation:async reply=>{delivered.push(reply);spoken.resolve();return true;},runModel:async(_messages,modelSignal,options)=>{
+  calls++;if(consultationMode(options)){tinySignal=modelSignal;tinyStarted.resolve();await tinyGate.promise;return {content:JSON.stringify({mode:'consult',reply:'Do you prefer lively exploring?'}),provider:'offline'};}
+  await options.onContentSnapshot({content:'{"consultation":'+JSON.stringify({mode:'consult',reply:question}),provider:'offline',model:'fixture'});await fullGate.promise;const content=JSON.stringify({consultation:{mode:'consult',reply:question},decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }}));
+ await spoken.promise;await tinyStarted.promise;fullGate.resolve();const result=await waiting;assert.equal(tinySignal.aborted,true);tinyGate.resolve();await Promise.resolve();await Promise.resolve();assert.equal(calls,2);assert.deepEqual(delivered,[question]);assert.equal(result.reply,basicCore.reply);if(result.profileTail)await result.profileTail;
+}));
+
+test('unsafe, malformed, wait-mode or failed independent consultation preserves the existing intake fallback',{timeout:2000},async()=>independentConsultation(async()=>{
+ const bad=[{mode:'consult',reply:'Your hotel is booked; what pace do you prefer?'},{mode:'consult',reply:'Would you prefer a relaxed pace?',notes:['unauthorized memory']},waitConsultation,new Error('optional call unavailable')];
+ for(const tiny of bad){const gate=deferredFrame(),tinyAttempted=deferredFrame(),delivered=[];let calls=0;
+  const question='Would you prefer relaxed exploring?';const waiting=decideTravelTurn(independentInput({onConsultation:async reply=>{delivered.push(reply);return true;},runModel:async(_messages,_signal,options)=>{
+   calls++;if(consultationMode(options)){tinyAttempted.resolve();if(tiny instanceof Error)throw tiny;return {content:JSON.stringify(tiny),provider:'offline'};}
+   await gate.promise;const content=JSON.stringify({consultation:{mode:'consult',reply:question},decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+  }}));await tinyAttempted.promise;await Promise.resolve();await Promise.resolve();gate.resolve();const result=await waiting;assert.equal(calls,2);assert.deepEqual(delivered,[question]);assert.equal(result.reply,basicCore.reply);assert.equal(result.brief.budget,brief.budget);assert.equal(result.notes.includes('unauthorized memory'),false);if(result.profileTail)await result.profileTail;
+ }
+}));
+
+test('independent delivery in flight is drained before accepted core publication',{timeout:2000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),callbackGate=deferredFrame(),callbackStarted=deferredFrame(),order=[];let coreReturned=false;
+ const waiting=decideTravelTurn(independentInput({onConsultation:async()=>{callbackStarted.resolve();await callbackGate.promise;order.push('consultation-published');return true;},runModel:async(_messages,_signal,options)=>{
+  if(consultationMode(options))return {content:JSON.stringify({mode:'consult',reply:'Would you prefer relaxed exploring?'}),provider:'offline'};
+  await fullGate.promise;const content=JSON.stringify({consultation:waitConsultation,decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }})).then(result=>{coreReturned=true;order.push('core-returned');return result;});
+ await callbackStarted.promise;fullGate.resolve();await Promise.resolve();await Promise.resolve();assert.equal(coreReturned,false);callbackGate.resolve();const result=await waiting;assert.deepEqual(order,['consultation-published','core-returned']);if(result.profileTail)await result.profileTail;
+}));
+
+test('independent consultation stops both calls on caller abort and makes no replacement request',{timeout:2000},async()=>independentConsultation(async()=>{
+ const controller=new AbortController(),started=deferredFrame(),signals=[];let delivered=0;
+ const waiting=decideTravelTurn(independentInput({signal:controller.signal,onConsultation:async()=>{delivered++;return true;},runModel:async(_messages,modelSignal)=>{signals.push(modelSignal);if(signals.length===2)started.resolve();return untilAborted(modelSignal);}}));
+ await started.promise;controller.abort();await assert.rejects(waiting);assert.equal(signals.length,2);assert.ok(signals.every(signal=>signal.aborted));assert.equal(delivered,0);
+}));
+
+test('independent consultation callback rejection does not claim the winner or block normal intake speech',{timeout:2000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),firstRejected=deferredFrame(),seen=[];const early='Would you prefer a relaxed pace?',fallback='Do you prefer lively exploring?';
+ const waiting=decideTravelTurn(independentInput({onConsultation:async reply=>{seen.push(reply);if(reply===early){firstRejected.resolve();return false;}return true;},runModel:async(_messages,_signal,options)=>{
+  if(consultationMode(options))return {content:JSON.stringify({mode:'consult',reply:early}),provider:'offline'};
+  await fullGate.promise;const content=JSON.stringify({consultation:{mode:'consult',reply:fallback},decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }}));await firstRejected.promise;fullGate.resolve();const result=await waiting;assert.deepEqual(seen,[early,fallback]);assert.equal(result.reply,basicCore.reply);if(result.profileTail)await result.profileTail;
+}));
+
+test('full intake failure cancels a pending independent consultation instead of inventing a final answer',{timeout:2000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),tinyStarted=deferredFrame();let tinySignal,calls=0,delivered=0;
+ const waiting=decideTravelTurn(independentInput({onConsultation:async()=>{delivered++;return true;},runModel:async(_messages,modelSignal,options)=>{
+  calls++;if(consultationMode(options)){tinySignal=modelSignal;tinyStarted.resolve();return untilAborted(modelSignal);}
+  await fullGate.promise;throw Error('authoritative intake unavailable');
+ }}));await tinyStarted.promise;fullGate.resolve();await assert.rejects(waiting,error=>error.code==='model_unavailable');assert.equal(tinySignal.aborted,true);assert.equal(calls,2);assert.equal(delivered,0);
+}));
+
+test('independent optional deadline cancels only the tiny call and leaves full-intake fallback available',{timeout:5000},async()=>independentConsultation(async()=>{
+ const fullGate=deferredFrame(),tinyStopped=deferredFrame(),delivered=[];let fullSignal,tinySignal,calls=0;
+ const waiting=decideTravelTurn(independentInput({onConsultation:async reply=>{delivered.push(reply);return true;},runModel:async(_messages,modelSignal,options)=>{
+  calls++;if(consultationMode(options)){tinySignal=modelSignal;try{return await untilAborted(modelSignal);}finally{tinyStopped.resolve();}}
+  fullSignal=modelSignal;await fullGate.promise;const content=JSON.stringify({consultation:{mode:'consult',reply:'Would you prefer relaxed exploring?'},decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }}));
+ await tinyStopped.promise;assert.equal(tinySignal.aborted,true);assert.equal(fullSignal.aborted,false);fullGate.resolve();const result=await waiting;assert.equal(calls,2);assert.deepEqual(delivered,['Would you prefer relaxed exploring?']);assert.equal(result.reply,basicCore.reply);if(result.profileTail)await result.profileTail;
+}));
+
+test('Stop while a consultation callback is pending prevents core acceptance and cancels both inference signals',{timeout:2000},async()=>independentConsultation(async()=>{
+ const controller=new AbortController(),callbackStarted=deferredFrame(),publicationGate=deferredFrame(),fullGate=deferredFrame(),signals=[];let published=0;
+ const waiting=decideTravelTurn(independentInput({signal:controller.signal,onConsultation:async()=>{callbackStarted.resolve();await publicationGate.promise;if(controller.signal.aborted)return false;published++;return true;},runModel:async(_messages,modelSignal,options)=>{
+  signals.push(modelSignal);if(consultationMode(options))return {content:JSON.stringify({mode:'consult',reply:'Would you prefer relaxed exploring?'}),provider:'offline'};
+  await fullGate.promise;const content=JSON.stringify({consultation:waitConsultation,decision:basicCore,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};
+ }}));
+ await callbackStarted.promise;fullGate.resolve();await Promise.resolve();await Promise.resolve();controller.abort();await assert.rejects(waiting);publicationGate.resolve();await Promise.resolve();assert.equal(published,0);assert.equal(signals.length,2);assert.ok(signals.every(signal=>signal.aborted));
+}));

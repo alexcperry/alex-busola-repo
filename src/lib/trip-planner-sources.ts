@@ -46,7 +46,7 @@ export function boundSourceTraces<T extends SourceTrace>(traces:readonly T[],max
  return [...kept].sort((a,b)=>a-b).map(index=>traces[index]);
 }
 type SemanticReader=(x:import('./trip-planner-extract').PlannerBatchInput)=>Promise<TripSourceOption[]>;
-type Transport = { search:typeof searchPublicPages; read:typeof scrapePublicPage; browser:typeof readPublicBrowserPage; fx:typeof euroRates;semantic?:SemanticReader };
+type Transport = { search:typeof searchPublicPages; read:typeof scrapePublicPage; browser:typeof readPublicBrowserPage; fx:typeof euroRates;semantic?:SemanticReader;direct?:typeof directTripPage;render?:typeof readPlannerPage;planQuery?:(input:TripSourceInput,pages:PublicPage[],previousQueries:string[],signal:AbortSignal)=>Promise<string|null> };
 const categories = ['flight','stay','transfer','activity'] as const;
 const cat = {flight:'flight', stay:'hotel', transfer:'transfer', activity:'activity'} as const;
 const safe = (s:string) => s.replace(/[\r\n]/g,' ').replace(/(?:-?site|inurl|allinurl|intitle|allintitle|filetype)\s*:\s*\S+/gi,'').slice(0,120).trim();
@@ -451,18 +451,32 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
       const listing=l.kind==='activity'&&isActivityProductListing(page,i.destination);if(listing)activityListings.add(page.url);
       const cardPrices=l.kind==='activity'?readPricedActivityCards(i,page):[];
       const hints=listing?[]:qualifyTripPage(i,l,page);
-      if(l.kind==='activity'&&!cardPrices.length&&followedEventLinks.size<2){
+      const protectedCardGap=(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!cardPrices.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
+      if(l.kind==='activity'&&(!cardPrices.length||protectedCardGap)&&followedEventLinks.size<2){
         const requested=(i.interests??[]).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word=>word.length>3);
-        const {primaryActivityDetailLinks}=await import('./trip-planner-extract');
+        const {primaryActivityDetailLinks,publicActivityItemLinks}=await import('./trip-planner-extract');
         const primary=primaryActivityDetailLinks(page),primaryUrls=new Set(primary.map(link=>link.url));
         const details=[...primary,...structuredEventLinks(page,i.destination),...pricedActivityLinks(page,i.destination)].sort((a,b)=>Number(primaryUrls.has(b.url))-Number(primaryUrls.has(a.url))||requested.filter(word=>b.title.toLowerCase().includes(word)).length-requested.filter(word=>a.title.toLowerCase().includes(word)).length);
         for(const link of details.slice(0,2)){
           // Keep one of the same two reads for an own primary product instead of
           // spending both on unrelated recommendation cards from a faster page.
-          if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||!primaryUrls.has(link.url)&&followedEventLinks.size>=1||signal.aborted)continue;
+          if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||!primaryUrls.has(link.url)&&((i.pinnedInterests??[]).length>0||followedEventLinks.size>=1)||signal.aborted)continue;
           followedEventLinks.add(link.url);const at=performance.now();let detail=deps===transport?await directTripPage(link.url,signal):null;
           if(!detail){const fetched=await withinWebLimit(signal,()=>deps.read(link.url,{signal,timeoutMs:6200}));if(fetched.ok)detail=fetched.page;}
-          if(detail){remember(detail,l,40);cardPrices.push(...readPricedActivityCards(i,detail));}
+          if(detail){
+            remember(detail,l,40);cardPrices.push(...readPricedActivityCards(i,detail));
+            // A public item landing is another read, never a checkout action. It
+            // uses the second existing detail slot and must prove its own fare/unit.
+            if(primaryUrls.has(link.url)&&followedEventLinks.size<2&&!signal.aborted){
+              const item=publicActivityItemLinks(detail,link.title)[0],render=deps.render??(deps===transport?readPlannerPage:undefined);
+              if(item&&render&&!followedEventLinks.has(item.url)){
+                followedEventLinks.add(item.url);const beganRender=performance.now();
+                const rendered=await withinWebLimit(signal,()=>render(item.url,{signal,timeoutMs:10000}));
+                if(rendered.ok){remember(rendered.page,l,60);cardPrices.push(...readPricedActivityCards(i,rendered.page));}
+                traces.push({kind:'activity',phase:'browser',url:item.url,elapsedMs:Math.round(performance.now()-beganRender),outcome:rendered.ok?'Read published own-product public item landing; price, unit and date applicability need independent proof':rendered.code});
+              }
+            }
+          }
           traces.push({kind:'activity',phase:'read',url:link.url,elapsedMs:Math.round(performance.now()-at),outcome:detail?(primaryUrls.has(link.url)?'Read own priced primary product detail; its price and ticket unit require independent proof':'Read exact named Event product; adult/individual ticket unit still requires verification'):'Named Event product could not be read'});
         }
       }
@@ -623,7 +637,8 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   // Money for a different card is not evidence that a named protected experience is covered.
   // Literal own-product identity is only a conservative skip-read optimization;
   // ambiguous speech references remain the bounded source analyst's decision.
-  const protectedActivityGap=(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!components.activity.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
+  const protectedActivityPriceMissing=()=>(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!components.activity.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
+  const protectedActivityGap=protectedActivityPriceMissing();
   const missingKinds=wanted.filter(kind=>prefersRail&&kind==='transfer'||kind==='activity'&&protectedActivityGap||!components[kind].some(row=>row.semanticProof&&row.estimatedTotal!==null)||protectedProducts.some(p=>p.kind===kind&&!components[kind].some(row=>row.url===p.url&&row.semanticProof&&row.estimatedTotal!==null)));
   const semanticPages=batchPages.map(entry=>({...entry,kinds:entry.kinds.filter(kind=>missingKinds.includes(kind)&&!(kind==='activity'&&activityListings.has(entry.page.url)))})).filter(entry=>entry.kinds.length);
   let interpretation:DiscoveryWork['interpretation']='not_started';
@@ -641,28 +656,33 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
     for(const row of proven)if(wanted.includes(row.component))components[row.component].push(row);
     for(const kind of wanted)traces.push({kind,phase:'read',elapsedMs:Math.round(performance.now()-start),outcome:`${proven.filter(row=>row.component===kind).length} semantically verified base product rates from one shared central AI batch; absent components remain unpriced.`});
   }
-  // If normal discovery found no usable room rate, let the AI choose one
-  // materially different public search. Existing priced components are untouched.
+  // If normal discovery left a room rate or protected activity unit unpriced,
+  // let the AI choose one materially different public search. Existing priced components are untouched.
   publishPartial();
-  if(options.phase!=='coverage'&&deps===transport&&i.slot?.mode==='room'&&!components.stay.some(row=>row.semanticProof&&row.estimatedTotal!==null)&&options.signal&&!options.signal.aborted&&performance.now()-began<80000){
+  const refinementKind:PlannerKind|null=i.slot?.mode==='room'&&!components.stay.some(row=>row.semanticProof&&row.estimatedTotal!==null)?'stay':i.slot?.mode==='experience'&&(i.pinnedInterests??[]).length>0&&protectedActivityPriceMissing()?'activity':null;
+  if(options.phase!=='coverage'&&(deps===transport||deps.planQuery)&&refinementKind&&options.signal&&!options.signal.aborted&&performance.now()-began<80000){
     const refine=AbortSignal.any([options.signal,AbortSignal.timeout(35000)]);
     try{
-      const {planRoomRateQuery}=await import('./trip-planner-extract');
-      const query=await planRoomRateQuery(i,[...pages.values()].map(row=>row.page),traces.flatMap(trace=>trace.query?[trace.query]:[]),refine);
+      const {planMissingPriceQuery}=await import('./trip-planner-extract');
+      const query=await (deps.planQuery??planMissingPriceQuery)(i,[...pages.values()].map(row=>row.page),traces.flatMap(trace=>trace.query?[trace.query]:[]),refine);
       if(query){
         const at=performance.now(),search=await withinWebLimit(refine,()=>deps.search(query,{signal:refine,limit:8,timeoutMs:10000}));
-        traces.push({kind:'stay',phase:'search',query,elapsedMs:Math.round(performance.now()-at),outcome:search.ok?`${search.results.length} AI-refined public source candidates`:search.code});
+        traces.push({kind:refinementKind,phase:'search',query,elapsedMs:Math.round(performance.now()-at),outcome:search.ok?`${search.results.length} AI-refined public source candidates`:search.code});
         const newPages:PublicPage[]=[];
         if(search.ok)await Promise.all(search.results.filter(row=>!pages.has(row.url)&&!editorialOrStale(row.title,row.url)).slice(0,8).map(async row=>{
-          const page=await directTripPage(row.url,refine);if(page)newPages.push(page);
+          refine.throwIfAborted();
+          const direct=deps.direct??(deps===transport?directTripPage:undefined);
+          let page=direct?await direct(row.url,refine):null;
+          if(!page&&!refine.aborted){const result=await withinWebLimit(refine,()=>deps.read(row.url,{signal:refine,timeoutMs:6200}));if(result.ok)page=result.page;}
+          if(page)newPages.push(page);
         }));
         if(newPages.length&&semanticReader){
-          for(const page of newPages){for(const evidence of await publicPlaceEvidenceForHotel(page,i.destination,refine))if(!locations.some(row=>row.place===evidence.place&&row.region===evidence.region))locations.push(evidence);components.stay.push(...readStructuredPublicCards(i,page,locations));}
-          const refined=components.stay.some(row=>row.estimatedTotal!==null)?[]:await semanticReader({input:i,pages:newPages.map(page=>({page,kinds:['stay' as const]})),locationEvidence:locations,signal:refine,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-at),outcome})});
-          components.stay.push(...refined.filter(row=>row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product'));
+          for(const page of newPages)if(refinementKind==='stay'){for(const evidence of await publicPlaceEvidenceForHotel(page,i.destination,refine))if(!locations.some(row=>row.place===evidence.place&&row.region===evidence.region))locations.push(evidence);components.stay.push(...readStructuredPublicCards(i,page,locations));}
+          const refined=refinementKind==='stay'&&components.stay.some(row=>row.estimatedTotal!==null)?[]:await semanticReader({input:i,pages:newPages.map(page=>({page,kinds:[refinementKind]})),locationEvidence:locations,signal:refine,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-at),outcome})});
+          components[refinementKind].push(...refined.filter(row=>row.component===refinementKind&&row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product'));
         }
       }
-    }catch{options.signal.throwIfAborted();traces.push({kind:'stay',phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:'Room-rate refinement did not return a verified rate within its budget'});}
+    }catch{options.signal.throwIfAborted();traces.push({kind:refinementKind,phase:'read',elapsedMs:Math.round(performance.now()-began),outcome:refinementKind==='stay'?'Room-rate refinement did not return a verified rate within its budget':'Protected-activity refinement did not return a verified price and unit within its budget'});}
   }
   const all=Object.values(components).flat();
   if(all.some(v=>v.unitPrice&&v.currency!==i.currency)&&!options.signal?.aborted){

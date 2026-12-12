@@ -774,3 +774,9 @@ test('compact initial decision app flag is strictly parsed and disabled by omiss
  for(const value of ['0','1'])assert.equal(parseConfig(`${baseEnv}\nBUSOLA_COMPACT_INITIAL_DECISION=${value}\n`).BUSOLA_COMPACT_INITIAL_DECISION,value);
  for(const value of ['true','false','2','yes'])assert.throws(()=>parseConfig(`${baseEnv}\nBUSOLA_COMPACT_INITIAL_DECISION=${value}\n`),/Invalid compact initial decision flag/);
 });
+
+test('independent consultation remains opt-in and accepts only a Busola boolean flag',()=>{
+ assert.equal(parseConfig(baseEnv).BUSOLA_INDEPENDENT_CONSULTATION,undefined);
+ for(const value of ['0','1'])assert.equal(parseConfig(`${baseEnv}\nBUSOLA_INDEPENDENT_CONSULTATION=${value}\n`).BUSOLA_INDEPENDENT_CONSULTATION,value);
+ for(const value of ['true','false','yes','2','none'])assert.throws(()=>parseConfig(`${baseEnv}\nBUSOLA_INDEPENDENT_CONSULTATION=${value}\n`),/Invalid independent consultation flag/);
+});

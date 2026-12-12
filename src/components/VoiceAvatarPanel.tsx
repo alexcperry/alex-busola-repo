@@ -495,6 +495,7 @@ export default function VoiceAvatarPanel({
       ) : null}
 
       <div aria-live="polite" className="bu-mt-md">
+        {voice.inputRecovering ? <p role="status" className="bu-note">Your microphone is reconnecting. Please pause briefly.</p> : null}
         {voice.error ? <p className="bu-note bu-note-danger">{voice.error}</p> : null}
         {turnError ? <p className="bu-note bu-note-danger">{turnError}</p> : null}
       </div>

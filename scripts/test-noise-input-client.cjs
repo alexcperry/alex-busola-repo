@@ -2,7 +2,12 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const path=require('node:path'),root=path.resolve(__dirname,'..'),ts=require('typescript');
 const source=fs.readFileSync(root+'/src/lib/noise-input-client.ts','utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const wait=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
-function load(fetcher,Room,diagnosticEvents,clock=Date){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456'},Date:clock,AbortSignal,TextDecoder,Uint8Array,JSON,Error,setTimeout,clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
+function load(fetcher,Room,diagnosticEvents,clock=Date,timers={setTimeout,clearTimeout}){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456',subtle:require('node:crypto').webcrypto.subtle},Date:clock,AbortSignal,TextDecoder,TextEncoder,Uint8Array,JSON,Error,setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
+function fakeClock(start=Date.now()){
+ let now=start,next=0;const jobs=new Map();
+ class Clock extends Date{static now(){return now;}}
+ return {Date:Clock,pending:()=>jobs.size,setTimeout(fn,delay){const id=++next;jobs.set(id,{at:now+delay,fn});return id;},clearTimeout(id){jobs.delete(id);},async advance(ms){const target=now+ms;for(;;){const due=[...jobs].filter(([,job])=>job.at<=target).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;now=due[1].at;jobs.delete(due[0]);due[1].fn();await Promise.resolve();}now=target;await Promise.resolve();}};
+}
 const grant={url:'wss://fixture.invalid',token:'fixture-token',nonce:'fixture-nonce',sessionId:'fixture-session',identity:'fixture-traveler',room:'fixture-room',expiresAt:Date.now()+60000};
 test('independent: cancelling after issuance but before grant delivery cleans the same startup attempt',async()=>{
  let lease,posts=0,deletes=0;const response=wait();
@@ -10,12 +15,12 @@ test('independent: cancelling after issuance but before grant delivery cleans th
  const controller=new AbortController(),opening=api.openNoiseInput({track:{},signal:controller.signal,onMessage(){},onFailure(){}});await Promise.resolve();controller.abort();await Promise.resolve();response.resolve(Response.json(grant));await assert.rejects(opening);
  assert.equal(lease,null);assert.equal(posts,1);assert.equal(deletes,1);
 });
-test('independent: assigned worker departure fails once and cleans its room without replacement',async()=>{
- let room,failures=0,posts=0,deletes=0;
+test('independent: permanent assigned worker departure fails once after bounded same-room grace without replacement',async()=>{
+ let room,failures=0,posts=0,deletes=0;const clock=fakeClock(),recovery=[];
  class FakeRoom{constructor(){room=this;this.handlers={};this.localParticipant={publishTrack:async()=>{queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent-fixture',kind:4},undefined,'busola-noise-v1'));}};}on(event,fn){this.handlers[event]=fn;}async connect(){}async disconnect(){this.handlers.disconnected?.();}}
- const api=load(async(_url,init)=>{if(init.method==='POST'){posts++;return Response.json(grant);}deletes++;return Response.json({closed:true});},FakeRoom);
- const controller=new AbortController(),connection=await api.openNoiseInput({track:{},signal:controller.signal,onMessage(){},onFailure(){failures++;}});
- room.handlers.left({identity:'agent-fixture',kind:4});await new Promise(r=>setTimeout(r,0));await connection.close();
+ const api=load(async(_url,init)=>{if(init.method==='POST'){posts++;return Response.json({...grant,expiresAt:clock.Date.now()+60000});}deletes++;return Response.json({closed:true});},FakeRoom,undefined,clock.Date,clock);
+ const controller=new AbortController(),connection=await api.openNoiseInput({track:{},signal:controller.signal,onMessage(){},onFailure(){failures++;},onRecoveryState:state=>recovery.push(state)});
+ room.handlers.left({identity:'agent-fixture',kind:4});assert.equal(failures,0);assert.deepEqual(recovery,['reconnecting']);await clock.advance(9999);assert.equal(failures,0);await clock.advance(1);await connection.close();
  assert.equal(failures,1);assert.equal(deletes,1);assert.equal(posts,1);
 });
 
@@ -89,4 +94,73 @@ test('resumed same-room packets retain sequence and duplicate prevention',()=>{
  assert.equal(guard.accept({type:'Results',nonce:'n',sequence:2},'same-agent',true),null);
  assert.ok(guard.accept({type:'Results',nonce:'n',sequence:3},'same-agent',true));
  assert.throws(()=>guard.accept({type:'Results',nonce:'n',sequence:5},'same-agent',true),/lost its place/);
+});
+
+async function departureFixture({expiresIn=60000,diagnostics,recoveryObserver}={}){
+ const clock=fakeClock(),stats={posts:0,deletes:0,connects:0,disconnects:0,failures:0,messages:[],recovery:[]},controller=new AbortController();let room;
+ class FakeRoom{constructor(){room=this;this.handlers={};this.localParticipant={publishTrack:async()=>queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent-fixture',kind:4},undefined,'busola-noise-v1'))};}on(event,fn){this.handlers[event]=fn;}async connect(){stats.connects++;}async disconnect(){stats.disconnects++;this.handlers.disconnected?.(1);}}
+ const api=load(async(_url,init)=>{if(init.method==='POST'){stats.posts++;return Response.json({...grant,expiresAt:clock.Date.now()+expiresIn});}stats.deletes++;return Response.json({closed:true});},FakeRoom,diagnostics,clock.Date,clock);
+ const connection=await api.openNoiseInput({track:{},signal:controller.signal,onMessage:event=>stats.messages.push(JSON.parse(event.data)),onFailure:()=>stats.failures++,onRecoveryState:state=>{stats.recovery.push(state);recoveryObserver?.(state);}});
+ const packet=(value,identity='agent-fixture',kind=4)=>room.handlers.data(new TextEncoder().encode(JSON.stringify({nonce:grant.nonce,...value})),{identity,kind},undefined,'busola-noise-v1');
+ return {clock,stats,controller,connection,room,packet};
+}
+
+test('another agent departure cannot terminate an already assigned microphone worker',async()=>{
+ const f=await departureFixture();f.room.handlers.left({identity:'unrelated-agent',kind:4});f.room.handlers.left({identity:'another-traveler',kind:0});
+ await f.clock.advance(10001);assert.equal(f.stats.failures,0);assert.equal(f.stats.deletes,0);assert.deepEqual(f.stats.recovery,[]);
+ f.packet({type:'Results',sequence:2,text:'A genuine next transcript.'});assert.equal(f.stats.messages.length,1);
+ await f.connection.close();assert.equal(f.stats.posts,1);assert.equal(f.stats.connects,1);assert.equal(f.stats.deletes,1);
+});
+
+test('assigned worker recovery accepts only continued guarded packets in the same room and lease',async()=>{
+ const f=await departureFixture();f.packet({type:'Results',sequence:2,text:'Before departure.'});f.room.handlers.left({identity:'agent-fixture',kind:4});
+ await f.clock.advance(5000);assert.equal(f.stats.failures,0);assert.deepEqual(f.stats.recovery,['reconnecting']);
+ f.packet({type:'Results',sequence:3,text:'After recovery.'});f.packet({type:'Results',sequence:3,text:'Duplicate must be ignored.'});
+ assert.deepEqual(f.stats.recovery,['reconnecting','ready']);assert.equal(f.stats.messages.length,2);assert.equal(f.stats.messages[1].text,'After recovery.');
+ await f.clock.advance(10001);assert.equal(f.stats.failures,0);assert.equal(f.stats.deletes,0);assert.equal(f.stats.posts,1);assert.equal(f.stats.connects,1);await f.connection.close();
+});
+
+test('foreign, wrong-nonce, replayed and non-agent packets cannot cancel assigned-worker grace',async()=>{
+ const f=await departureFixture();f.room.handlers.left({identity:'agent-fixture',kind:4});
+ f.packet({type:'Results',sequence:2},'foreign-agent');f.packet({type:'Results',sequence:2,nonce:'wrong-nonce'});f.packet({type:'Ready',sequence:1});f.packet({type:'Results',sequence:2},'agent-fixture',0);
+ await f.clock.advance(10000);await f.connection.close();assert.equal(f.stats.failures,1);assert.equal(f.stats.messages.length,0);assert.deepEqual(f.stats.recovery,['reconnecting']);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);
+});
+
+test('repeated assigned-worker departures never extend the original ten-second grace',async()=>{
+ const f=await departureFixture();f.room.handlers.left({identity:'agent-fixture',kind:4});await f.clock.advance(9000);f.room.handlers.left({identity:'agent-fixture',kind:4});
+ await f.clock.advance(999);assert.equal(f.stats.failures,0);await f.clock.advance(1);await f.connection.close();assert.equal(f.stats.failures,1);assert.deepEqual(f.stats.recovery,['reconnecting']);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);
+});
+
+test('assigned-worker grace cannot outlive the existing session expiry',async()=>{
+ const f=await departureFixture({expiresIn:2500});await f.clock.advance(2000);f.room.handlers.left({identity:'agent-fixture',kind:4});
+ await f.clock.advance(499);assert.equal(f.stats.failures,0);await f.clock.advance(1);await f.connection.close();assert.equal(f.stats.failures,1);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);
+});
+
+for(const action of ['close','abort'])test(action+' cancels pending worker grace without another failure or lease',async()=>{
+ const f=await departureFixture();f.room.handlers.left({identity:'agent-fixture',kind:4});
+ if(action==='abort')f.controller.abort();await f.connection.close();await f.clock.advance(20000);
+ assert.equal(f.stats.failures,0);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);assert.equal(f.stats.disconnects,1);assert.deepEqual(f.stats.recovery,['reconnecting']);
+});
+
+for(const stoppingState of ['reconnecting','ready'])test('Stop during the '+stoppingState+' callback cancels grace and suppresses resumed transcripts',async()=>{
+ let f;f=await departureFixture({recoveryObserver:state=>{if(state===stoppingState)f.controller.abort();}});f.room.handlers.left({identity:'agent-fixture',kind:4});
+ if(stoppingState==='ready')f.packet({type:'Results',sequence:2,text:'Must not be delivered after Stop.'});
+ await f.connection.close();assert.equal(f.clock.pending(),0);await f.clock.advance(20000);assert.equal(f.stats.failures,0);assert.equal(f.stats.messages.length,0);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);
+});
+
+for(const fault of ['sequence-gap','worker-error'])test(fault+' still fails immediately during worker grace',async()=>{
+ const f=await departureFixture();f.room.handlers.left({identity:'agent-fixture',kind:4});
+ f.packet(fault==='sequence-gap'?{type:'Results',sequence:3}:{type:'Error',sequence:2,code:'speech_input_unavailable'});
+ assert.equal(f.stats.failures,1);await f.connection.close();await f.clock.advance(10000);assert.equal(f.stats.failures,1);assert.equal(f.stats.messages.length,0);assert.equal(f.stats.posts,1);assert.equal(f.stats.deletes,1);
+});
+
+test('departure diagnostics contain salted fingerprints, finite kind and timestamps without raw identities',async()=>{
+ const diagnostics=[],received=wait();diagnostics.push=function(event){const result=Array.prototype.push.call(this,event);if(this.filter(row=>row.detail.stage==='noise_input_participant_departed').length===2)received.resolve();return result;};
+ const f=await departureFixture({diagnostics}),timestamp=f.clock.Date.now();
+ f.room.handlers.left({identity:'private-unrelated-worker',kind:4});f.room.handlers.left({identity:'agent-fixture',kind:4});await received.promise;await f.connection.close();
+ const departures=diagnostics.filter(event=>event.detail.stage==='noise_input_participant_departed').map(event=>event.detail);assert.equal(departures.length,2);
+ for(const event of departures){assert.ok(Number.isFinite(event.at));assert.equal(event.timestamp,timestamp);assert.equal(event.kind,'agent');assert.match(event.identityHash,/^[a-f0-9]{24}$/);}
+ assert.deepEqual(departures.map(event=>event.assigned).sort(),[false,true]);
+ const expected=require('node:crypto').createHash('sha256').update('fixture-attempt-123456:private-unrelated-worker').digest('hex').slice(0,24);assert.equal(departures.find(event=>!event.assigned).identityHash,expected);
+ assert.doesNotMatch(JSON.stringify(diagnostics),/private-unrelated-worker|agent-fixture|fixture-token|fixture-nonce|fixture-session|fixture-room/);
 });

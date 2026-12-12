@@ -35,6 +35,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const callbacks=useRef({onTurn,onGreeting,onStop});callbacks.current={onTurn,onGreeting,onStop};
  const [phase,setPhase]=useState<Phase>('off'),[error,setError]=useState(''),[interim,setInterim]=useState(''),[muted,setMuted]=useState(false);
  const [noiseProtection,setNoiseProtection]=useState<'off'|'browser'|'isolated'>('off');
+ const [inputRecovering,setInputRecovering]=useState(false);
  const noiseInput=useRef<{close:()=>Promise<void>}|null>(null);
  const [audioProcessing,setAudioProcessing]=useState<{echoCancellation?:boolean;noiseSuppression?:boolean;autoGainControl?:boolean}>({});
  const [device,setDevice]=useState(''),[soundBlocked,setSoundBlocked]=useState(false);
@@ -80,10 +81,10 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   const ws=socket.current;socket.current=null;if(ws){ws.onclose=null;ws.onerror=null;ws.onmessage=null;ws.close();}
   worklet.current?.disconnect();worklet.current=null;
   stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;
-  avatarFailure.current=()=>{};browserPlayback.current?.clear();browserPlayback.current=null;setAvatarUnavailable(false);
+  avatarFailure.current=()=>{};browserPlayback.current?.clear();browserPlayback.current=null;setAvatarUnavailable(false);setError(message=>message.startsWith('Avatar disconnected. Conversation continues')?'':message);
   const ac=context.current;context.current=null;if(ac)void ac.close().catch(()=>{});
   const renderer=client.current;client.current=null;audio.current=null;
-  setNoiseProtection('off');setAudioProcessing({});setPhase('off');setInterim('');setMuted(false);isMuted.current=false;setDevice('');setSoundBlocked(false);setMicLevel(0);setFramesReady(false);
+  setInputRecovering(false);setNoiseProtection('off');setAudioProcessing({});setPhase('off');setInterim('');setMuted(false);isMuted.current=false;setDevice('');setSoundBlocked(false);setMicLevel(0);setFramesReady(false);
   callbacks.current.onStop();mark('stopped');
   if(ownsLease.current){ownsLease.current=false;void fetch('/api/voice/session',{method:'DELETE',headers,keepalive:true,signal:AbortSignal.timeout(2000)}).catch(()=>{});}
   if(renderer){try{renderer.ClearBuffer();}catch{}await Promise.race([renderer.stop().catch(()=>{}),new Promise(r=>setTimeout(r,4000))]);renderer.videoElement.remove();renderer.audioElement.remove();}
@@ -294,7 +295,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    let sendPcm:((data:ArrayBuffer)=>void)=()=>{};
    if(status.inputTransport==='livekit-noise'){
     const {openNoiseInput}=await import('@/lib/noise-input-client');
-    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
+    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onRecoveryState:state=>{if(run===epoch.current)setInputRecovering(state==='reconnecting');},onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
     setNoiseProtection('isolated');
    }else{
    const token=await request('transcription-token',{});
@@ -322,5 +323,5 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const toggleMute=useCallback(()=>{userSpeaking.current=false;interimSpeech.current=false;isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
  const enableSound=useCallback(async()=>{try{if(browserPlayback.current)await context.current?.resume();else await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
  useEffect(()=>{const leave=()=>{void stop();};window.addEventListener('pagehide',leave);return()=>{window.removeEventListener('pagehide',leave);void stop();};},[stop]);
- return {avatarUnavailable,noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
+ return {avatarUnavailable,inputRecovering,noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
 }

@@ -330,7 +330,8 @@ export async function plannerTurn(input:{
      // uncertain transport send. Retry its JSON task once with existing prices.
      if(error.diagnostic?.code==='gateway_shape'&&!retriedIncompleteReply){
       input.signal.throwIfAborted();retriedIncompleteReply=true;
-      feedback=[{code:'incomplete_reply',message:'The previous answer was incomplete. Return one complete short JSON object: one offer per slot, one concise sentence per date, a brief real reply and rationale. Do not repeat source text or add fields.'}];
+      // A malformed repair did not resolve the earlier evidence failure.
+      feedback=[...(Array.isArray(feedback)?feedback:[]),{code:'incomplete_reply',message:'The previous answer was incomplete. Return one complete short JSON object: one offer per slot, one concise sentence per date, a brief real reply and rationale. Do not repeat source text or add fields.'}];
       console.info(JSON.stringify({event:'busola_itinerary_incomplete_reply_retry',requestId:input.requestId}));
       continue;
      }
