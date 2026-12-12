@@ -1,5 +1,6 @@
 'use client';
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {createBrowserPcmPlayback} from '@/lib/browser-pcm-playback.mjs';
 import type {SimliClient} from 'simli-client';
 import {isLikelyEcho,shouldInterruptSpeech,joinPcm,splitSpeech} from '@/lib/browser-voice-utils.mjs';
 type UIAction = string;
@@ -38,6 +39,9 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  const [audioProcessing,setAudioProcessing]=useState<{echoCancellation?:boolean;noiseSuppression?:boolean;autoGainControl?:boolean}>({});
  const [device,setDevice]=useState(''),[soundBlocked,setSoundBlocked]=useState(false);
  const [micLevel,setMicLevel]=useState(0),[framesReady,setFramesReady]=useState(false);
+ const [avatarUnavailable,setAvatarUnavailable]=useState(false);
+ const browserPlayback=useRef<ReturnType<typeof createBrowserPcmPlayback>|null>(null);
+ const avatarFailure=useRef<()=>void>(()=>{});
  const meterAt=useRef(0);
  const avatarRef=useRef<HTMLDivElement>(null),epoch=useRef(0),connected=useRef(false),isMuted=useRef(false);
  const client=useRef<SimliClient|null>(null),stream=useRef<MediaStream|null>(null),context=useRef<AudioContext|null>(null);
@@ -76,6 +80,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   const ws=socket.current;socket.current=null;if(ws){ws.onclose=null;ws.onerror=null;ws.onmessage=null;ws.close();}
   worklet.current?.disconnect();worklet.current=null;
   stream.current?.getTracks().forEach(track=>track.stop());stream.current=null;
+  avatarFailure.current=()=>{};browserPlayback.current?.clear();browserPlayback.current=null;setAvatarUnavailable(false);
   const ac=context.current;context.current=null;if(ac)void ac.close().catch(()=>{});
   const renderer=client.current;client.current=null;audio.current=null;
   setNoiseProtection('off');setAudioProcessing({});setPhase('off');setInterim('');setMuted(false);isMuted.current=false;setDevice('');setSoundBlocked(false);setMicLevel(0);setFramesReady(false);
@@ -84,10 +89,10 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   if(renderer){try{renderer.ClearBuffer();}catch{}await Promise.race([renderer.stop().catch(()=>{}),new Promise(r=>setTimeout(r,4000))]);renderer.videoElement.remove();renderer.audioElement.remove();}
   await noiseClose;
  },[]);
- const interrupt=useCallback(()=>{speechAbort.current?.abort();spoken.current='';speakingUntil.current=0;try{client.current?.ClearBuffer();}catch{}mark('interrupted');},[]);
+ const interrupt=useCallback(()=>{browserPlayback.current?.clear();speechAbort.current?.abort();spoken.current='';speakingUntil.current=0;try{client.current?.ClearBuffer();}catch{}mark('interrupted');},[]);
 
  const speak=useCallback(async(text:string,run:number,correlation:Correlation={})=>{
-  if(run!==epoch.current||!client.current)return;
+  if(run!==epoch.current||(!client.current&&!browserPlayback.current))return;
   const abort=new AbortController();speechAbort.current=abort;spoken.current=text;playbackTurn.current=correlation;setPhase('speaking');mark('tts_requested',correlation);
   try{
    let bytes=0,first=0;
@@ -101,9 +106,9 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    const reader=response.body.getReader();let carry=new Uint8Array(0);
    for(;;){const {done,value}=await reader.read();if(run!==epoch.current||abort.signal.aborted){await reader.cancel();return;}if(done)break;
     const joined=joinPcm(carry,value);carry=joined.remaining;
-    for(let offset=0;offset<joined.complete.length;offset+=8000){const packet=joined.complete.slice(offset,offset+8000);client.current?.sendAudioData(packet);bytes+=packet.length;}
+    for(let offset=0;offset<joined.complete.length;offset+=8000){const packet=joined.complete.slice(offset,offset+8000);if(browserPlayback.current){if(context.current?.state==='suspended')setSoundBlocked(true);browserPlayback.current.write(packet);}else {try{client.current?.sendAudioData(packet);}catch{avatarFailure.current();if(!browserPlayback.current)throw Error('Voice output is unavailable.');mark('renderer_packet_delivery_unknown',correlation);}}bytes+=packet.length;}
     if(!first&&joined.complete.length){first=performance.now();mark('first_pcm_to_renderer',correlation);}
-    speakingUntil.current=first+bytes/32+700;
+    speakingUntil.current=browserPlayback.current?performance.now()+browserPlayback.current.remainingMs()+80:first+bytes/32+700;
    }
    if(carry.length)throw Error('Speech stream ended with an incomplete audio sample.');
    }
@@ -212,7 +217,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    endTimer.current=setTimeout(()=>{setError('Thirty-minute session limit reached. Voice was stopped.');void stop();},Math.max(0,rendererToken.expiresAt-Date.now()));
    const {SimliClient,LogLevel}=await import('simli-client');ensure();
    const video=document.createElement('video');video.autoplay=true;video.playsInline=true;video.muted=true;video.setAttribute('aria-label','Cammy live avatar');
-   const markFrameReady=()=>{if(run===epoch.current&&video.readyState>=2){setFramesReady(true);mark('first_video_frame');}};
+   const markFrameReady=()=>{if(run===epoch.current&&!browserPlayback.current&&video.readyState>=2){setFramesReady(true);mark('first_video_frame');}};
    video.onloadeddata=markFrameReady;video.oncanplay=markFrameReady;
    video.style.cssText='display:block;width:100%;height:100%;object-fit:contain;object-position:center';
    const player=document.createElement('audio');player.autoplay=true;audio.current=player;
@@ -220,13 +225,21 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    player.onplaying=()=>{if(run===epoch.current)mark('media_playing_proxy',playbackTurn.current);};
    // Simli's managed transport is independent of Alex's application LiveKit project.
    const renderer=new SimliClient(rendererToken.session_token,video,player,null,LogLevel.ERROR,'livekit');client.current=renderer;
-   const fail=()=>{if(run===epoch.current){setError('Avatar connection stopped. No automatic replacement session was opened.');void stop();}};
-   renderer.on('error',fail);renderer.on('startup_error',fail);
+   let resolveFallbackReady:()=>void=()=>{};const fallbackReady=new Promise<void>(resolve=>{resolveFallbackReady=resolve;});
+   const fail=()=>{if(run===epoch.current&&client.current===renderer){
+    // A renderer outage must not end the microphone, journal or ongoing research.
+    // Previously sent audio has unknown playback position: never replay it.
+    client.current=null;player.muted=true;setFramesReady(false);setAvatarUnavailable(true);
+    browserPlayback.current=createBrowserPcmPlayback(ac);resolveFallbackReady();
+    setError('Avatar disconnected. Conversation continues with audio; no replacement avatar session was opened.');mark('avatar_audio_fallback');
+    try{renderer.ClearBuffer();}catch{}void renderer.stop().catch(()=>{}).finally(()=>{video.remove();player.remove();});
+   }};
+   avatarFailure.current=fail;renderer.on('error',fail);renderer.on('startup_error',fail);
    let timer:ReturnType<typeof setTimeout>|undefined;
-   try{await Promise.race([renderer.start(),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Avatar connection timed out.')),30000);})]);}finally{clearTimeout(timer);}
+   try{await Promise.race([renderer.start(),fallbackReady,new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Avatar connection timed out.')),30000);})]);}catch(e){if(!browserPlayback.current)throw e;}finally{clearTimeout(timer);}
    markFrameReady();
    if(run!==epoch.current||abort.signal.aborted){void renderer.stop().catch(()=>{});video.remove();player.remove();return;}
-   ensure();if(!avatarRef.current)throw Error('Avatar display is unavailable.');avatarRef.current.replaceChildren(video,player);mark('renderer_connected');
+   ensure();if(!avatarRef.current)throw Error('Avatar display is unavailable.');if(!browserPlayback.current){avatarRef.current.replaceChildren(video,player);mark('renderer_connected');}
    void player.play().catch(()=>{if(run===epoch.current)setSoundBlocked(true);});
    let awaitingStableAfterStart=false;
    const flush=()=>{
@@ -306,7 +319,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  },[stop,submit,interrupt,speak,pump]);
 
  const toggleMute=useCallback(()=>{userSpeaking.current=false;interimSpeech.current=false;isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
- const enableSound=useCallback(async()=>{try{await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
+ const enableSound=useCallback(async()=>{try{if(browserPlayback.current)await context.current?.resume();else await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
  useEffect(()=>{const leave=()=>{void stop();};window.addEventListener('pagehide',leave);return()=>{window.removeEventListener('pagehide',leave);void stop();};},[stop]);
- return {noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
+ return {avatarUnavailable,noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};
 }

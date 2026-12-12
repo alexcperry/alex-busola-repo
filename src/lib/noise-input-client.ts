@@ -42,7 +42,11 @@ export async function openNoiseInput({track,signal,onMessage,onFailure}:{track:M
   const data=await response.json();if(!response.ok)throw Error(data.error||'Noise-isolated microphone input is unavailable.');if(typeof data.url!=='string'||!data.url.startsWith('wss://')||typeof data.token!=='string'||typeof data.nonce!=='string'||typeof data.sessionId!=='string')throw Error('Invalid noise-input session.');grant=data as Grant;
   signal.throwIfAborted();
   const {Room,RoomEvent,ParticipantKind,Track}=await import('livekit-client');signal.throwIfAborted();
-  room=new Room({adaptiveStream:false,dynacast:false,reconnectPolicy:{nextRetryDelayInMs:()=>null}});
+  room=new Room({adaptiveStream:false,dynacast:false,reconnectPolicy:{nextRetryDelayInMs:({retryCount,elapsedMs})=>{
+   // Recover only this existing input room; never create another provider session.
+   if(closing||signal.aborted||Date.now()>=grant!.expiresAt||elapsedMs>=10000)return null;
+   return [0,500,1500,3000][retryCount]??null;
+  }}});
   const guard=new NoiseEventGuard(grant.nonce);
   let failed=false;
   let readyResolve:()=>void=()=>{},readyReject:(error:Error)=>void=()=>{};

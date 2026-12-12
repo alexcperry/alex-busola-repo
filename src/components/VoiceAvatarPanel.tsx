@@ -338,7 +338,9 @@ export default function VoiceAvatarPanel({
           {!voice.framesReady ? (
             <div className="bu-avatar-overlay">
               <p className="bu-avatar-idle">
-                {voice.phase === 'connecting'
+                {voice.avatarUnavailable
+                  ? 'Audio conversation is active. The avatar is temporarily unavailable.'
+                  : voice.phase === 'connecting'
                   ? 'Opening the avatar session. The first video frame has not arrived yet.'
                   : voice.active
                     ? 'Connected. Waiting for the first video frame.'

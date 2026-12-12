@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const path=require('node:path'),root=path.resolve(__dirname,'..'),ts=require('typescript');
 const source=fs.readFileSync(root+'/src/lib/noise-input-client.ts','utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const wait=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
-function load(fetcher,Room,diagnosticEvents){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456'},AbortSignal,TextDecoder,Uint8Array,JSON,Error,setTimeout,clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
+function load(fetcher,Room,diagnosticEvents,clock=Date){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456'},Date:clock,AbortSignal,TextDecoder,Uint8Array,JSON,Error,setTimeout,clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
 const grant={url:'wss://fixture.invalid',token:'fixture-token',nonce:'fixture-nonce',sessionId:'fixture-session',identity:'fixture-traveler',room:'fixture-room',expiresAt:Date.now()+60000};
 test('independent: cancelling after issuance but before grant delivery cleans the same startup attempt',async()=>{
  let lease,posts=0,deletes=0;const response=wait();
@@ -55,4 +55,38 @@ test('disconnect diagnostics retain only known numeric protocol values and do no
  for(const code of [0,1,5,9,14,16])assert.equal(api.finiteDisconnectReason(code),code);
  const connection=await api.openNoiseInput({track:{},signal:new AbortController().signal,onMessage(){},onFailure(){failures++;}});
  room.handlers.disconnected(5);await connection.close();assert.equal(diagnostics.length,1);assert.equal(diagnostics[0].detail.disconnectReason,5);assert.equal(failures,1);assert.equal(posts,1);assert.equal(deletes,1);assert.doesNotMatch(JSON.stringify(diagnostics),/fixture-token|fixture-nonce/);
+});
+
+test('same-room recovery retry decisions are bounded and stop after close',async()=>{
+ let room,options,posts=0,deletes=0;const aborter=new AbortController();
+ class FakeRoom{constructor(value){room=this;options=value;this.handlers={};this.localParticipant={publishTrack:async()=>queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent',kind:4},undefined,'busola-noise-v1'))};}on(e,f){this.handlers[e]=f;}async connect(){}async disconnect(){}}
+ const api=load(async(_u,i)=>{if(i.method==='POST'){posts++;return Response.json({...grant,expiresAt:Date.now()+60000});}deletes++;return Response.json({closed:true});},FakeRoom);
+ const connection=await api.openNoiseInput({track:{},signal:aborter.signal,onMessage:()=>{},onFailure:()=>{}});
+ const retry=options.reconnectPolicy.nextRetryDelayInMs;
+ assert.deepEqual([0,1,2,3,4].map(retryCount=>retry({retryCount,elapsedMs:0})),[0,500,1500,3000,null]);
+ assert.equal(retry({retryCount:0,elapsedMs:10000}),null);
+ assert.equal(posts,1);assert.equal(deletes,0);
+ await connection.close();assert.equal(retry({retryCount:0,elapsedMs:0}),null);assert.equal(deletes,1);
+});
+
+for(const reason of ['abort','expiry'])test('same-room retry stops on '+reason+' without replacement lease',async()=>{
+ let options,clock=Date.now(),posts=0,deletes=0;const aborter=new AbortController();
+ class FakeDate extends Date{static now(){return clock;}}
+ class FakeRoom{constructor(value){options=value;this.handlers={};this.localParticipant={publishTrack:async()=>queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent',kind:4},undefined,'busola-noise-v1'))};}on(e,f){this.handlers[e]=f;}async connect(){}async disconnect(){}}
+ const api=load(async(_u,i)=>{if(i.method==='POST'){posts++;return Response.json({...grant,expiresAt:clock+60000});}deletes++;return Response.json({closed:true});},FakeRoom,undefined,FakeDate);
+ const connection=await api.openNoiseInput({track:{},signal:aborter.signal,onMessage(){},onFailure(){}});
+ assert.equal(options.reconnectPolicy.nextRetryDelayInMs({retryCount:0,elapsedMs:0}),0);
+ if(reason==='abort')aborter.abort();else clock+=60000;
+ assert.equal(options.reconnectPolicy.nextRetryDelayInMs({retryCount:0,elapsedMs:0}),null);
+ await connection.close();assert.equal(posts,1);assert.equal(deletes,1);
+});
+
+test('resumed same-room packets retain sequence and duplicate prevention',()=>{
+ const api=load(()=>{},class{});const guard=new api.NoiseEventGuard('n');
+ assert.ok(guard.accept({type:'Ready',nonce:'n',sequence:1},'same-agent',true));
+ assert.ok(guard.accept({type:'Results',nonce:'n',sequence:2},'same-agent',true));
+ // Signal recovery does not reset the existing guard or replay accepted words.
+ assert.equal(guard.accept({type:'Results',nonce:'n',sequence:2},'same-agent',true),null);
+ assert.ok(guard.accept({type:'Results',nonce:'n',sequence:3},'same-agent',true));
+ assert.throws(()=>guard.accept({type:'Results',nonce:'n',sequence:5},'same-agent',true),/lost its place/);
 });

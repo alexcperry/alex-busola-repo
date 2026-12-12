@@ -33,6 +33,7 @@ export const OFFLINE_TEST_FILES = Object.freeze([
   'scripts/test-voice-service.mjs',
   'scripts/test-stop-cancellation.cjs',
   'scripts/test-voice-lifecycle.cjs',
+  'scripts/test-browser-pcm-playback.mjs',
   'scripts/test-voice-turn-journal.cjs',
   'scripts/test-voice-decision-envelope.mjs',
   'scripts/test-voice-accepted-stream.cjs',

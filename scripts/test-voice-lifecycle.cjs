@@ -11,10 +11,11 @@ const React = require('react'), { act } = React, { createRoot } = require('react
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
+let latestRenderer,pcmNodes,startWait,sendFailureOnce;
 let hook, worklet, socket, track, getMedia, fetcher, playCalls, denyPlay, stopWait, sessionStarts;
 class FakeRenderer {
- constructor(_token, video, audio) { this.videoElement = video; this.audioElement = audio; }
- on() {} async start() {} ClearBuffer() {} sendAudioData() {}
+ constructor(_token, video, audio) { latestRenderer=this;this.events={};this.videoElement = video; this.audioElement = audio; }
+ on(name,fn) {this.events[name]=fn;} async start() {if(startWait)await startWait.promise;} ClearBuffer() {} sendAudioData() {if(sendFailureOnce){sendFailureOnce=false;throw Error('Unknown packet delivery');}}
  async stop() { const pending = stopWait; stopWait = null; if (pending) await pending.promise; }
 }
 class FakeSocket {
@@ -27,6 +28,9 @@ class FakeSocket {
 }
 globalThis.WebSocket = FakeSocket;
 globalThis.AudioContext = class {
+ currentTime=0;state='running';
+ createBuffer(_channels,length,rate){return {duration:length/rate,getChannelData:()=>new Float32Array(length)};}
+ createBufferSource(){const node={connect(){},disconnect(){},start(){pcmNodes.push(this);},stop(){this.stopped=true;}};return node;}
  sampleRate = 16000; destination = {}; audioWorklet = { addModule: async () => {} };
  async resume() {} async close() {}
  createMediaStreamSource() { return { connect() {} }; }
@@ -49,6 +53,7 @@ let turnHandler=async()=>({text:'Fixture answer'}),stopHandler=()=>{};
 function Harness() { hook = useSandboxVoice((...args)=>turnHandler(...args), () => 'Fixture greeting', ()=>stopHandler()); return React.createElement('div', { ref: hook.avatarRef }); }
 function setup() {
  turnHandler=async()=>({text:'Fixture answer'});stopHandler=()=>{};
+ pcmNodes=[];latestRenderer=null;startWait=null;sendFailureOnce=false;
  worklet = null; socket = null; playCalls = 0; denyPlay = false; stopWait = null; sessionStarts = 0;
  getMedia = async () => {
   const acquired = { readyState: 'live', enabled: true, label: 'Synthetic microphone', stops: 0, stop() { this.stops++; this.readyState = 'ended'; } };
@@ -327,4 +332,36 @@ test('SpeechStarted blocks a delayed old hard endpoint until new stable words ar
  await act(async()=>{stable('Our budget is twelve hundred euros.');receive({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:'',confidence:1}]}});clock.tick(300);receive({type:'SpeechStarted'});receive({type:'UtteranceEnd'});clock.tick(1500)});assert.equal(calls.length,0,'resumption with no interim yet must still block an old endpoint');
  await act(async()=>{stable('Actually fifteen hundred euros.');receive({type:'UtteranceEnd'})});assert.deepEqual(calls,['Our budget is twelve hundred euros. Actually fifteen hundred euros.']);
  }finally{await close();clock?.restore()}
+});
+
+test('avatar failure preserves microphone and conversation, plays same ElevenLabs PCM locally, Stop clears it',async()=>{
+ setup();const close=await mount();let tts=0;const old=fetcher;
+ try{
+  await act(async()=>hook.start());const renderer=latestRenderer;const starts=sessionStarts;
+  await act(async()=>{renderer.events.error('fixture outage');renderer.events.error('repeat outage');});
+  assert.equal(hook.avatarUnavailable,true);assert.equal(hook.active,true);assert.equal(hook.connected,true);assert.equal(track.stops,0);assert.equal(sessionStarts,starts);
+  fetcher=async(url,init)=>{if(url!=='/api/voice/speech')return old(url,init);tts++;let sent=false;return {ok:true,body:{getReader:()=>({read:async()=>sent?{done:true}:(sent=true,{done:false,value:new Uint8Array([0,32,0,224])}),cancel:async()=>{}})}};};
+  await act(async()=>{hook.submit('I enjoy art galleries.');await new Promise(r=>setTimeout(r,150));});
+  assert.equal(tts,1);assert.equal(pcmNodes.length,1);assert.equal(sessionStarts,starts);assert.equal(track.stops,0);
+  await act(async()=>hook.stop());assert.equal(track.stops,1);assert.ok(pcmNodes.every(n=>n.stopped));assert.equal(hook.active,false);
+ }finally{await close();}
+});
+
+test('startup avatar failure releases pending renderer start and continues microphone setup immediately',async()=>{
+ setup();const close=await mount();startWait=deferred();let starting;
+ try{
+  await act(async()=>{starting=hook.start();await new Promise(r=>setImmediate(r));});
+  assert.ok(latestRenderer);await act(async()=>{latestRenderer.events.startup_error('Fixture startup failure');await starting;});
+  assert.equal(hook.avatarUnavailable,true);assert.equal(hook.connected,true);assert.equal(track.stops,0);assert.equal(sessionStarts,1);
+ }finally{startWait?.resolve();startWait=null;await close();}
+});
+
+test('uncertain renderer send is dropped and only later PCM uses browser without another TTS call',async()=>{
+ setup();const close=await mount();let tts=0;const old=fetcher;
+ try{
+  await act(async()=>hook.start());sendFailureOnce=true;
+  fetcher=async(url,init)=>{if(url!=='/api/voice/speech')return old(url,init);tts++;let count=0;return {ok:true,body:{getReader:()=>({read:async()=>count++<2?{done:false,value:new Uint8Array([0,32,0,224])}:{done:true},cancel:async()=>{}})}};};
+  await act(async()=>{hook.submit('I enjoy museums.');await new Promise(r=>setTimeout(r,150));});
+  assert.equal(tts,1);assert.equal(pcmNodes.length,1,'first uncertain packet must not be replayed');assert.equal(hook.avatarUnavailable,true);assert.equal(track.stops,0);assert.equal(sessionStarts,1);
+ }finally{await close();}
 });

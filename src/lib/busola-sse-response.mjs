@@ -25,7 +25,7 @@ export async function collectSandboxSSE(response, signal, {onContentSnapshot,val
       const upstream=value.error;
       const explicitStatuses=upstream&&typeof upstream==='object'?[upstream.status,upstream.statusCode,upstream.code].filter(value=>typeof value==='number'):[];
       const conflictingStatus=explicitStatuses.some(value=>value!==503);
-      const unavailable=!conflictingStatus&&(explicitStatuses.includes(503)||upstream?.code==='UNAVAILABLE');
+      const unavailable=!conflictingStatus&&(explicitStatuses.includes(503)||['UNAVAILABLE','service_unavailable','heap_pressure'].includes(upstream?.code));
       const failure=new Error('stream_error');
       // Only an explicit temporary upstream outage before any accepted frame
       // can be replayed. Raw provider text never crosses this boundary.
