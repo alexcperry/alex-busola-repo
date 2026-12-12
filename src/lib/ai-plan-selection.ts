@@ -233,12 +233,44 @@ export function validateAIPlanSelection(x:AISelectionInput):AISelectionResult {
   const complete=lines.length===wantedKeys.length&&lines.every(l=>l.total!==null);
   const budget=typeof b.budget==='number'&&Number.isFinite(b.budget)&&b.budget>=0?b.budget:null,currency=(b.currency??'').toUpperCase();
   if(!complete&&[s.reply,s.rationale].some(copy=>typeof copy==='string'&&unsupportedBudgetFit(copy)))issue('partial_budget_claim','The trip has unpriced required connections/components. Describe only a partial sourced subtotal and name the missing components; do not claim the full trip fits its budget.');
+  if([s.reply,s.rationale,...s.days.map(day=>day?.description),s.optionalUpgrade?.reason].some(copy=>typeof copy==='string'&&contradictsToolBudgetComparison(copy,complete?subtotal:null,budget))){
+    const fact=complete&&budget!==null?`The sourced trip estimate is ${currency} ${subtotal.toFixed(2)}, ${cents(subtotal)<cents(budget)?'below':cents(subtotal)>cents(budget)?'above':'equal to'} the ${currency} ${budget.toFixed(2)} cap.`:'The complete trip total or traveler cap is unknown; no numeric full-trip comparison is supported.';
+    issue('budget_comparison_mismatch',fact+' Correct the comparison between {{trip_total}} and {{budget}} using these tool facts; preserve the chosen source products and do not invent prices.');
+  }
   const remaining=complete&&budget!==null?(cents(budget)-cents(subtotal))/100:null;
   if(budget!==null&&subtotal>budget&&!x.allowOverBudget)issue('budget_exceeded',`The selected components total ${currency} ${subtotal.toFixed(2)}, exceeding the ${currency} ${budget.toFixed(2)} budget by ${((cents(subtotal)-cents(budget))/100).toFixed(2)}. Choose alternatives, request another search, or explain that no supported plan fits; do not claim this fits.`);
   const tripKey=JSON.stringify([b.origin,b.destination,b.startDate,b.endDate,b.adults,b.children??0,b.rooms??null,b.currency,b.stops??null,b.roomOccupancies??null]);
   const plan:AISelectedPlan={tripKey,budget,currency,lines,days:(slots.length?datedSchedule(days,s.days,slots,lines):days).sort((a,c)=>a.date.localeCompare(c.date)),subtotal,complete,remaining,withinBudget:remaining===null?null:remaining>=0,changes:[...coherenceNotes],optionalUpgrade:null,reply:[typeof s.reply==='string'?s.reply.trim():'',...coherenceNotes].filter(Boolean).join(' '),decisionSource:'ai',selectionRationale:typeof s.rationale==='string'?clean(s.rationale):'',selectedOfferIds:structuredClone(s.offerIds)};
   plan.optionalUpgrade=upgradeFor(x,plan,pool,issues);
   return issues.length?{ok:false,issues}:{ok:true,plan};
+}
+
+/** Bind explicit tool-placeholder comparisons to arithmetic, without rewriting
+ * conversational prose or interpreting unrelated budget/style discussion. */
+function contradictsToolBudgetComparison(copy:string,total:number|null,budget:number|null):boolean {
+ const values={trip_total:total===null?null:cents(total),budget:budget===null?null:cents(budget)};
+ const references=[...copy.matchAll(/\{\{(trip_total|budget)\}\}/g)];
+ for(let index=0;index<references.length-1;index++){
+  const left=references[index],right=references[index+1];if(left[1]===right[1])continue;
+  const between=copy.slice(left.index!+left[0].length,right.index);
+  if(between.length>180||/[.!?;\n{}]/.test(between))continue;
+  const before=copy.slice(0,left.index).split(/[.!?;\n]/).at(-1)??'';
+  const ending=copy.slice(right.index!+right[0].length).match(/[.!?;\n]/)?.[0];
+  if(ending==='?'||/\b(?:if|whether|unless)\b[^.!?;\n]{0,60}$/i.test(before)||/\b(?:might|may|could)\b/i.test(between))continue;
+  for(const match of between.matchAll(/\b(?:no more than|at most|at or below|no less than|at least|at or above|fits?(?:\s+(?:comfortably|well))?(?:\s+within)?|within|above|over|exceeds?|higher than|more than|greater than|below|under|less than|lower than|equal to|equals?|the same as)\b/gi)){
+   const a=values[left[1] as keyof typeof values],b=values[right[1] as keyof typeof values];if(a===null||b===null)return true;
+   const relation=match[0].toLowerCase();let trueRelation:boolean;
+   if(/^(?:no more|at most|at or below|fit|within)/.test(relation))trueRelation=a<=b;
+   else if(/^(?:no less|at least|at or above)/.test(relation))trueRelation=a>=b;
+   else if(/^(?:above|over|exceed|higher|more|greater)/.test(relation))trueRelation=a>b;
+   else if(/^(?:below|under|less|lower)/.test(relation))trueRelation=a<b;
+   else trueRelation=a===b;
+   const prefix=between.slice(0,match.index).trim();
+   if(/\b(?:not|never|isn['’]t|aren['’]t|doesn['’]t|cannot|can['’]t)(?:\s+(?:necessarily|actually|currently|really))*$/i.test(prefix))trueRelation=!trueRelation;
+   if(!trueRelation)return true;
+  }
+ }
+ return false;
 }
 
 export function unsupportedBudgetFit(copy:string):boolean {

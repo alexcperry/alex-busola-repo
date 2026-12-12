@@ -183,3 +183,36 @@ test('research introduction never exempts an independent current product-fit ass
  for(const text of ["I'm building choices, our hotel fits your budget.","I'll research options, the flight is within budget.","I'm checking options and our package falls under budget."])assert.equal(claim(text),true,text);
  for(const text of ["I'll research hotels within your budget.","I'm building options under budget."])assert.equal(claim(text),false,text);
 });
+
+test('captured R5 comparison cannot call a smaller sourced trip total above the traveler cap',()=>{
+ const captured="This selection comes to {{trip_total}}, which is above your {{budget}} cap, so it doesn't fit as it stands.";
+ const actualOffers=offers.map(o=>o.id==='f'?{...o,amount:633.95}:o),actualBrief={...brief,budget:5500};
+ const baseline=pass(run(choice(),{offers:actualOffers,brief:actualBrief}));assert.equal(baseline.subtotal,1557.9);assert.equal(baseline.withinBudget,true);
+ const rejected=run(choice({reply:captured}),{offers:actualOffers,brief:actualBrief});fails(rejected,'budget_comparison_mismatch');
+ const issue=rejected.issues.find(issue=>issue.code==='budget_comparison_mismatch');assert.match(issue.message,/1557\.90/);assert.match(issue.message,/5500\.00/);assert.match(issue.message,/below/);
+});
+
+test('budget comparison validation binds operand direction and local negation to tool cents',()=>{
+ const valid=['The published estimate {{trip_total}} is below {{budget}}.','At {{trip_total}}, the trip fits within {{budget}}.','{{trip_total}} does not exceed {{budget}}.','Your {{budget}} cap is above the {{trip_total}} estimate.'];
+ for(const reply of valid){const plan=pass(run(choice({reply})));assert.equal(plan.reply,reply);assert.equal(plan.subtotal,530);}
+ for(const reply of ['{{trip_total}} exceeds {{budget}}.','{{trip_total}} is higher than {{budget}}.','Your {{budget}} cap is lower than {{trip_total}}.','{{trip_total}} is not below {{budget}}.'])fails(run(choice({reply})),'budget_comparison_mismatch');
+ fails(run(choice({rationale:'{{trip_total}} is above {{budget}}.'})),'budget_comparison_mismatch');
+});
+
+test('stretch permission allows a real over-budget choice but never a reversed budget comparison',()=>{
+ const patch={brief:{...brief,budget:475},allowOverBudget:true};
+ for(const reply of ['{{trip_total}} is above {{budget}}.','{{trip_total}} is not under {{budget}}.','Your {{budget}} cap is below the {{trip_total}} estimate.'])assert.equal(pass(run(choice({reply}),patch)).withinBudget,false);
+ for(const reply of ['{{trip_total}} is under {{budget}}.','{{trip_total}} fits within {{budget}}.','{{trip_total}} does not exceed {{budget}}.'])fails(run(choice({reply}),patch),'budget_comparison_mismatch');
+});
+
+test('equal cents permit equality or inclusive budget comparisons without invented spare room',()=>{
+ const patch={brief:{...brief,budget:530}};
+ for(const reply of ['{{trip_total}} equals {{budget}}.','{{trip_total}} is within {{budget}}.','{{trip_total}} is no more than {{budget}}.'])assert.equal(pass(run(choice({reply}),patch)).remaining,0);
+ for(const reply of ['{{trip_total}} is below {{budget}}.','{{trip_total}} is above {{budget}}.'])fails(run(choice({reply}),patch),'budget_comparison_mismatch');
+});
+
+test('an unpriced trip total cannot make a numeric cap comparison, while hypothetical questions remain conversation',()=>{
+ const partial={offers:offers.map(o=>o.id==='f'?{...o,amount:null}:o)};
+ fails(run(choice({reply:'{{trip_total}} is above {{budget}}.'}),partial),'budget_comparison_mismatch');
+ for(const reply of ['If {{trip_total}} were above {{budget}}, we would need another option.','Is {{trip_total}} above {{budget}}?','Above all, keep the food tour; compare {{trip_total}} with {{budget}}.'])pass(run(choice({reply})));
+});

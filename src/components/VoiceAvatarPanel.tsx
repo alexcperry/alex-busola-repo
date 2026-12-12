@@ -212,8 +212,8 @@ export default function VoiceAvatarPanel({
   }, [voice.interim, onInterim]);
 
   useEffect(()=>{
-    onEngagementReadyChange?.(!voice.active||voice.phase==='listening'&&!voice.interim.trim());
-  },[voice.active,voice.phase,voice.interim,onEngagementReadyChange]);
+    onEngagementReadyChange?.(!voice.active||!voice.inputRecovering&&voice.phase==='listening'&&!voice.interim.trim());
+  },[voice.active,voice.inputRecovering,voice.phase,voice.interim,onEngagementReadyChange]);
 
   useEffect(() => {
     if (voice.active && startedAt.current === null) {
@@ -495,7 +495,7 @@ export default function VoiceAvatarPanel({
       ) : null}
 
       <div aria-live="polite" className="bu-mt-md">
-        {voice.inputRecovering ? <p role="status" className="bu-note">Your microphone is reconnecting. Please pause briefly.</p> : null}
+        {voice.inputRecovering ? <p role="status" className="bu-note">Your microphone is recovering. Please repeat any unfinished sentence; your saved trip is safe.</p> : null}
         {voice.error ? <p className="bu-note bu-note-danger">{voice.error}</p> : null}
         {turnError ? <p className="bu-note bu-note-danger">{turnError}</p> : null}
       </div>

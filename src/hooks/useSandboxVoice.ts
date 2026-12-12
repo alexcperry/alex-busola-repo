@@ -295,7 +295,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    let sendPcm:((data:ArrayBuffer)=>void)=()=>{};
    if(status.inputTransport==='livekit-noise'){
     const {openNoiseInput}=await import('@/lib/noise-input-client');
-    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onRecoveryState:state=>{if(run===epoch.current)setInputRecovering(state==='reconnecting');},onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
+    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onRecoveryState:state=>{if(run!==epoch.current)return;setInputRecovering(state==='reconnecting');if(state==='reconnecting'){clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;fragments.current='';fragmentTurn.current='';continuationGrace.current='';userSpeaking.current=false;interimSpeech.current=false;setInterim('');mark('input_recovery_started');}else mark('input_recovery_finished');},onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
     setNoiseProtection('isolated');
    }else{
    const token=await request('transcription-token',{});

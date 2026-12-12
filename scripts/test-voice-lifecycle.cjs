@@ -11,7 +11,7 @@ const React = require('react'), { act } = React, { createRoot } = require('react
 const ts = require('typescript');
 const root = path.resolve(__dirname, '..');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
-let latestRenderer,pcmNodes,startWait,sendFailureOnce;
+let latestRenderer,pcmNodes,startWait,sendFailureOnce,noiseOptions;
 let hook, worklet, socket, track, getMedia, fetcher, playCalls, denyPlay, stopWait, sessionStarts;
 class FakeRenderer {
  constructor(_token, video, audio) { latestRenderer=this;this.events={};this.videoElement = video; this.audioElement = audio; }
@@ -46,14 +46,14 @@ const source = fs.readFileSync(process.env.VOICE_LIFECYCLE_SOURCE || file, 'utf8
 const compiled = ts.transpileModule(source, { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } });
 const loaded = new Module(file); loaded.filename = file; loaded.paths = Module._nodeModulePaths(path.dirname(file));
 const native = Module.createRequire(file);
-loaded.require = name => name === 'simli-client' ? { SimliClient: FakeRenderer, LogLevel: { ERROR: 0 } } : native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
+loaded.require = name => name === '@/lib/noise-input-client' ? {openNoiseInput:async options=>{noiseOptions=options;return {close:async()=>{}}}} : name === 'simli-client' ? { SimliClient: FakeRenderer, LogLevel: { ERROR: 0 } } : native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
 loaded._compile(compiled.outputText, file);
 const useSandboxVoice = loaded.exports.useSandboxVoice;
 let turnHandler=async()=>({text:'Fixture answer'}),stopHandler=()=>{};
 function Harness() { hook = useSandboxVoice((...args)=>turnHandler(...args), () => 'Fixture greeting', ()=>stopHandler()); return React.createElement('div', { ref: hook.avatarRef }); }
 function setup() {
  turnHandler=async()=>({text:'Fixture answer'});stopHandler=()=>{};
- pcmNodes=[];latestRenderer=null;startWait=null;sendFailureOnce=false;
+ pcmNodes=[];latestRenderer=null;startWait=null;sendFailureOnce=false;noiseOptions=null;
  worklet = null; socket = null; playCalls = 0; denyPlay = false; stopWait = null; sessionStarts = 0;
  getMedia = async () => {
   const acquired = { readyState: 'live', enabled: true, label: 'Synthetic microphone', stops: 0, stop() { this.stops++; this.readyState = 'ended'; } };
@@ -364,4 +364,16 @@ test('uncertain renderer send is dropped and only later PCM uses browser without
   await act(async()=>{hook.submit('I enjoy museums.');await new Promise(r=>setTimeout(r,150));});
   assert.equal(tts,1);assert.equal(pcmNodes.length,1,'first uncertain packet must not be replayed');assert.equal(hook.avatarUnavailable,true);assert.equal(track.stops,0);assert.equal(sessionStarts,1);
  }finally{await close();}
+});
+
+test('microphone recovery discards uncommitted fragments instead of stitching them onto the next utterance',async()=>{
+ setup();const ordinary=fetcher;fetcher=(url,init)=>url==='/api/voice/status'?Promise.resolve({ok:true,status:200,text:async()=>JSON.stringify({configured:true,inputTransport:'livekit-noise'}),json:async()=>({configured:true,inputTransport:'livekit-noise'})}):ordinary(url,init);
+ const calls=[];turnHandler=async text=>{calls.push(text);return undefined};const close=await mount();let clock;
+ try{await act(async()=>hook.start());assert.ok(noiseOptions);clock=fakeSpeechGraceClock();
+  const result=text=>noiseOptions.onMessage({data:JSON.stringify({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:text,confidence:.99}]}})});
+  await act(async()=>result('An unfinished change before the connection break'));
+  await act(async()=>{noiseOptions.onRecoveryState('reconnecting');clock.tick(1500)});assert.equal(hook.inputRecovering,true);assert.deepEqual(calls,[]);
+  await act(async()=>{noiseOptions.onRecoveryState('ready');result('Keep my existing budget.');clock.tick(750)});assert.equal(hook.inputRecovering,false);assert.deepEqual(calls,['Keep my existing budget.']);
+  const late=noiseOptions.onRecoveryState;await act(async()=>hook.stop());await act(async()=>late('reconnecting'));assert.equal(hook.inputRecovering,false);
+ }finally{clock?.restore();await close();}
 });

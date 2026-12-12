@@ -2,7 +2,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const path=require('node:path'),root=path.resolve(__dirname,'..'),ts=require('typescript');
 const source=fs.readFileSync(root+'/src/lib/noise-input-client.ts','utf8'),code=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const wait=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {resolve,promise};};
-function load(fetcher,Room,diagnosticEvents,clock=Date,timers={setTimeout,clearTimeout}){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456',subtle:require('node:crypto').webcrypto.subtle},Date:clock,AbortSignal,TextDecoder,TextEncoder,Uint8Array,JSON,Error,setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
+function load(fetcher,Room,diagnosticEvents,clock=Date,timers={setTimeout,clearTimeout}){const exports={};vm.runInNewContext(code,{exports,require:name=>{assert.equal(name,'livekit-client');return {Room,RoomEvent:{DataReceived:'data',Reconnecting:'reconnecting',SignalReconnecting:'signalReconnecting',Disconnected:'disconnected',ParticipantDisconnected:'left'},ParticipantKind:{AGENT:4},Track:{Source:{Microphone:2}}};},fetch:fetcher,crypto:{randomUUID:()=> 'fixture-attempt-123456',subtle:require('node:crypto').webcrypto.subtle},Date:clock,AbortSignal,TextDecoder,TextEncoder,Uint8Array,JSON,Error,setTimeout:timers.setTimeout,clearTimeout:timers.clearTimeout,Promise,performance,window:diagnosticEvents?{CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>diagnosticEvents.push(event)}:undefined});return exports;}
 function fakeClock(start=Date.now()){
  let now=start,next=0;const jobs=new Map();
  class Clock extends Date{static now(){return now;}}
@@ -163,4 +163,15 @@ test('departure diagnostics contain salted fingerprints, finite kind and timesta
  assert.deepEqual(departures.map(event=>event.assigned).sort(),[false,true]);
  const expected=require('node:crypto').createHash('sha256').update('fixture-attempt-123456:private-unrelated-worker').digest('hex').slice(0,24);assert.equal(departures.find(event=>!event.assigned).identityHash,expected);
  assert.doesNotMatch(JSON.stringify(diagnostics),/private-unrelated-worker|agent-fixture|fixture-token|fixture-nonce|fixture-session|fixture-room/);
+});
+
+test('transport reconnect clears pending speech and resumes only on verified input, without another lease',async()=>{
+ let room,posts=0;const states=[],messages=[];
+ class FakeRoom{constructor(){room=this;this.handlers={};this.localParticipant={publishTrack:async()=>queueMicrotask(()=>this.handlers.data(new TextEncoder().encode(JSON.stringify({type:'Ready',nonce:grant.nonce,sequence:1})),{identity:'agent',kind:4},undefined,'busola-noise-v1'))};}on(e,f){this.handlers[e]=f;}async connect(){}async disconnect(){}}
+ const api=load(async(_u,i)=>{if(i.method==='POST'){posts++;return Response.json(grant);}return Response.json({closed:true});},FakeRoom);
+ const connection=await api.openNoiseInput({track:{},signal:new AbortController().signal,onMessage:e=>messages.push(e),onFailure(){assert.fail('unexpected failure');},onRecoveryState:s=>states.push(s)});
+ room.handlers.signalReconnecting();room.handlers.reconnecting();room.handlers.reconnecting();assert.deepEqual(states,['reconnecting']);
+ const send=(identity,sequence)=>room.handlers.data(new TextEncoder().encode(JSON.stringify({type:'UtteranceEnd',nonce:grant.nonce,sequence})),{identity,kind:4},undefined,'busola-noise-v1');
+ send('foreign',2);assert.deepEqual(states,['reconnecting']);send('agent',2);assert.deepEqual(states,['reconnecting','ready']);assert.equal(messages.length,1);assert.equal(posts,1);
+ await connection.close();room.handlers.reconnecting();assert.deepEqual(states,['reconnecting','ready']);
 });

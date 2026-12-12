@@ -54,7 +54,7 @@ export async function openNoiseInput({track,signal,onMessage,onFailure,onRecover
    return [0,500,1500,3000][retryCount]??null;
   }}});
   const guard=new NoiseEventGuard(grant.nonce);
-  let failed=false;
+  let failed=false,transportRecovering=false;
   let readyResolve:()=>void=()=>{},readyReject:(error:Error)=>void=()=>{};
   const ready=new Promise<void>((resolve,reject)=>{readyResolve=resolve;readyReject=reject;});
   void ready.catch(()=>{});
@@ -75,13 +75,17 @@ export async function openNoiseInput({track,signal,onMessage,onFailure,onRecover
     if(event.type==='Error'){fail('Noise isolation stopped. Stop and reconnect.','worker_error',event.code==='speech_input_unavailable'||event.code==='voice_isolation_unavailable'?event.code:'unknown');return;}
     if(departureDeadline!==undefined){
      if(Date.now()>=departureDeadline){fail('The noise-isolation worker disconnected.','worker_disconnected');return;}
-     clearDeparture();recoveryState('ready');
+     clearDeparture();transportRecovering=false;recoveryState('ready');
      if(closing||signal.aborted)return;
     }
+    if(transportRecovering){transportRecovering=false;recoveryState('ready');if(closing||signal.aborted)return;}
     if(event.type==='Ready'){readyResolve();return;}
     onMessage({data:JSON.stringify(event)});
    }catch{fail('Noise input could not be verified.','event_sequence_or_shape');}
   });
+  const reconnecting=()=>{if(closing||signal.aborted||transportRecovering)return;transportRecovering=true;recoveryState('reconnecting');};
+  room.on(RoomEvent.Reconnecting,reconnecting);
+  room.on(RoomEvent.SignalReconnecting,reconnecting);
   room.on(RoomEvent.Disconnected,(value)=>{if(!closing)fail('Noise input disconnected.','room_disconnected',undefined,finiteDisconnectReason(value));});
   room.on(RoomEvent.ParticipantDisconnected,(participant:RemoteParticipant)=>{
    if(closing||signal.aborted)return;
