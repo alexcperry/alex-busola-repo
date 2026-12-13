@@ -162,3 +162,16 @@ test('retained budget completion updates the itinerary without repeating foregro
   await act(async()=>{research.emit('result',{status:200,body:result});research.close();await Promise.resolve()});assert.equal(details.brief.budget,5250);assert.equal(conversation.messages.length,before);assert.equal(conversation.messages.at(-1).content,foreground);assert.equal(voice.announcement,null);
  }finally{await close()}
 });
+
+
+test('long search wakes adviser after silence without requiring another specialist event',async()=>{
+ const realInterval=globalThis.setInterval,realNow=Date.now;let wake;globalThis.setInterval=(fn)=>{wake=fn;return 0};
+ const {research,requests}=setup(),close=await mount();try{
+  await typed('Plan');await emit(research,'team',update(1));assert.equal(requests.filter(r=>r.url==='/api/advisor').length,1);assert.equal(typeof wake,'function');
+  await act(async()=>wake());assert.equal(requests.filter(r=>r.url==='/api/advisor').length,1,'no immediate same-event retry');
+  const now=realNow();Date.now=()=>now+13000;await act(async()=>wake());assert.equal(requests.filter(r=>r.url==='/api/advisor').length,2,'a long source search cannot strand the adviser');
+  await act(async()=>wake());assert.equal(requests.filter(r=>r.url==='/api/advisor').length,2,'cooldown survives rerender');
+  Date.now=()=>now+26000;await act(async()=>wake());assert.equal(requests.filter(r=>r.url==='/api/advisor').length,3);
+  Date.now=()=>now+39000;await act(async()=>wake());assert.equal(requests.filter(r=>r.url==='/api/advisor').length,3,'bounded if the AI has no useful conversation');
+ }finally{await close();Date.now=realNow;globalThis.setInterval=realInterval}
+});

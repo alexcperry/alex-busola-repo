@@ -572,7 +572,13 @@ export default function Page() {
   useEffect(()=>{if(travelTeam&&plannerView?.brief&&travelTeamScope(travelTeam.brief)!==travelTeamScope(plannerView.brief))setTravelTeam(null);},[travelTeam,plannerView?.brief]);
 
   // Meaningful delegation, traveler answers and findings may invite a bounded consultation.
-  // No timer creates chatter and no synthetic traveler message is submitted.
+  // A paced wake gives the AI a new opportunity during long searches; never scripted chatter.
+  useEffect(()=>{
+    if(!travelTeam||!['researching','coordinating'].includes(travelTeam.stage))return;
+    const timer=setInterval(()=>setAdvisorTick(tick=>tick+1),1000);
+    return()=>clearInterval(timer);
+  },[travelTeam?.jobId,travelTeam?.stage]);
+  // No synthetic traveler message is submitted.
   useEffect(()=>{
     if(chatLoading||!voiceEngagementReady||voiceInterim?.trim()||input.trim()||!travelTeam||!['researching','coordinating'].includes(travelTeam.stage)){
       cancelAdvisor();return;
@@ -586,7 +592,7 @@ export default function Page() {
     const event=advisorEngagementEvent(travelTeam,acceptedConversation.current.messages,ledger);
     if(!token||advisorRequest.current||!event)return;
     const owned={controller:new AbortController(),scope,jobId:travelTeam.jobId};
-    advisorAttempts.current.set(owned.jobId,{...ledger,events:[...ledger.events,event.key]});advisorRequest.current=owned;
+    advisorAttempts.current.set(owned.jobId,{...ledger,events:[...ledger.events,event.key].slice(-12),lastAttemptAt:Date.now(),...(event.reason==='research_continues'?{idleAttempts:{turn:acceptedConversation.current.messages.filter(message=>message.role==='user').length,count:(ledger.idleAttempts?.turn===acceptedConversation.current.messages.filter(message=>message.role==='user').length?ledger.idleAttempts.count:0)+1}}:{})});advisorRequest.current=owned;
     void call<{status:'waiting'|'superseded'|'published';basisToken?:string;conversationToken?:string;reply?:string;requestId?:string}>('/api/advisor',{
       method:'POST',signal:owned.controller.signal,body:JSON.stringify({conversationToken:token,jobId:owned.jobId,...(scope?{tripId:scope}:{})}),
     }).then(data=>{

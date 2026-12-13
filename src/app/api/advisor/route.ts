@@ -29,7 +29,7 @@ export async function POST(request:Request){
   const ledgerKey=`advisor-engagement:${team.jobId}`,ledger=store.getConversation<AdvisorLedger>(ledgerKey)??{events:[],published:0};
   const event=advisorEngagementEvent(team,snapshot.messages,ledger);if(!event)return json({status:'waiting'});
   // Reserve this exact event synchronously, before any inference awaits.
-  store.saveConversation(ledgerKey,{...ledger,events:[...ledger.events,event.key].slice(-12),pendingEvent:{key:event.key,at:Date.now()}});
+  store.saveConversation(ledgerKey,{...ledger,events:[...ledger.events,event.key].slice(-12),lastAttemptAt:Date.now(),...(event.reason==='research_continues'?{idleAttempts:{turn:snapshot.messages.filter(message=>message.role==='user').length,count:(ledger.idleAttempts?.turn===snapshot.messages.filter(message=>message.role==='user').length?ledger.idleAttempts.count:0)+1}}:{}),pendingEvent:{key:event.key,at:Date.now()}});
   const started=performance.now(),requestId=crypto.randomUUID();
   const generation=context.captureGeneration();
   try{

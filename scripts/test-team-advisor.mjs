@@ -94,7 +94,7 @@ test('a concurrent request for one event cannot start a second adviser inference
 test('meaningful engagement policy is bounded, honors completion and resumes only on explicit conversational permission',()=>{
  const t=team(),messages=[{role:'user',content:'Plan our trip'},{role:'assistant',content:'The team is working.'}],first=engagement.advisorEngagementEvent(t,messages);assert.ok(first);
  assert.equal(engagement.advisorEngagementEvent(t,messages,{events:[first.key],published:0}),null);assert.equal(engagement.advisorEngagementEvent({...t,stage:'complete'},messages),null);assert.ok(engagement.advisorEngagementEvent({...t,stage:'coordinating'},messages));
- assert.equal(engagement.advisorEngagementEvent(t,messages,{events:[],published:3}),null);assert.equal(engagement.advisorEngagementEvent(t,messages,{events:Array(6).fill('older'),published:0}),null);
+ assert.ok(engagement.advisorEngagementEvent(t,messages,{events:[],published:3}),'a new traveler turn remains eligible after three adviser turns');assert.ok(engagement.advisorEngagementEvent(t,messages,{events:Array(6).fill('older'),published:0}));
  const quiet=[...messages,{role:'user',content:'No more questions please.'},{role:'assistant',content:'Of course.'},{role:'user',content:'Thanks'},{role:'assistant',content:'You are welcome.'}];assert.equal(engagement.advisorEngagementEvent(t,quiet),null);assert.ok(engagement.advisorEngagementEvent(t,[...quiet,{role:'user',content:'You can ask me more questions.'},{role:'assistant',content:'Gladly.'}]));
 });
 
@@ -121,4 +121,21 @@ test('proactive adviser keeps a short conversational turn rather than a long spo
  assert.match(await composer()(input),/local markets/);assert.ok(options.maxTokens<=200);
  input.runModel=async()=>({provider:'test',content:JSON.stringify({action:'say',text:'I understand your travel preferences and am thinking about what would suit you. '.repeat(4),offerIds:[]})});
  await assert.rejects(()=>composer()(input),/Invalid advisor check-in/);
+});
+
+
+test('long research offers paced consultation without findings, but waits for an unanswered question',()=>{
+ const t=team(),messages=[{role:'user',content:'Plan our trip'},{role:'assistant',content:'I will keep those interests in mind.'}],event=engagement.advisorEngagementEvent(t,messages);
+ const ledger={events:[event.key],published:4,lastAttemptAt:Date.now()-13000};
+ assert.equal(engagement.advisorEngagementEvent(t,messages,{...ledger,lastAttemptAt:Date.now()}),null);
+ assert.equal(engagement.advisorEngagementEvent(t,messages,ledger).reason,'research_continues');
+ assert.equal(engagement.advisorEngagementEvent(t,[...messages,{role:'assistant',content:'What pace feels right?'}],ledger),null);
+ assert.equal(engagement.advisorEngagementEvent(t,messages,{...ledger,idleAttempts:{turn:1,count:2}}),null,'no unbounded idle chatter or paid polling');
+ assert.ok(engagement.advisorEngagementEvent(t,[...messages,{role:'user',content:'We prefer slow mornings.'},{role:'assistant',content:'I will plan around that.'}],{...ledger,idleAttempts:{turn:1,count:2}}),'new answer renews consultation');
+});
+test('failed adviser inference can recover on a paced continuity opportunity without new findings',async()=>{
+ const f=fixture();f.setCompose(async()=>{throw Error('temporary upstream failure')});await f.POST(f.request());
+ const key='advisor-engagement:job',ledger=f.rows.get(key);assert.equal(ledger.published,0);assert.equal(ledger.pendingEvent,undefined);
+ f.rows.set(key,{...ledger,lastAttemptAt:Date.now()-13000});f.setCompose(async()=> 'What would make this trip special?');
+ assert.equal((await(await f.POST(f.request())).json()).status,'published');assert.equal(f.composeCalls.length,2);
 });
