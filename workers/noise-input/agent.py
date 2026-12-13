@@ -13,6 +13,7 @@ from pathlib import Path
 from livekit import agents, rtc
 from livekit.agents import AgentServer, cli, stt
 from livekit.plugins import deepgram, krisp
+from livekit.plugins.deepgram import stt as deepgram_stt
 
 AGENT_NAME = os.environ.get('SANDBOX_NOISE_AGENT', 'busola-noise-input-v1')
 if AGENT_NAME not in ('busola-noise-input-v1', 'busola-noise-input-v025-staging'):
@@ -37,6 +38,81 @@ def true_utterance_boundary(event):
     return (getattr(alternative, 'text', None) == '' and
             isinstance(end, (int, float)) and not isinstance(end, bool) and
             0 < end < float('inf'))
+
+
+def finite_word_time(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and 0 <= value < float('inf'))
+
+
+class BusolaSpeechStream(deepgram_stt.SpeechStream):
+    """Worker-local adapter for pinned Deepgram 1.8.11 soft-endpoint loss.
+
+    Forward only the actual provider UtteranceEnd, correlated to the latest
+    final and current RTC generation. Never synthesize a silence deadline.
+    """
+    def __init__(self, *, boundary_context, **kwargs):
+        self._boundary_context = boundary_context
+        self._boundary_final = None
+        self._boundary_sent = None
+        super().__init__(**kwargs)
+
+    def _process_stream_event(self, data):
+        generation, floor, available = self._boundary_context()
+        kind = data.get('type')
+        if kind == 'UtteranceEnd':
+            raw_end = data.get('last_word_end')
+            end = self.start_time_offset + raw_end if finite_word_time(raw_end) else None
+            pending = self._boundary_final
+            accepted = not (not available or pending is None or pending[0] != generation
+                    or end is None or end <= 0 or (floor is not None and end <= floor)
+                    or abs(end - pending[1]) > 1e-6 or self._boundary_sent == pending)
+            safe_diagnostic({'event': 'busola_noise_provider_utterance_end',
+                             'timestamp': int(time.time()*1000),
+                             'generation': generation, 'accepted': accepted})
+            if not accepted:
+                return
+            self._boundary_sent = pending
+            self._boundary_final = None
+            was_speaking = self._speaking
+            self._speaking = False
+            self._event_ch.send_nowait(stt.SpeechEvent(
+                type=stt.SpeechEventType.END_OF_SPEECH,
+                alternatives=[stt.SpeechData(language=self._opts.language, text='', end_time=end)]))
+            if was_speaking:
+                self._on_end_of_speech()
+            return
+        if kind == 'SpeechStarted':
+            self._boundary_final = None
+        elif kind == 'Results':
+            alternatives = data.get('channel', {}).get('alternatives', [])
+            alternative = alternatives[0] if alternatives else {}
+            if alternative.get('transcript'):
+                # New unfinished speech fences an older final's boundary.
+                self._boundary_final = None
+                words = alternative.get('words', [])
+                start = words[0].get('start') if words else None
+                end = words[-1].get('end') if words else None
+                if (data.get('is_final') and available and finite_word_time(start)
+                        and finite_word_time(end) and end > start
+                        and (floor is None or self.start_time_offset + start + 1e-6 >= floor)):
+                    self._boundary_final = (generation, self.start_time_offset + end)
+        super()._process_stream_event(data)
+
+
+class BusolaSTT(deepgram.STT):
+    """Pinned 1.8.11 stream factory; only this worker uses the adapter."""
+    def __init__(self, *, boundary_context, **kwargs):
+        self._boundary_context = boundary_context
+        super().__init__(**kwargs)
+
+    def stream(self, *, conn_options):
+        stream = BusolaSpeechStream(
+            boundary_context=self._boundary_context, stt=self, conn_options=conn_options,
+            opts=self._sanitize_options(), api_key=self._api_key,
+            http_session=self._ensure_session(), base_url=self._opts.endpoint_url)
+        self._streams.add(stream)
+        return stream
 
 
 def load_config():
@@ -324,7 +400,7 @@ async def entrypoint(ctx: agents.JobContext):
             return
         if speech is None:
             # One provider connection for this job, also across RTC hard rejoins.
-            recognizer = deepgram.STT(model='nova-3', language='en-US', sample_rate=16000,
+            recognizer = BusolaSTT(boundary_context=lambda: (generation, recognition_floor, input_available.is_set()), model='nova-3', language='en-US', sample_rate=16000,
                                      smart_format=True, endpointing_ms=350, utterance_end_ms=1000,
                                      vad_events=True, interim_results=True)
             speech = recognizer.stream(conn_options=agents.APIConnectOptions(max_retry=0))

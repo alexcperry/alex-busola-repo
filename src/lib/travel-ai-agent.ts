@@ -290,7 +290,10 @@ export async function decideTravelTurn(input:{requestId?:string;compactInitial?:
  const framed=input.incrementalDecision===true&&input.backgroundResearch===true;
  const contextHasFacts=(value:unknown):boolean=>Array.isArray(value)?value.some(contextHasFacts):object(value)?Object.values(value).some(contextHasFacts):typeof value==='string'?value.trim().length>0:typeof value==='number'?value!==0:value===true;
  const compactInitial=input.compactInitial===true&&framed&&users.length===1&&input.savedState==null&&assistantReplies.length===0&&!input.validationFeedback&&!contextHasFacts(input.acceptedPreferences)&&!contextHasFacts(input.advisoryContext);
- const consultationFirst=framed&&input.consultationFirst===true&&!!input.onConsultation;
+ // A known-budget money request cannot publish a provisional consultation.
+ // Do not ask the model to generate that unusable prefix before its validated decision.
+ const moneyRequest=typeof prior.budget==='number'&&/[€$£]|\b(?:budget|euros?|dollars?|pounds?|EUR|USD|GBP)\b/i.test(users.at(-1)!.content);
+ const consultationFirst=framed&&input.consultationFirst===true&&!!input.onConsultation&&!moneyRequest;
  const decisionSchema=travelDecisionSchema(plan?.lines.flatMap(l=>l.offer?[l.offer.id]:[])??[],users.map(message=>message.content),input.backgroundResearch===true,compactInitial);
  const profileSchema={type:'array',maxItems:8,items:{type:'object',additionalProperties:false,required:['quote','evidence','category','attribute','value','subject','scope'],properties:{quote:{type:'string',maxLength:500},category:{type:'string',enum:['identity','interest','hobby','bucket_list','travel_style','pace','food','accessibility','loyalty','communication','feedback','other']},attribute:{type:'string',maxLength:100},value:{type:'string',maxLength:500},subject:{type:'string',enum:['traveler','companion','unspecified']},personName:{type:['string','null'],maxLength:100},relationship:{type:['string','null'],maxLength:100},scope:{type:'string',enum:['lasting','trip']},evidence:{type:'integer',minimum:0,maximum:users.length-1}}}};
  if(input.backgroundResearch&&!framed)(decisionSchema.properties as Record<string,unknown>).profileFacts=profileSchema;
@@ -720,7 +723,6 @@ export async function decideTravelTurn(input:{requestId?:string;compactInitial?:
      const rawActionEdit=/\b(?:move|change|update|revise|adjust|amend|add|remove|drop|replace|switch|set|cut|reduce|lower|increase|raise|cancel|book|reserve)\b[^.!?]{0,100}\b(?:dates?|days?|nights?|travell?ers?|adults?|children|kids?|people|persons?|guests?|rooms?|budget|total|cap|flight|hotel|transfer|tour|activity|activities|itinerary|booking|reservation)\b/iu.test(users.at(-1)!.content);
      const rawNumbersOrDates=/[0-9]|\b(?:dates?|today|tomorrow|tonight|yesterday|zero|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december)\b/iu.test(users.at(-1)!.content);
      const statementShape=questions===0&&!completedStatement&&!rawActionEdit&&!rawNumbersOrDates&&reply.split(/\s+/).length>=5&&reply.split(/\s+/).length<=25&&groundedWords.size>=2;
-     const moneyRequest=typeof prior.budget==='number'&&/[€$£]|\b(?:budget|euros?|dollars?|pounds?|EUR|USD|GBP)\b/i.test(users.at(-1)!.content);
      const quiet=/\b(?:stop|pause|be quiet|no (?:more )?questions|thanks|thank you)\b/i.test(users.at(-1)!.content)||/[?？]$/.test(users.at(-1)!.content.trim());
      if(frame.mode==='consult'&&reply.length>=12&&reply.length<=240&&(questionShape||statementShape)&&!unsafe.test(reply)&&!accommodationRoom&&!assertedCount&&!unexplainedNumber&&!namedAssumption&&!quiet&&!moneyRequest){
       checkMoney(reply);checkCalendar(reply,prior,now.toISOString().slice(0,10));

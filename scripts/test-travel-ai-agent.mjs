@@ -1184,7 +1184,7 @@ test('one model stream emits a useful consultation before extraction and still v
 });
 test('unsafe or quiet consultation falls back to the normal decision without another model call',async()=>{
  for(const [question,message]of [['Your budget is saved; what pace do you prefer?','Plan a break'],['Would you prefer a relaxed pace?','Thanks, no more questions.'],['Would Monday suit your schedule?','Plan a break'],['Would your two children enjoy a relaxed afternoon?','Plan a break'],['Would you like visiting Paris?','Plan a break'],['Would you prefer a relaxed pace?','What was my saved budget?']]){
-  let delivered=0,calls=0;const core={action:'answer',reply:'I understand.'},consultation={mode:'consult',reply:question};const out=await decideTravelTurn({messages:[msg(message)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation,decision:core});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,0);assert.equal(calls,1);assert.equal(out.reply,core.reply);
+  let delivered=0,calls=0;const core={action:'answer',reply:'I understand.'},consultation={mode:'consult',reply:question};const out=await decideTravelTurn({messages:[msg(message)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({...o.jsonSchema.properties.consultation?{consultation}:{},decision:core});await o.onContentSnapshot({content,provider:'offline',model:'fixture'});return {content,provider:'offline'};}});assert.equal(delivered,0);assert.equal(calls,1);assert.equal(out.reply,core.reply);
  }
 });
 
@@ -1324,7 +1324,7 @@ test('early consultation permits a specific grounded preference statement withou
  ['Thanks, please be quiet.','Architecture sketching sounds like a lovely way to explore.',false],
  ['I enjoy architecture sketching.','Your architecture sketching tour is booked.',false],
  ]){
- let delivered=0,calls=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);assert.equal(calls,1);
+ let delivered=0,calls=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{calls++;const content=JSON.stringify({...o.jsonSchema.properties.consultation?{consultation}:{},decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);assert.equal(calls,1);
  }
 });
 test('early statements cannot disguise completed profile actions or raw date-party edits; unicode questions count once',async()=>{
@@ -1337,7 +1337,7 @@ test('early statements cannot disguise completed profile actions or raw date-par
  ['I enjoy sketching and galleries.','Would you prefer sketching? Or galleries？',false],
  ['What is my current budget？','Would you prefer sketching or galleries？',false],
  ]){
- let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);
+ let delivered=0;const consultation={mode:'consult',reply},decision={action:'answer',reply:'I understand.'};await decideTravelTurn({messages:[msg(request)],savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(_m,_s,o)=>{const content=JSON.stringify({...o.jsonSchema.properties.consultation?{consultation}:{},decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});assert.equal(delivered,expected?1:0,reply);
  }
 });
 test('redundant continue during running research is a no-op that preserves a new preference',async()=>{
@@ -1432,8 +1432,8 @@ test('first-trip budget intake can ask a safe preference question while an exist
  const consultation={mode:'consult',reply:'Would you prefer relaxed mornings or fuller sightseeing days?'};
  for(const existing of [false,true]){
  let delivered=0,prompt;const decision=existing?{action:'search',reply:'I’ll research the requested trip.',briefPatch:{}}:{action:'search',reply:'I’ll research the requested trip.',briefPatch:{origin:{value:'London',evidence:0},destination:{value:'Lisbon',evidence:0},startDate:{value:'2027-05-11',evidence:0},endDate:{value:'2027-05-15',evidence:0},adults:{value:2,evidence:0},rooms:{value:1,evidence:0},budget:{value:5500,evidence:0},currency:{value:'EUR',evidence:0},categories:{value:['flight','stay','transfer','activity'],evidence:0}}};
- await decideTravelTurn({messages:[msg(request)],...(existing?{savedState:{brief}}:{}),backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(m,_s,o)=>{prompt=m[0].content;const content=JSON.stringify({consultation,decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});
- assert.equal(delivered,existing?0:1);assert.match(prompt,/first-trip stated budget is intake/);assert.match(prompt,/missing or contradictory trip essentials/);
+ await decideTravelTurn({messages:[msg(request)],...(existing?{savedState:{brief}}:{}),backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(m,_s,o)=>{prompt=m[0].content;const content=JSON.stringify({...o.jsonSchema.properties.consultation?{consultation}:{},decision});await o.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};}});
+ assert.equal(delivered,existing?0:1);if(existing)assert.doesNotMatch(prompt,/first-trip stated budget is intake/);else {assert.match(prompt,/first-trip stated budget is intake/);assert.match(prompt,/missing or contradictory trip essentials/);}
  }
 });
 test('provider wait for missing or contradictory essentials never emits provisional conversation',async()=>{
@@ -1647,3 +1647,18 @@ test('Stop while a consultation callback is pending prevents core acceptance and
  }}));
  await callbackStarted.promise;fullGate.resolve();await Promise.resolve();await Promise.resolve();controller.abort();await assert.rejects(waiting);publicationGate.resolve();await Promise.resolve();assert.equal(published,0);assert.equal(signals.length,2);assert.ok(signals.every(signal=>signal.aborted));
 }));
+
+
+test('known-budget money requests omit unusable consultation generation but retain evidenced AI budget reasoning',async()=>{
+ const native=process.env.BUSOLA_INDEPENDENT_CONSULTATION;process.env.BUSOLA_INDEPENDENT_CONSULTATION='1';
+ try{for(const request of ['Cut the budget by EUR 250.','Reduce the total by $250.','Cut our budget by 250 euros.']){
+  let calls=0,delivered=0;const core={action:'revise',reply:'I’ll use {{budget}} and retain your preferences.',budgetChange:{kind:'reduce_by',amount:250,currency:request.includes('$')?'USD':'EUR',evidence:0}};
+  const savedState={brief:{...brief,budget:5500,currency:request.includes('$')?'USD':'EUR'}};
+  const result=await decideTravelTurn({messages:[msg(request)],savedState,backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async()=>{delivered++;return true;},signal:signal(),runModel:async(messages,_signal,options)=>{
+   calls++;assert.equal(options.jsonSchema.properties.consultation,undefined);assert.equal(options.jsonSchema.required[0],'decision');assert.doesNotMatch(messages[0].content,/FIRST field consultation/);assert.match(messages[0].content,/budgetChange/);
+   await options.onContentSnapshot({content:'{\"decision\":'+JSON.stringify(core).slice(0,-1),provider:'offline'});assert.equal(savedState.brief.budget,5500);assert.equal(delivered,0);
+   const content=JSON.stringify({decision:core,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};
+  }});
+  assert.equal(calls,1);assert.equal(delivered,0);assert.equal(result.brief.budget,5250);assert.equal(result.action,'revise');assert.equal(result.brief.destination,brief.destination);assert.equal(savedState.brief.budget,5500);
+ }}finally{if(native===undefined)delete process.env.BUSOLA_INDEPENDENT_CONSULTATION;else process.env.BUSOLA_INDEPENDENT_CONSULTATION=native;}
+});

@@ -166,7 +166,7 @@ class WorkerHarness:
         events = SimpleNamespace(START_OF_SPEECH='start', INTERIM_TRANSCRIPT='interim',
                                  FINAL_TRANSCRIPT='final', END_OF_SPEECH='end')
         ns = {'asyncio': asyncio, 'hashlib': hashlib, 'json': json, 'time': time,
-              'rtc': rtc, 'agents': agents, 'deepgram': SimpleNamespace(STT=STT),
+              'rtc': rtc, 'agents': agents, 'deepgram': SimpleNamespace(STT=STT), 'BusolaSTT': STT,
               'krisp': SimpleNamespace(voice_isolation=Filter), 'stt': SimpleNamespace(SpeechEventType=events),
               'server': SimpleNamespace(rtc_session=lambda **kwargs: lambda fn: fn),
               'AGENT_NAME': 'busola-noise-input-v025-staging', 'TOPIC': 'busola-noise-v1',
