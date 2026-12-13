@@ -502,6 +502,57 @@ export function verifyPlannerBatchExtraction(x:PlannerBatchInput,raw:string,read
 /** Fast path for explicit public product/unit statements. AI still handles ambiguous
  * prose and chooses the itinerary; this never turns a starting property price
  * into a nightly room quote or a city ticket into an airport fare. */
+/** Compile an explicit own public-transit ticket card, not a direction inferred
+ * from another slot. Boarding/purchase at both the city hub and airport must be
+ * stated in this same card; a group pass or change limit cannot become a fare. */
+export function verifyPublishedSingleJourneyTickets(input:TripSourceInput,page:PublicPage,signal:AbortSignal):TripSourceOption[]{
+ if(signal.aborted||!['airport-arrival','airport-departure'].includes(input.slot?.mode??''))return [];
+ const html=page.html.slice(0,500000),heads=[...html.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1\s*>/gi)],cards:{heading:string;text:string}[]=[];
+ for(const [index,heading]of heads.entries()){
+  const title=compact(decode(heading[2].replace(/<[^>]+>/g,' ')));
+  if(!/\bairport\b/i.test(title)||!/\b(?:ticket|fare)\b/i.test(title)||title.length>150)continue;
+  const end=heads.slice(index+1).find(next=>Number(next[1])<=Number(heading[1]))?.index??html.length;if(end-heading.index!>6000)continue;
+  const block=html.slice(heading.index!,end);
+  cards.push({heading:title,text:compact(decode(block.replace(/<[^>]+>/g,' ')))});
+ }
+ const markdown=page.markdown.slice(0,500000),mdHeads=[...markdown.matchAll(/^#{1,6}[ \t]+([^\n]+)$/gm)];
+ for(const [index,heading]of mdHeads.entries()){
+  const title=compact(decode(heading[1]));if(!/\bairport\b/i.test(title)||!/\b(?:ticket|fare)\b/i.test(title)||title.length>150)continue;
+  const level=heading[0].match(/^#+/)![0].length,end=mdHeads.slice(index+1).find(next=>next[0].match(/^#+/)![0].length<=level)?.index??markdown.length;if(end-heading.index!>6000)continue;
+  const text=compact(decode(markdown.slice(heading.index!,end).replace(/[*_`#]/g,'')));
+  if(!cards.some(card=>card.heading===title&&card.text===text))cards.push({heading:title,text});
+ }
+ const proven:TripSourceOption[]=[];
+ for(const card of cards){
+  if(/\b(?:per vehicle|per car|per taxi|per group|family ticket|group ticket|pack of|bundle of|private|charter|not valid|not included|excludes? (?:the )?airport|(?:does|do) not (?:cover|include) (?:the )?airport)\b/i.test(card.text))continue;
+  if(/\b(?:child|children|youth|student|senior)(?:[- ]only)?\b/i.test(card.heading)||/\b(?:[2-9]\d*|ten|twenty|multiple|multi)[- ]?(?:trips?|journeys?|rides?|tickets?)\b/i.test(card.text))continue;
+  // Inspect all of this own tariff card before quoting a small proof span.
+  // Child-free side notes do not turn an adult fare into a child-only tariff.
+  const restrictedEligibility=/\b(?:child(?:ren)?|youth|students?|seniors?)[- ]only(?=\s*(?:[.!?;]|(?:tickets?|fares?|passes?|tariffs?)\b))|\b(?:only|exclusively)\s+(?:for\s+)?(?:child(?:ren)?|youth|students?|seniors?)\b|\b(?:valid|available|reserved)\s+(?:only|exclusively)\s+for\s+(?:child(?:ren)?|youth|students?|seniors?)\b/i;
+  const airportForbidden=/\b(?:cannot|can['’]t|can not|must not|not|never)\s+(?:be\s+)?(?:used|valid|available|accepted)\s+(?:for|on|at|to|in)\s+(?:the\s+)?airport\b/i;
+  if(restrictedEligibility.test(card.text)||airportForbidden.test(card.text))continue;
+  const unit=card.text.match(/\bValid for (?:one|1) (?:trip|journey|ride)\b[^.!?]{0,180}\b(?:bus|train|tram|metro|shuttle|coach)\b[^.!?]{0,80}[.!?]/i);if(!unit)continue;
+  const after=card.text.slice(unit.index!+unit[0].length).trim(),dollarCurrency=selectedPriceCurrency(page)?.code,price=sourcePriceTokens(after.slice(0,90),dollarCurrency)[0];
+  if(!price||(price.index??Infinity)>4)continue;
+  let priceQuote='';
+  for(let end=1;end<=Math.min(after.length,90);end++){
+   if(/[\p{L}\p{N}.,]/u.test(after[end]??''))continue;
+   const prefix=after.slice(0,end),pair=sourcePriceTokens(prefix,dollarCurrency);if(pair.length===1&&pair[0].amount===price.amount&&pair[0].currency===price.currency){priceQuote=prefix.trim();break;}
+  }
+  if(!priceQuote)continue;
+  const priceScope=after.slice(0,Math.min(after.search(/[!?;]|\.(?!\d)/)>=0?after.search(/[!?;]|\.(?!\d)/):after.length,220));
+  const collectivePrice=/\b(?:for|covers?|includes?)\s+(?:the\s+)?(?:two|three|four|five|six|seven|eight|nine|ten|both|all|[2-9]\d*)\s+(?:passengers?|people|persons?|adults?|travell?ers?|riders?|seats?)\b/i;
+  const selectedChildPrice=/\b(?:for|per)\s+(?:a\s+)?(?:child(?:ren)?|youth|students?|seniors?)\b|\b(?:child(?:ren)?|youth|students?|seniors?)\s+(?:fare|ticket|rate)\b/i;
+  if(collectivePrice.test(priceScope)||selectedChildPrice.test(priceScope))continue;
+  const coverage=card.text.match(/\b(?:It can be purchased|Tickets? (?:can be|are) (?:purchased|bought)|You can buy tickets?)\b[^.!?]{0,400}[.!?]/i)?.[0];
+  if(!coverage||!/\bairport terminals?\b/i.test(coverage)||!/\b(?:city centre|city center|downtown|interchange|central station)\b/i.test(coverage)||!/\band\b/i.test(coverage))continue;
+  const location=compact(decode(page.title));if(location.length>450)continue;
+  const row={pageRef:'p0',kind:'transfer',productTitle:card.heading,productUrl:page.url,priceRole:'base_product',relevance:'requested_component',amount:price.amount,currency:price.currency,amountText:String(price.amount),currencyText:price.currency,productQuote:card.heading,priceQuote,unitQuote:unit[0],applicabilityQuote:coverage,locationQuote:location,basis:'transfer_oneway_per_person',direction:'not_applicable',cabin:'unknown',fromPrice:false,facts:[],fare:null,appliesToParty:'general_adult',scope:{startDate:null,endDate:null,adults:null,children:null,rooms:null},assumptions:[]};
+  proven.push(...verifyPlannerBatchExtraction({input,pages:[{page,kinds:['transfer'],evidenceText:location+'\n[OMITTED SOURCE TEXT]\n'+card.text}],signal},JSON.stringify({offers:[row]}),{provider:'literal-source'}));
+ }
+ return [...new Map(proven.map(row=>[row.title+'|'+row.unitPrice+'|'+row.currency,row])).values()];
+}
+
 export function verifyLiteralPlannerOptions(input:TripSourceInput,page:PublicPage,options:TripSourceOption[],signal:AbortSignal):TripSourceOption[]{
  const proven:TripSourceOption[]=[];
  for(const option of options){

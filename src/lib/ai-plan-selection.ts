@@ -326,10 +326,38 @@ export function aiOfferCatalog(brief:PlannerBrief,offers:readonly PlannerOffer[]
 
 /** An explicit AI decision can retain its existing plan for a budget-only edit.
  * Tools revalidate every selection and recompute totals; they never choose products. */
+/** A newly worded protected request may reuse a product already selected and explicitly kept.
+ * This proves existing coverage, not that two traveler phrases are aliases. */
+export function retainedProtectedLabelCorrection(previousBrief:PlannerBrief,brief:PlannerBrief,prior:TripPlan|null,keepOfferIds:readonly string[]):boolean {
+ if(!prior?.complete||previousBrief.budget===brief.budget)return false;
+ if(JSON.stringify({...previousBrief,budget:null,pinnedInterests:null})!==JSON.stringify({...brief,budget:null,pinnedInterests:null}))return false;
+ const before=previousBrief.pinnedInterests??[],after=brief.pinnedInterests??[];
+ if(!before.length||before.length!==after.length||JSON.stringify(before)===JSON.stringify(after))return false;
+ const selected=prior.lines.flatMap(line=>line.offer?[line.offer]:[]),ids=[...new Set(selected.map(o=>o.id))];
+ if(!ids.length||new Set(keepOfferIds).size!==ids.length||ids.some(id=>!keepOfferIds.includes(id)))return false;
+ const activities=selected.filter(o=>o.kind==='activity');
+ const titleMatches=(o:PlannerOffer,t:string)=>{
+  const label=normalize(t),words=label.split(' ').filter(w=>w&&!['the','our','keep','same','please','must','include','a','an','of','in','at','to','for','with','and'].includes(w));
+  return !/(?:^|\s)(?:no|not|without|exclude|excluding|avoid|never)(?:\s|$)/.test(label)&&words.length>0&&words.every(w=>normalize(o.title).split(' ').includes(w));
+ };
+ const removed=before.filter(t=>!after.some(a=>normalize(a)===normalize(t)));
+ const added=after.filter(t=>!before.some(a=>normalize(a)===normalize(t)));
+ if(!removed.length||removed.length!==added.length)return false;
+ const used=new Set<string>();
+ for(const oldLabel of removed){
+  // Already identified products cannot be relabelled into a different protected wish.
+  if(activities.some(o=>titleMatches(o,oldLabel)))return false;
+  const candidates=added.filter(label=>!used.has(label)&&activities.filter(o=>titleMatches(o,label)).length===1);
+  if(candidates.length!==1)return false;
+  used.add(candidates[0]);
+ }
+ return used.size===added.length;
+}
+
 export function retainAISelectedPlan(input:{previousBrief:PlannerBrief;brief:PlannerBrief;previousPlan:TripPlan|null;offers:readonly PlannerOffer[];keepOfferIds:readonly string[];reply:string;reason:string;pricesReadAt:number|null;now:number;priceLifetime:number}):AISelectedPlan|null {
  const {previousBrief,brief,previousPlan:prior}=input;
  if(!prior||!('selectedOfferIds' in prior)||brief.budget===previousBrief.budget||brief.budget===null||input.pricesReadAt===null||input.now-input.pricesReadAt>input.priceLifetime)return null;
- if(JSON.stringify({...previousBrief,budget:null})!==JSON.stringify({...brief,budget:null}))return null;
+ if(JSON.stringify({...previousBrief,budget:null})!==JSON.stringify({...brief,budget:null})&&!retainedProtectedLabelCorrection(previousBrief,brief,prior,input.keepOfferIds))return null;
  const ids=prior.lines.flatMap(line=>line.offer?[line.offer.id]:[]);
  if(!ids.length||new Set(input.keepOfferIds).size!==ids.length||ids.some(id=>!input.keepOfferIds.includes(id)))return null;
  if(prior.lines.some(line=>line.offer&&!input.offers.some(offer=>offer.id===line.offer!.id&&Number.isFinite(Date.parse(offer.observedAt))&&input.now-Date.parse(offer.observedAt)<=input.priceLifetime)))return null;

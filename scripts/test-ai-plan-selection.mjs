@@ -216,3 +216,17 @@ test('an unpriced trip total cannot make a numeric cap comparison, while hypothe
  fails(run(choice({reply:'{{trip_total}} is above {{budget}}.'}),partial),'budget_comparison_mismatch');
  for(const reply of ['If {{trip_total}} were above {{budget}}, we would need another option.','Is {{trip_total}} above {{budget}}?','Above all, keep the food tour; compare {{trip_total}} with {{budget}}.'])pass(run(choice({reply})));
 });
+
+
+test('AI-kept canonical product correction reuses evidence but never repoints an existing protected product',()=>{
+ const {retainAISelectedPlan:retain,retainedProtectedLabelCorrection:correction}=load('ai-plan-selection');
+ const now=Date.parse('2026-11-06T12:01:00Z'),previousBrief={...brief,pinnedInterests:['Old Toun food tour']};
+ const prior=pass(validate({brief:previousBrief,offers,selection:choice()}));
+ const next={...previousBrief,budget:750,pinnedInterests:['Old Town food tour']};
+ const input={previousBrief,brief:next,previousPlan:prior,offers,keepOfferIds:['f','h','t','a'],reply:'Keep your same tour.',reason:'Use the canonical product wording.',pricesReadAt:now-60000,now,priceLifetime:120000};
+ assert.ok(retain(input));assert.equal(retain(input).lines.find(l=>l.kind==='activity').offer.id,'a');
+ for(const patch of [{keepOfferIds:['a']},{brief:{...next,pinnedInterests:['museum pass']}},{brief:{...next,adults:3}},{brief:{...next,destination:'Riga'}},{brief:{...next,startDate:'2027-05-12'}},{pricesReadAt:now-120001},{brief:{...next,budget:500}}])assert.equal(retain({...input,...patch}),null,JSON.stringify(patch));
+ for(const label of ['no Old Town food tour','Old Town food tour no food','vegan Old Town food tour','Old Town food tour UK','Old Town food tour 4'])assert.equal(correction(previousBrief,{...next,pinnedInterests:[label]},prior,input.keepOfferIds),false,'Negation or an unsupported qualifier is not positive product coverage');
+ assert.equal(correction({...previousBrief,pinnedInterests:['food tour']},next,prior,input.keepOfferIds),false,'Already bound labels cannot be reassigned');
+ assert.equal(correction(previousBrief,{...next,pinnedInterests:['Market food tour']},prior,input.keepOfferIds),false,'A newly named product is not the selected activity');
+});

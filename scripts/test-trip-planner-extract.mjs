@@ -763,3 +763,30 @@ test('normal adult age-tier admission cards bind their own adjacent amount witho
  for(const text of ['Group total Adults Ages 13+ €93.34','Family package Adults Ages 13+ €93.34','For 3 adults Adults Ages 13+ €93.34','Group total €93.34 Adults Ages 13+','For 3 adults €93.34 Adults Ages 13+','Adults Ages 13+ Group total €93.34','€93.34 family package Adults Ages 13+','Adults Ages 13+ €93.34 for 3 adults','€93.34 Adults Ages 13+ for 3 adults','€93.34 Adults Ages 13+ family total','Children Ages 4–12 €93.34','€93.34 no individual unit given']){assert.equal(run(text).length,0,text);const unknown=run(text,93.34,'unknown');assert.equal(unknown[0].basis,'unknown',text);assert.equal(unknown[0].estimatedTotal,null,text);}
  const explicitParty=run('Adults Ages 13+ €93.34',93.34,'party_total');assert.equal(explicitParty[0].basis,'unknown');assert.equal(explicitParty[0].quantity,null);
 });
+
+test('a current public single-trip airport card proves its own fare and both boarding ends, not its change limit',()=>{
+ const {verifyPublishedSingleJourneyTickets}=load('trip-planner-extract'),{pageFromPublicHtml}=load('trip-planner-public-read'),html=readFileSync(new URL('./fixtures/public-airport-single-trip.html',import.meta.url),'utf8');
+ const page=pageFromPublicHtml('https://www.emtmadrid.es/ViajarenBus/Titulosytarifas.aspx?lang=en-GB',html);assert.ok(page);
+ for(const mode of ['airport-arrival','airport-departure']){
+  const input={origin:'London',destination:'Madrid',startDate:'2027-05-15',endDate:'2027-05-15',travelers:3,currency:'EUR',categories:['transfer'],slot:{id:'airport',kind:'transfer',mode,destination:'Madrid',startDate:'2027-05-15',endDate:'2027-05-15'}};
+  const rows=verifyPublishedSingleJourneyTickets(input,page,new AbortController().signal);assert.equal(rows.length,1);assert.equal(rows[0].unitPrice,5);assert.equal(rows[0].estimatedTotal,15);assert.equal(rows[0].basis,'transfer_oneway_per_person');assert.equal(rows[0].match,'advertised');assert.match(rows[0].semanticProof.unitQuote,/Valid for one trip/);assert.match(rows[0].semanticProof.applicabilityQuote,/interchange/);assert.match(rows[0].semanticProof.applicabilityQuote,/airport terminals/);assert.doesNotMatch(rows[0].semanticProof.priceQuote,/20 euros/);
+ }
+});
+
+test('single-trip public ticket compiler is source driven and rejects collective units or missing reciprocal coverage',()=>{
+ const {verifyPublishedSingleJourneyTickets}=load('trip-planner-extract'),{pageFromPublicHtml}=load('trip-planner-public-read');
+ const html='<title>Lyon Transport Ticket Fares</title><main><h2>Airport Shuttle Ticket</h2><p>Valid for one trip on the airport shuttle bus where it is bought.</p><p>EUR 3.75</p><p>It can be purchased at the city centre interchange and the exits of airport terminals A and B.</p><p>Maximum permitted change: EUR 20.</p></main>',url='https://transit.example.org/fares',input={origin:'Oslo',destination:'Lyon',startDate:'2027-05-15',endDate:'2027-05-15',travelers:2,currency:'EUR',slot:{id:'arrival',kind:'transfer',mode:'airport-arrival',destination:'Lyon',startDate:'2027-05-15',endDate:'2027-05-15'}};
+ const compile=(source,signal=new AbortController().signal)=>verifyPublishedSingleJourneyTickets(input,pageFromPublicHtml(url,source),signal);
+ const [valid]=compile(html);assert.equal(valid.unitPrice,3.75);assert.equal(valid.estimatedTotal,7.5);
+ for(const source of [html.replace('one trip','two trips'),html.replace('shuttle bus where','private shuttle bus where'),html.replace('Airport Shuttle Ticket','Airport Family Ticket'),html.replace('Airport Shuttle Ticket','Airport Group Ticket'),html.replace('one trip on','one trip per vehicle on'),html.replace('EUR 3.75','A pack of four tickets EUR 3.75'),html.replace('EUR 3.75',''),html.replace('airport terminals A and B','rail platforms A and B'),html.replace('city centre interchange','neighbourhood bus stop'),html.replace('city centre interchange and','airport terminal and'),html.replace('where it is bought.','where it is bought. Not valid for the airport.')])assert.equal(compile(source).length,0,source);
+ const controller=new AbortController();controller.abort();assert.equal(compile(html,controller.signal).length,0);
+});
+
+test('airport ticket proof cannot omit body-only eligibility, collective prices or airport-use prohibitions',()=>{
+ const {verifyPublishedSingleJourneyTickets}=load('trip-planner-extract'),{pageFromPublicHtml}=load('trip-planner-public-read');
+ const html='<title>Lyon Transport Ticket Fares</title><main><h2>Airport Shuttle Ticket</h2><p>Valid for one trip on the airport shuttle bus where it is bought.</p><p>EUR 3.75</p><p>It can be purchased at the city centre interchange and the exits of airport terminals A and B.</p><p>Maximum permitted change: EUR 20.</p></main>',url='https://transit.example.org/fares',input={origin:'Oslo',destination:'Lyon',startDate:'2027-05-15',endDate:'2027-05-15',travelers:2,currency:'EUR',slot:{id:'arrival',kind:'transfer',mode:'airport-arrival',destination:'Lyon',startDate:'2027-05-15',endDate:'2027-05-15'}};
+ const compile=source=>verifyPublishedSingleJourneyTickets(input,pageFromPublicHtml(url,source),new AbortController().signal);
+ assert.equal(compile(html)[0].estimatedTotal,7.5);
+ for(const source of [html.replace('Valid for','Children only. Valid for'),html.replace('EUR 3.75','EUR 3.75 for two passengers'),html.replace('</main>','<p>This ticket cannot be used for airport journeys.</p></main>'),html.replace('</main>','<h3>Conditions</h3><p>This ticket cannot be used for airport journeys.</p></main>'),html.replace('Valid for','Valid only for children. Valid for'),html.replace('EUR 3.75','EUR 3.75 per child')])assert.equal(compile(source).length,0,source);
+ for(const note of ['Children under five travel free.','Adults pay the published fare; children travel free.','Children can travel with an adult.']){const result=compile(html.replace('</main>','<p>'+note+'</p></main>'));assert.equal(result.length,1,note);assert.equal(result[0].estimatedTotal,7.5);}
+});

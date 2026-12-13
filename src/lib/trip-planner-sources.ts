@@ -428,6 +428,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   const readCache=new Map<string,Promise<Awaited<ReturnType<typeof scrapePublicPage>>>>(); const httpCache=new Map<string,Promise<PublicPage|null>>();
   if(reuseDiscovery){for(const kind of categories)components[kind].push(...structuredClone(cachedDiscovery!.report.components[kind]));traces.push(...cachedDiscovery!.report.traces,{kind:i.categories?.[0]??'flight',phase:'reuse',elapsedMs:0,outcome:'Reused this source pass’s actual pages for missing-slot refinement; original observation times retained.'});}
   const followedEventLinks=new Set<string>(),activityListings=new Set<string>();
+  let activityItemRendered=false;
   let browserReads=0;const localKinds=new Set<PlannerKind>();
   const pages=new Map<string,{page:PublicPage;kinds:Set<PlannerKind>;lanes:Set<string>;priority:number}>();
   const remember=(page:PublicPage,l:Lane,priority=0)=>{// Unverified regex hits must not promote ancillary prices over actual room pages.
@@ -436,6 +437,44 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
   // Fetch conversion evidence in parallel with public retrieval; semantic interpretation gets its own deadline.
   const fxSignal=AbortSignal.any([options.signal??new AbortController().signal,AbortSignal.timeout(3200)]);
   const fxTask=deps.fx(fxSignal).catch(()=>null);
+  const reserveActivityItemRender=(l:Lane,url:string)=>{
+    if(l.kind!=='activity'||!/\/(?:items?|activities|activity|experiences?|tours?|products?)\/[^/]+\/?$/i.test(new URL(url).pathname))return true;
+    if(activityItemRendered||followedEventLinks.size>=2)return false;
+    activityItemRendered=true;followedEventLinks.add(url);return true;
+  };
+  // Search may land directly on the product detail, including during the one
+  // bounded refinement query. Its actual item CTA needs the same discovery
+  // path as homepage -> detail; never require a particular entry-page order.
+  async function followActivityProducts(page:PublicPage,l:Lane,activeSignal:AbortSignal):Promise<TripSourceOption[]>{
+    if(l.kind!=='activity'||activeSignal.aborted||followedEventLinks.size>=2)return [];
+    const found:TripSourceOption[]=[],cardPrices=readPricedActivityCards(i,page);
+    const protectedCardGap=(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!cardPrices.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
+    if(cardPrices.length&&!protectedCardGap)return found;
+    const {primaryActivityDetailLinks,publicActivityItemLinks}=await import('./trip-planner-extract');
+    const primary=primaryActivityDetailLinks(page),primaryUrls=new Set(primary.map(link=>link.url));
+    const readItem=async(product:PublicPage,title:string)=>{
+      if(activityItemRendered||followedEventLinks.size>=2||activeSignal.aborted)return;
+      const item=publicActivityItemLinks(product,title)[0],render=deps.render??(deps===transport?readPlannerPage:undefined);
+      if(!item||!render||followedEventLinks.has(item.url)||!reserveActivityItemRender(l,item.url))return;
+      const at=performance.now();
+      const rendered=await withinWebLimit(activeSignal,()=>render(item.url,{signal:activeSignal,timeoutMs:10000}));
+      if(rendered.ok){remember(rendered.page,l,60);found.push(...readPricedActivityCards(i,rendered.page));}
+      traces.push({kind:'activity',phase:'browser',url:item.url,elapsedMs:Math.round(performance.now()-at),outcome:rendered.ok?'Read published own-product public item landing; price, unit and date applicability need independent proof':rendered.code});
+    };
+    // Prefer an explicitly bound own primary detail when this is a listing.
+    // Otherwise a directly discovered detail can supply its own literal CTA.
+    if(!primary.length&&!isActivityProductListing(page,i.destination))await readItem(page,page.title);
+    const requested=(i.interests??[]).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word=>word.length>3);
+    const details=[...primary,...structuredEventLinks(page,i.destination),...pricedActivityLinks(page,i.destination)].sort((a,b)=>Number(primaryUrls.has(b.url))-Number(primaryUrls.has(a.url))||requested.filter(word=>b.title.toLowerCase().includes(word)).length-requested.filter(word=>a.title.toLowerCase().includes(word)).length);
+    for(const link of details.slice(0,2)){
+      if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||!primaryUrls.has(link.url)&&((i.pinnedInterests??[]).length>0||followedEventLinks.size>=1)||activeSignal.aborted)continue;
+      followedEventLinks.add(link.url);const at=performance.now(),direct=deps.direct??(deps===transport?directTripPage:undefined);let detail=direct?await direct(link.url,activeSignal):null;
+      if(!detail){const fetched=await withinWebLimit(activeSignal,()=>deps.read(link.url,{signal:activeSignal,timeoutMs:6200}));if(fetched.ok)detail=fetched.page;}
+      if(detail){remember(detail,l,40);found.push(...readPricedActivityCards(i,detail));if(primaryUrls.has(link.url))await readItem(detail,link.title);}
+      traces.push({kind:'activity',phase:'read',url:link.url,elapsedMs:Math.round(performance.now()-at),outcome:detail?(primaryUrls.has(link.url)?'Read own priced primary product detail; its price and ticket unit require independent proof':'Read exact named Event product; adult/individual ticket unit still requires verification'):'Named Event product could not be read'});
+    }
+    return found;
+  }
   async function lane(l:Lane):Promise<TripSourceOption[]>{
     if(signal.aborted)return [];
     const query=i.slot?buildTripSourceQuery(i,l):deps===transport&&l.kind==='stay'?`${i.destination} hotel rooms official "from" "per night" double room`:deps===transport&&l.kind==='activity'&&wordsFood.test(interest(i))?`${i.destination} "food tour" operator official price per person adults ${i.currency}`:buildTripSourceQuery(i,l),start=performance.now();
@@ -451,35 +490,8 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
       const listing=l.kind==='activity'&&isActivityProductListing(page,i.destination);if(listing)activityListings.add(page.url);
       const cardPrices=l.kind==='activity'?readPricedActivityCards(i,page):[];
       const hints=listing?[]:qualifyTripPage(i,l,page);
-      const protectedCardGap=(i.pinnedInterests??[]).some(request=>{const name=canonicalCityText(request);return !name||!cardPrices.some(row=>row.semanticProof&&row.estimatedTotal!==null&&[row.title,row.semanticProof.productQuote].some(copy=>canonicalCityText(copy).includes(name)));});
-      if(l.kind==='activity'&&(!cardPrices.length||protectedCardGap)&&followedEventLinks.size<2){
-        const requested=(i.interests??[]).join(' ').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word=>word.length>3);
-        const {primaryActivityDetailLinks,publicActivityItemLinks}=await import('./trip-planner-extract');
-        const primary=primaryActivityDetailLinks(page),primaryUrls=new Set(primary.map(link=>link.url));
-        const details=[...primary,...structuredEventLinks(page,i.destination),...pricedActivityLinks(page,i.destination)].sort((a,b)=>Number(primaryUrls.has(b.url))-Number(primaryUrls.has(a.url))||requested.filter(word=>b.title.toLowerCase().includes(word)).length-requested.filter(word=>a.title.toLowerCase().includes(word)).length);
-        for(const link of details.slice(0,2)){
-          // Keep one of the same two reads for an own primary product instead of
-          // spending both on unrelated recommendation cards from a faster page.
-          if(followedEventLinks.has(link.url)||followedEventLinks.size>=2||!primaryUrls.has(link.url)&&((i.pinnedInterests??[]).length>0||followedEventLinks.size>=1)||signal.aborted)continue;
-          followedEventLinks.add(link.url);const at=performance.now();let detail=deps===transport?await directTripPage(link.url,signal):null;
-          if(!detail){const fetched=await withinWebLimit(signal,()=>deps.read(link.url,{signal,timeoutMs:6200}));if(fetched.ok)detail=fetched.page;}
-          if(detail){
-            remember(detail,l,40);cardPrices.push(...readPricedActivityCards(i,detail));
-            // A public item landing is another read, never a checkout action. It
-            // uses the second existing detail slot and must prove its own fare/unit.
-            if(primaryUrls.has(link.url)&&followedEventLinks.size<2&&!signal.aborted){
-              const item=publicActivityItemLinks(detail,link.title)[0],render=deps.render??(deps===transport?readPlannerPage:undefined);
-              if(item&&render&&!followedEventLinks.has(item.url)){
-                followedEventLinks.add(item.url);const beganRender=performance.now();
-                const rendered=await withinWebLimit(signal,()=>render(item.url,{signal,timeoutMs:10000}));
-                if(rendered.ok){remember(rendered.page,l,60);cardPrices.push(...readPricedActivityCards(i,rendered.page));}
-                traces.push({kind:'activity',phase:'browser',url:item.url,elapsedMs:Math.round(performance.now()-beganRender),outcome:rendered.ok?'Read published own-product public item landing; price, unit and date applicability need independent proof':rendered.code});
-              }
-            }
-          }
-          traces.push({kind:'activity',phase:'read',url:link.url,elapsedMs:Math.round(performance.now()-at),outcome:detail?(primaryUrls.has(link.url)?'Read own priced primary product detail; its price and ticket unit require independent proof':'Read exact named Event product; adult/individual ticket unit still requires verification'):'Named Event product could not be read'});
-        }
-      }
+      if(l.kind==='transfer'){const {verifyPublishedSingleJourneyTickets}=await import('./trip-planner-extract');hints.push(...verifyPublishedSingleJourneyTickets(i,page,options.signal??signal));}
+      cardPrices.push(...await followActivityProducts(page,l,signal));
 
       if(deps!==transport)return [...cardPrices,...hints];
       const {verifyLiteralPlannerOptions}=await import('./trip-planner-extract');
@@ -520,13 +532,13 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
 
         // A full, readable page has already been inspected: don't scrape the same HTML again or spend a browser slot on it.
         if(directOnly||actual&&actual.markdown.trim().length>1000&&!/enable javascript|turn on javascript|loading availability/i.test(actual.markdown.slice(0,450)))return direct;
-        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});if(br.ok)remember(br.page,l,rankHit(i,l,r));const parsed=br.ok?await qualifyRead(br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});if(br.ok)return parsed;}
+        if(mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&reserveActivityItemRender(l,r.url)){localKinds.add(l.kind);const b=performance.now(),br=await readPlannerPage(r.url,{signal,timeoutMs:6500});if(br.ok)remember(br.page,l,rankHit(i,l,r));const parsed=br.ok?await qualifyRead(br.page):[];traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${parsed.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});if(br.ok)return parsed;}
       }
       let task=readCache.get(r.url);if(!task){task=withinWebLimit(signal,()=>deps.read(r.url,{signal,timeoutMs:6200}));readCache.set(r.url,task);}
       const out=await task;if(out.ok)remember(out.page,l,rankHit(i,l,r));let rows=out.ok?await qualifyRead(out.page):[];
       traces.push({kind:l.kind,phase:'read',url:r.url,elapsedMs:Math.round(performance.now()-t),outcome:out.ok?`${rows.length} priced options`:out.code});
-      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...await qualifyRead(br.page)];}traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});}
-      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted){
+      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&deps===transport&&mayBrowser&&!localKinds.has(l.kind)&&(l.kind==='stay'||localKinds.size<1||localKinds.has('stay')&&localKinds.size<2)&&!signal.aborted&&performance.now()-began<23000&&reserveActivityItemRender(l,r.url)){localKinds.add(l.kind);const b=performance.now();const br=await readPlannerPage(r.url,{signal,timeoutMs:9000});if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...await qualifyRead(br.page)];}traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-b),outcome:br.ok?`${rows.length} priced options from ${br.page.browserProvider==='browserbase'?'Browserbase':'local Chrome'}`:br.code});}
+      if(!rows.some(v=>v.semanticProof&&v.estimatedTotal!==null)&&out.ok&&out.page.scrapeId&&mayBrowser&&browserReads<2&&!signal.aborted&&reserveActivityItemRender(l,r.url)){
         browserReads++;const bt=performance.now(),br=await withinWebLimit(signal,()=>deps.browser(out.page,{signal,timeoutMs:4700}));if(br.ok){remember(br.page,l,rankHit(i,l,r));rows=[...rows,...await qualifyRead(br.page)];}
         traces.push({kind:l.kind,phase:'browser',url:r.url,elapsedMs:Math.round(performance.now()-bt),outcome:br.ok?`${rows.length} priced options`:br.code});
       }
@@ -576,7 +588,7 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
       if(deps===transport)page=await directTripPage(hint.url,signal);
       if(!page&&!signal.aborted){const fetched=await withinWebLimit(signal,()=>deps.read(hint.url,{signal,timeoutMs:6200}));if(fetched.ok)page=fetched.page;}
     }catch{options.signal?.throwIfAborted();}
-    if(page){httpCache.set(hint.url,Promise.resolve(page));remember(page,{kind:'transfer'},90000);}
+    if(page){httpCache.set(hint.url,Promise.resolve(page));remember(page,{kind:'transfer'},90000);const {verifyPublishedSingleJourneyTickets}=await import('./trip-planner-extract');const proven=verifyPublishedSingleJourneyTickets(i,page,options.signal??signal);if(proven.length){components.transfer.push(...proven);publishPartial();}}
     traces.push({kind:'transfer',phase:'read',url:hint.url,elapsedMs:Math.round(performance.now()-at),outcome:page?'Re-read same-city airport discovery hint; this journey still requires its own source proof':'Same-city airport discovery hint unavailable; no prior price reused'});
   }
   const wanted=categories.filter(k=>!i.categories?.length||i.categories.includes(k));
@@ -674,11 +686,15 @@ export async function sourceTripComponents(input:TripSourceInput,options:{signal
           const direct=deps.direct??(deps===transport?directTripPage:undefined);
           let page=direct?await direct(row.url,refine):null;
           if(!page&&!refine.aborted){const result=await withinWebLimit(refine,()=>deps.read(row.url,{signal:refine,timeoutMs:6200}));if(result.ok)page=result.page;}
-          if(page)newPages.push(page);
+          if(page){
+            newPages.push(page);
+            if(refinementKind==='activity'){remember(page,{kind:'activity'},30);components.activity.push(...await followActivityProducts(page,{kind:'activity'},refine));}
+          }
         }));
         if(newPages.length&&semanticReader){
           for(const page of newPages)if(refinementKind==='stay'){for(const evidence of await publicPlaceEvidenceForHotel(page,i.destination,refine))if(!locations.some(row=>row.place===evidence.place&&row.region===evidence.region))locations.push(evidence);components.stay.push(...readStructuredPublicCards(i,page,locations));}
-          const refined=refinementKind==='stay'&&components.stay.some(row=>row.estimatedTotal!==null)?[]:await semanticReader({input:i,pages:newPages.map(page=>({page,kinds:[refinementKind]})),locationEvidence:locations,signal:refine,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-at),outcome})});
+          const semanticPages=refinementKind==='activity'?[...new Map([...newPages,...[...pages.values()].filter(entry=>entry.kinds.has('activity')&&entry.priority>=40).map(entry=>entry.page)].map(page=>[page.url,page])).values()]:newPages;
+          const refined=refinementKind==='stay'&&components.stay.some(row=>row.estimatedTotal!==null)?[]:await semanticReader({input:i,pages:semanticPages.map(page=>({page,kinds:[refinementKind]})),locationEvidence:locations,signal:refine,onRead:(kind,url,outcome)=>traces.push({kind,phase:'read',url,elapsedMs:Math.round(performance.now()-at),outcome})});
           components[refinementKind].push(...refined.filter(row=>row.component===refinementKind&&row.semanticProof?.contract==='public-source-semantics-v1'&&row.semanticProof.priceRole==='base_product'));
         }
       }

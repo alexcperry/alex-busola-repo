@@ -6,7 +6,7 @@ import {parseIntentFromMessages} from './intent';
 import {explicitOpenJawBrief} from './trip-planner-intake';
 import {sourceSlots,sourceCandidateSlots,slotBrief} from './trip-source-slots';
 import {sourceTripComponents,toPlannerOffers,normalizedPreferenceHints,boundSourceTraces,type SourceTrace,type TripSourceReport} from './trip-planner-sources';
-import {sourcedTransportMode,validateAIPlanSelection,retainAISelectedPlan,projectPlanCoherence,type AISelectedPlan} from './ai-plan-selection';
+import {sourcedTransportMode,validateAIPlanSelection,retainAISelectedPlan,retainedProtectedLabelCorrection,projectPlanCoherence,type AISelectedPlan} from './ai-plan-selection';
 import {emptyAITravelBrief,decideTravelTurn,recommendTravelPlan,renderTravelReply,TravelAIError,type AgentMessage,type TravelAIModel,type TravelDecision,type AITravelMemory,type ProfileTail} from './travel-ai-agent';
 import {plannerLine,type PlannerLine,type TripPlan} from './trip-planner-plan';
 import type {OrchestratorResponse} from './contract';
@@ -178,6 +178,14 @@ export async function plannerTurn(input:{
  let pricesReadAt=old?.view.pricesReadAt??null,reused=!!old,traces:SourceTrace[]|null=null,sourceMs=0,modelCallMs=Math.round(intakeElapsedMs);
  // Never display a previous city's itinerary under a new brief.
  const sameScope=old&&[old.view.brief.origin,old.view.brief.destination,old.view.brief.startDate,old.view.brief.endDate,old.view.brief.adults,old.view.brief.children,old.view.brief.rooms,old.view.brief.currency,JSON.stringify(old.view.brief.stops),JSON.stringify(old.view.brief.roomOccupancies)].join('|')===[brief.origin,brief.destination,brief.startDate,brief.endDate,brief.adults,brief.children,brief.rooms,brief.currency,JSON.stringify(brief.stops),JSON.stringify(brief.roomOccupancies)].join('|');
+ // The AI can retain a newly worded request already covered by the title of the
+ // exact selected product it explicitly retained. Rebase only that covered label, never
+ // the previous budget or traveler scope, so deferred edits keep their delta.
+ if(sameScope&&old&&old.key===sourceKey(old.view.brief,old.view.preferences)&&pricesReadAt!==null&&Date.now()-pricesReadAt<=priceLifetime&&
+  retainedProtectedLabelCorrection(old.view.brief,brief,old.view.plan??old.previousPlan??null,decision.keepOfferIds)){
+  old={...old,key,view:{...old.view,brief:{...old.view.brief,pinnedInterests:structuredClone(brief.pinnedInterests)}},
+   previousBrief:old.previousBrief?{...old.previousBrief,pinnedInterests:structuredClone(brief.pinnedInterests)}:undefined};
+ }
  const passive=decision.action==='ask'||decision.action==='answer';
  const preferenceReviewPending=Boolean(sameScope&&old?.view.plan&&old.key!==key&&passive);
  // Learning preferences is not an instruction to discard an accepted itinerary.
