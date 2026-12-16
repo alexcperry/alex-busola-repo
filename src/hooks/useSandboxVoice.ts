@@ -31,8 +31,8 @@ async function readJsonResponse(response:Response,action:string):Promise<Record<
  }
 }
 
-export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAction,turnId?:string,options?:{signal:AbortSignal;onCommittedReply?:(answer:VoiceTurnResult)=>void;onConsultationReply?:(answer:VoiceTurnResult)=>void})=>Promise<VoiceTurnResult|undefined>,onGreeting:()=>string,onStop:()=>void,diagnostics=true){
- const callbacks=useRef({onTurn,onGreeting,onStop});callbacks.current={onTurn,onGreeting,onStop};
+export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAction,turnId?:string,options?:{signal:AbortSignal;onCommittedReply?:(answer:VoiceTurnResult)=>void;onConsultationReply?:(answer:VoiceTurnResult)=>void})=>Promise<VoiceTurnResult|undefined>,onGreeting:()=>string,onStop:()=>void,diagnostics=true,onSpeculate?:(text?:string)=>void){
+ const callbacks=useRef({onTurn,onGreeting,onStop,onSpeculate});callbacks.current={onTurn,onGreeting,onStop,onSpeculate};
  const [phase,setPhase]=useState<Phase>('off'),[error,setError]=useState(''),[interim,setInterim]=useState(''),[muted,setMuted]=useState(false);
  const [noiseProtection,setNoiseProtection]=useState<'off'|'browser'|'isolated'>('off');
  const [inputRecovering,setInputRecovering]=useState(false);
@@ -73,6 +73,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
  useEffect(()=>{if(!diagnostics)events.current=[];},[diagnostics]);
 
  const stop=useCallback(async()=>{
+  callbacks.current.onSpeculate?.();
   announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;
   ++epoch.current;++replyEpoch.current;connected.current=false;startAbort.current?.abort();speechAbort.current?.abort();activeBrain.current?.abort();activeBrain.current=null;
   clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;clearTimeout(idleTimer.current);queue.current=[];fragments.current='';fragmentTurn.current='';playbackTurn.current={};processing.current=false;spoken.current='';speakingUntil.current=0;lastSubmitted.current={text:'',at:0};
@@ -195,7 +196,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   // or launching then cancelling one inference per queued fragment.
   if(!pumpScheduled.current){pumpScheduled.current=true;void Promise.resolve().then(()=>{pumpScheduled.current=false;void pumpRef.current();});}
  },[interrupt,pump]);
- const cutOff=useCallback(()=>{announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;++replyEpoch.current;activeBrain.current?.abort();activeBrain.current=null;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
+ const cutOff=useCallback(()=>{callbacks.current.onSpeculate?.();announcement.current=null;userSpeaking.current=false;interimSpeech.current=false;++replyEpoch.current;activeBrain.current?.abort();activeBrain.current=null;processing.current=false;interrupt();callbacks.current.onStop();queue.current=[];setError('');fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');if(connected.current)setPhase('listening');},[interrupt]);
 
  const start=useCallback(async()=>{
   await stop();setError('');const run=epoch.current;setPhase('connecting');events.current=[];mark('start_clicked');
@@ -259,12 +260,12 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    const receiveTranscript=(event:{data:string})=>{
     if(run!==epoch.current||isMuted.current)return;
     let msg;try{msg=JSON.parse(event.data);}catch{return;}
-    if(msg.type==='SpeechStarted'){mark('stt_speech_started');awaitingStableAfterStart=true;userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
+    if(msg.type==='SpeechStarted'){callbacks.current.onSpeculate?.();mark('stt_speech_started');awaitingStableAfterStart=true;userSpeaking.current=true;clearTimeout(turnTimer.current);turnTimer.current=undefined;return;}
     if(msg.type==='Error'){setError('Speech recognition reported an error. Stop and reconnect manually.');void stop();return;}
     if(msg.type==='Results'){
      const alternative=msg.channel?.alternatives?.[0];const text=String(alternative?.transcript||'').trim();
      if(text&&spoken.current&&isLikelyEcho(text,spoken.current))return;
-     if(!msg.is_final){if(text){interimSpeech.current=true;userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);turnTimer.current=undefined;
+     if(!msg.is_final){if(text){callbacks.current.onSpeculate?.();interimSpeech.current=true;userSpeaking.current=true;setInterim(text);clearTimeout(turnTimer.current);turnTimer.current=undefined;
       if(shouldInterruptSpeech(text,spoken.current,alternative?.confidence)){mark('interim_barge_in',playbackTurn.current);interrupt();}
      }return;}
      if(text){awaitingStableAfterStart=false;interimSpeech.current=false;if(typeof alternative.confidence==='number'&&alternative.confidence<0.5){if(msg.speech_final&&!fragments.current)userSpeaking.current=false;setInterim('Speech was unclear. Please repeat that.');return;}
@@ -277,6 +278,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
      if(text){clearTimeout(turnTimer.current);turnTimer.current=undefined;userSpeaking.current=true;}
      if(msg.speech_final){
       mark('stt_soft_endpoint',{turnId:fragmentTurn.current});
+      if(fragments.current&&!interimSpeech.current&&!awaitingStableAfterStart)callbacks.current.onSpeculate?.(fragments.current);
       if(!interimSpeech.current&&!awaitingStableAfterStart&&fragments.current&&turnTimer.current===undefined){mark('stt_coalescing_armed',{turnId:fragmentTurn.current});turnTimer.current=setTimeout(flush,750);}
       else if(!interimSpeech.current&&!fragments.current){awaitingStableAfterStart=false;userSpeaking.current=false;}
      }
@@ -295,7 +297,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
    let sendPcm:((data:ArrayBuffer)=>void)=()=>{};
    if(status.inputTransport==='livekit-noise'){
     const {openNoiseInput}=await import('@/lib/noise-input-client');
-    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onRecoveryState:state=>{if(run!==epoch.current)return;setInputRecovering(state==='reconnecting');if(state==='reconnecting'){clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;fragments.current='';fragmentTurn.current='';continuationGrace.current='';userSpeaking.current=false;interimSpeech.current=false;setInterim('');mark('input_recovery_started');}else mark('input_recovery_finished');},onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
+    noiseInput.current=await openNoiseInput({track,signal:abort.signal,onMessage:receiveTranscript,onRecoveryState:state=>{if(run!==epoch.current)return;setInputRecovering(state==='reconnecting');if(state==='reconnecting'){callbacks.current.onSpeculate?.();clearTimeout(endTimer.current);clearTimeout(turnTimer.current);turnTimer.current=undefined;fragments.current='';fragmentTurn.current='';continuationGrace.current='';userSpeaking.current=false;interimSpeech.current=false;setInterim('');mark('input_recovery_started');}else mark('input_recovery_finished');},onFailure:()=>{if(run===epoch.current){setError('Noise-isolated input stopped. Stop and reconnect.');void stop();}}});
     setNoiseProtection('isolated');
    }else{
    const token=await request('transcription-token',{});
@@ -320,7 +322,7 @@ export function useSandboxVoice(onTurn:(text:string,retry?:boolean,action?:UIAct
   }catch(e){if(run===epoch.current){setError(e instanceof Error?e.message:'Voice startup failed.');await stop();}}
  },[stop,submit,interrupt,speak,pump]);
 
- const toggleMute=useCallback(()=>{userSpeaking.current=false;interimSpeech.current=false;isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
+ const toggleMute=useCallback(()=>{callbacks.current.onSpeculate?.();userSpeaking.current=false;interimSpeech.current=false;isMuted.current=!isMuted.current;setMuted(isMuted.current);stream.current?.getAudioTracks().forEach(track=>{track.enabled=!isMuted.current;});fragments.current='';fragmentTurn.current='';clearTimeout(turnTimer.current);turnTimer.current=undefined;setInterim('');},[]);
  const enableSound=useCallback(async()=>{try{if(browserPlayback.current)await context.current?.resume();else await audio.current?.play();setSoundBlocked(false);}catch{setError('Sound playback is blocked. Check browser sound permissions.');}},[]);
  useEffect(()=>{const leave=()=>{void stop();};window.addEventListener('pagehide',leave);return()=>{window.removeEventListener('pagehide',leave);void stop();};},[stop]);
  return {avatarUnavailable,inputRecovering,noiseProtection,audioProcessing,announce,phase,error,interim,muted,device,micLevel,framesReady,soundBlocked,avatarRef,start,stop,submit,cutOff,toggleMute,enableSound,active:phase!=='off',connected:connected.current,events:()=>events.current};

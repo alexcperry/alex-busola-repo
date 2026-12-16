@@ -933,3 +933,53 @@ test('AI canonical correction retains exact sourced product across deferred budg
  const legacy=structuredClone(deferred.state);delete legacy.previousBrief;await assert.rejects(plannerTurn(baseInput(messages,{resumeResearch:true,savedState:{...legacy,token:'legacy-no-original-brief'},runModel:forbidden,readSources:forbidden,runSpecialistTeam:forbidden})),error=>error.code==='model_unavailable');
 
 });
+
+
+test('speculation is unpublished and exact final context reuses one model decision',async()=>{
+ const {speculatePlannerDecision}=load('./trip-planner-session');const calls=[];
+ const input=baseInput([user('Hello, please do not research yet.')],{runModel:queueModel([decision('answer',{notes:[],reply:'What sort of trip are you thinking about?'})],calls),deferResearch:true,speculationScope:'owned-final-basis'});
+ const before=JSON.stringify([...rows]);await speculatePlannerDecision(input,'owned-final-basis');assert.equal(JSON.stringify([...rows]),before);
+ const result=await plannerTurn(input);assert.match(result.response.reply,/sort of trip/);assert.equal(calls.length,1);
+});
+test('speculative result is discarded when the final traveler text changes',async()=>{
+ const {speculatePlannerDecision,cancelSpeculation}=load('./trip-planner-session');const calls=[];
+ const options={runModel:queueModel([decision('answer',{notes:[],reply:'What sort of trip?' }),decision('answer',{notes:[],reply:'I will wait.'})],calls),deferResearch:true,speculationScope:'owned-changed-basis'};
+ await speculatePlannerDecision(baseInput([user('Hello.')],options),'owned-changed-basis');await new Promise(r=>setTimeout(r,0));
+ await plannerTurn(baseInput([user('Please wait, do not research.')],options));assert.equal(calls.length,2);cancelSpeculation('owned-changed-basis');
+});
+
+test('Stop releases a pending speculation immediately even if upstream ignores abort',async()=>{
+ const {createSpeculativeDecisionStore}=load('./speculative-decision-store');const cache=createSpeculativeDecisionStore();let finish,disposed=0;
+ cache.begin('owner','exact',()=>new Promise(resolve=>finish=resolve),()=>disposed++);await Promise.resolve();
+ const controller=new AbortController(),pending=cache.take('owner','exact',controller.signal);controller.abort();await assert.rejects(pending);finish('unused');await new Promise(resolve=>setTimeout(resolve,0));assert.equal(disposed,1);
+});
+test('cancelled and differently owned speculation can never be adopted',async()=>{
+ const {createSpeculativeDecisionStore}=load('./speculative-decision-store');const cache=createSpeculativeDecisionStore();cache.begin('traveler-a','exact',async()=> 'a');
+ assert.equal(await cache.take('traveler-b','exact',signal()),undefined);cache.cancel('traveler-a');assert.equal(await cache.take('traveler-a','exact',signal()),undefined);
+});
+
+test('cancellation fences preparation that was delayed before model launch',async()=>{
+ const {reserveSpeculation,cancelSpeculation,speculatePlannerDecision}=load('./trip-planner-session');const scope='preparation-race',reservation=reserveSpeculation(scope),calls=[];cancelSpeculation(scope);
+ await speculatePlannerDecision(baseInput([user('Hello.')],{speculationReservation:reservation,runModel:queueModel([decision('answer',{notes:[],reply:'Hello.'})],calls)}),scope);assert.equal(calls.length,0);
+});
+
+test('exact final admission releases a buffered consultation before the decision finishes',async()=>{
+ const {createSpeculativeDecisionStore}=load('./speculative-decision-store');const cache=createSpeculativeDecisionStore();let finish,publish;const heard=[];
+ cache.begin('owner','same',async(_signal,emit)=>{publish=emit;emit('A useful question?');return new Promise(resolve=>finish=resolve)});await Promise.resolve();assert.deepEqual(heard,[]);
+ const pending=cache.take('owner','same',signal(),async text=>heard.push(text));await Promise.resolve();assert.deepEqual(heard,['A useful question?']);publish('One more observation.');await new Promise(resolve=>setTimeout(resolve,0));assert.deepEqual(heard,['A useful question?','One more observation.']);finish('complete decision');assert.equal(await pending,'complete decision');
+});
+
+test('a rejected buffered consultation cannot authorize adopting its shaped decision',async()=>{
+ const {createSpeculativeDecisionStore,SpeculativeObservationRejected}=load('./speculative-decision-store');const cache=createSpeculativeDecisionStore();let disposed=0;
+ cache.begin('owner','same',async(_signal,emit)=>{emit('A proposed question?');return 'decision that omits that question';},()=>disposed++);await Promise.resolve();
+ await assert.rejects(cache.take('owner','same',signal(),async()=>false),error=>error instanceof SpeculativeObservationRejected);await new Promise(resolve=>setTimeout(resolve,0));assert.equal(disposed,1);
+});
+
+test('a three-city destination/allocation contradiction gets actionable feedback and a strict evidenced repair',async()=>{
+ const statement='Plan Gdansk for three nights, Torun for two nights and Poznan for two nights, May 11 to May 18, 2027. Two adults, one room, EUR1800 total. Please research now.';
+ const facts={destination:'Gdansk',startDate:'2027-05-11',endDate:'2027-05-18',adults:2,children:0,rooms:1,budget:1800,currency:'EUR',categories:['stay','activity']};
+ const make=destination=>decision('search',{notes:[],briefPatch:{...facts,destination},evidence:Object.fromEntries(Object.keys(facts).map(key=>[key,statement])),stayAllocation:{stays:[{city:'Gdansk',nights:3},{city:'Torun',nights:2},{city:'Poznan',nights:2}]},reply:'I will compare those stays.'});
+ let calls=0,feedback;
+ const result=await plannerTurn(baseInput([user(statement)],{deferResearch:true,runModel:async messages=>{calls++;if(calls===2)feedback=JSON.stringify(messages);return {provider,content:JSON.stringify(make(calls===1?'Gdansk':'Gdansk, Torun, Poznan'))};},readSources:async()=>{throw Error('Deferred research must not dispatch tools during repair');}}));
+ assert.equal(calls,2);assert.match(feedback,/validated destination cities/);assert.match(feedback,/allocated cities/);assert.match(feedback,/complete ordered traveler-evidenced city list/);assert.deepEqual(Array.from(result.response.planner.brief.stops,s=>s.city),['Gdansk','Torun','Poznan']);assert.equal(result.response.planner.brief.budget,1800);
+});

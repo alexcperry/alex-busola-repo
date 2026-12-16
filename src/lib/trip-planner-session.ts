@@ -1,3 +1,4 @@
+import {createSpeculativeDecisionStore,SpeculativeObservationRejected} from './speculative-decision-store';
 /** The model owns dialogue and selections; tools own memory, public evidence and arithmetic. */
 import {createHash} from 'node:crypto';
 import type {PreferenceSet} from './traveler-memory';
@@ -74,8 +75,8 @@ export async function mapSourceSlots<T,R>(items:readonly T[],signal:AbortSignal,
  }));
  return results;
 }
-export async function plannerTurn(input:{
- compactInitial?:boolean;consultationFirst?:boolean;onConsultation?:(reply:string)=>Promise<boolean>;userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;incrementalDecision?:boolean;
+export type PlannerTurnInput={
+ speculationScope?:string;speculationReservation?:number;prefetchOnly?:boolean;compactInitial?:boolean;consultationFirst?:boolean;onConsultation?:(reply:string)=>Promise<boolean>;userTexts:string[];messages?:AgentMessage[];tripId?:string;priorToken:unknown;requestId:string;signal:AbortSignal;retryItinerary?:boolean;deferResearch?:boolean;resumeResearch?:boolean;incrementalDecision?:boolean;
  /** Hermetic test seams. The HTTP route never accepts these from the client. */
  advisorNotes?:string[];assistantPersona?:'Busola'|'Cammy Busola Travel Agent';channelPurpose?:string;acceptedPreferences?:PreferenceSet|null;sharedMemory?:AITravelMemory|null;sharedMemoryUpdatedAt?:number;sharedMemoryVersion?:string;turnAt?:number;onProgress?:(stage:string)=>void;runModel?:TravelAIModel;readSources?:typeof sourceTripComponents;savedState?:PlannerState|null;onCheckpoint?:(state:Omit<PlannerState,'token'>)=>void;
  /** Staging-only: background specialist collaboration. Enabled only when
@@ -88,8 +89,15 @@ export async function plannerTurn(input:{
  beforeRecommendation?:()=>Promise<void>;
  /** Hermetic test seam. Falls back to the real four-role specialist team. */
  runSpecialistTeam?:(input:SpecialistTeamInput)=>Promise<SpecialistTeamResult>;
-}){
- const start=performance.now(),messages=input.messages??input.userTexts.map(content=>({role:'user' as const,content}));
+};
+const speculativeDecisions=createSpeculativeDecisionStore<{decision:TravelDecision;consultations:string[]}>();
+export const reserveSpeculation=(scope:string)=>speculativeDecisions.reserve(scope);
+export const cancelSpeculation=(scope:string)=>speculativeDecisions.cancel(scope);
+export async function speculatePlannerDecision(input:PlannerTurnInput,scope:string){await preparePlannerDecision({...input,speculationReservation:input.speculationReservation??reserveSpeculation(scope),speculationScope:scope,prefetchOnly:true});}
+/** Read-only decision preparation: no traveler persistence, research or tool dispatch. */
+export async function preparePlannerDecision(input:PlannerTurnInput){
+ const start=performance.now();
+ const messages=input.messages??input.userTexts.map(content=>({role:'user' as const,content}));
  let old=input.savedState!==undefined?input.savedState:loadPlannerState(input.tripId,input.priorToken);
  const compactInitialEligible=input.compactInitial===true&&!input.priorToken&&!store.getConversation<PlannerState>(keyFor(input.tripId));
  const turnAt=input.turnAt??Date.now();
@@ -136,7 +144,16 @@ export async function plannerTurn(input:{
   const attemptStart=performance.now();
   let attemptedTail:ProfileTail|undefined;
   try {
-   const candidate=await decideTravelTurn({requestId:input.requestId,compactInitial:compactInitialEligible,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async reply=>{if(consultationDelivered)return false;const delivered=await input.onConsultation!(reply);if(delivered)deliveredConsultationReply=reply;consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:[...(input.advisorNotes??[]),...(consultationDelivered?['Already delivered provisional assistant utterance; do not repeat or replace it: '+deliveredConsultationReply]:[])],signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision});
+   const args={requestId:input.requestId,compactInitial:compactInitialEligible,consultationFirst:input.consultationFirst,onConsultation:input.onConsultation?async (reply:string)=>{if(consultationDelivered)return false;const delivered=await input.onConsultation!(reply);if(delivered)deliveredConsultationReply=reply;consultationDelivered=delivered||consultationDelivered;return delivered;}:undefined,messages,assistantPersona:input.assistantPersona,channelPurpose:input.channelPurpose,acceptedPreferences:input.acceptedPreferences,savedState:decisionMemory,advisoryContext:[...(input.advisorNotes??[]),...(consultationDelivered?['Already delivered provisional assistant utterance; do not repeat or replace it: '+deliveredConsultationReply]:[])],signal:intakeSignal,runModel:input.runModel,validationFeedback:decisionFeedback,backgroundResearch:input.deferResearch===true,incrementalDecision:input.incrementalDecision};
+   const fingerprint=createHash('sha256').update(JSON.stringify({day:new Date().toISOString().slice(0,10),basis:input.priorToken,hasConsultationCallback:!!args.onConsultation,sharedMemoryVersion:input.sharedMemoryVersion,sharedMemoryUpdatedAt:input.sharedMemoryUpdatedAt,args:{...args,requestId:undefined,signal:undefined,onConsultation:undefined,runModel:undefined}})).digest('hex');
+   if(input.prefetchOnly){
+    if(!input.speculationScope)throw Error('Speculation needs an owned scope');
+    if(input.speculationReservation===undefined||!speculativeDecisions.isCurrent(input.speculationScope,input.speculationReservation)||input.signal.aborted)return {prefetched:false as const};
+    speculativeDecisions.begin(input.speculationScope,fingerprint,async (signal,emit)=>{const consultations:string[]=[];const decision=await decideTravelTurn({...args,signal:AbortSignal.any([signal,AbortSignal.timeout(31000)]),onConsultation:args.onConsultation?async (reply:string)=>{consultations.push(reply);emit(reply);return true;}:undefined});return {decision,consultations};},value=>{const tail=value.decision.profileTail;if(tail){tail.cancel?.();void Promise.resolve(tail).catch(()=>{});}});
+    return {prefetched:true as const};
+   }
+   const cached=input.speculationScope?await speculativeDecisions.take(input.speculationScope,fingerprint,intakeSignal,args.onConsultation):undefined;
+   const candidate=cached?.decision??await decideTravelTurn(args);
    attemptedTail=candidate.profileTail;
    if(candidate.researchAllowed!==false&&(old?.view.plan??old?.previousPlan)&&(candidate.brief.budget!==old.view.brief.budget||candidate.brief.currency!==old.view.brief.currency||(newerShared&&!old.view.plan&&!!old.previousPlan))&&['ask','answer'].includes(candidate.action)){await candidate.reportQuality?.(false,'model_evidence_invalid');throw new TravelAIError('tool_arguments_invalid','A budget edit to an existing itinerary requires revise or search, so the selected components and totals are checked again.');}
    await candidate.reportQuality?.(true);
@@ -145,6 +162,7 @@ export async function plannerTurn(input:{
   } catch(error){
    if(attemptedTail){attemptedTail.cancel?.();await attemptedTail;}
    intakeSignal.throwIfAborted();
+   if(error instanceof SpeculativeObservationRejected)error=new TravelAIError('model_output_invalid','The provisional consultation was not admitted. Return a complete decision with no reliance on a delivered consultation.');
    if(!(error instanceof TravelAIError))throw error;
    if(error.validatedMemory){
     const retained=error.validatedMemory,preferences=planningPreferences(retained.brief,input.acceptedPreferences),key=sourceKey(retained.brief,preferences);
@@ -172,6 +190,14 @@ export async function plannerTurn(input:{
   } finally { intakeElapsedMs+=performance.now()-attemptStart; }
  }
  if(!decision)throw new TravelAIError('model_output_invalid','The AI did not return a usable conversation action.');
+ return {resume,pending,messages,old,briefUpdatedAt,sharedMemoryVersion,decision,profileTail,intakeElapsedMs,consultationDelivered,deliveredConsultationReply};
+ }catch(error){if(profileTail){profileTail.cancel?.();await profileTail;}throw error;}
+}
+export type PreparedPlannerDecision=Awaited<ReturnType<typeof preparePlannerDecision>>;
+export async function plannerTurn(input:PlannerTurnInput){
+ const start=performance.now();
+ let {resume,pending,messages,old,briefUpdatedAt,sharedMemoryVersion,decision,profileTail,intakeElapsedMs,consultationDelivered,deliveredConsultationReply}=await preparePlannerDecision({...input,prefetchOnly:false}) as Exclude<Awaited<ReturnType<typeof preparePlannerDecision>>,{prefetched:boolean}>;
+ try {
  const brief=decision.brief,preferences=planningPreferences(brief,input.acceptedPreferences);
  let key=sourceKey(brief,preferences);
  let offers:PlannerOffer[]=old?.offers??[],plan:TripPlan|null=old?.view.plan??null;

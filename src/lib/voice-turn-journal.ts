@@ -15,6 +15,8 @@ const users=(v:ResumedConversation|null)=>v?.acceptedMessages.map(m=>m.content)?
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const base=(v:ResumedConversation|null):Base=>({...(v?{token:v.conversationToken}:{}),messages:v?.messages??[],userTexts:users(v)});
 
+function formatContextNotes(latest?:Pick<Entry,'consultation'|'dialogue'|'pendingClarification'>){return [...(latest?.consultation?['Already delivered pending assistant '+(latest.consultation.question?'question':'statement')+'; do not repeat it: '+latest.consultation.reply]:[]),...(latest?.dialogue?.length?['Pending dialogue context (assistant utterances are not traveler facts): '+JSON.stringify(latest.dialogue)]:[]),...(latest?.pendingClarification?['Required trip clarification remains unresolved and may already have been displayed or spoken. Use a clear current traveler answer; never re-ask an answered question. If still missing, clarify before another optional question: '+latest.pendingClarification]:[])];}
+
 /** Raw speech is accepted durably before inference. It is never treated as a
  * parsed traveler fact until the normal AI/evidence pipeline validates it. */
 export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Date.now}:{persistence:Persistence;conversation:Conversation;scopeKey:string;now?:()=>number}){
@@ -61,6 +63,18 @@ export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Da
   work.get(scopeKey)?.controller.abort(aborted());work.delete(scopeKey);
   return {turnId:entry.turnId,revision:entry.revision,text:entry.text,base:entry.base};
  }
+ function previewContextNotes(text:string,supersedes?:string):string[]{
+  if(typeof text!=='string'||!text.trim()||text.length>4000||supersedes!==undefined&&!UUID.test(supersedes))throw new VoiceTurnConflict('Invalid speech preview.');
+  const state=read(),last=state.entries.at(-1),generation=conversation.captureGeneration();
+  const prior=supersedes?state.entries.find(entry=>entry.turnId===supersedes):undefined;
+  if(supersedes&&(!prior||prior!==last||prior.generation!==generation))throw new VoiceTurnConflict('Speech preview basis is stale.');
+  // An unapplied parent needs full fragment composition, never guess its final text.
+  if(prior&&!prior.appliedToken||!supersedes&&last&&!last.appliedToken&&last.generation===generation)throw new VoiceTurnConflict('Pending words must be accepted before speculation.');
+  const source=base(conversation.resume());
+  if(prior?.appliedToken){const committed=conversation.resume(prior.appliedToken);if(!committed||!same(users(committed),source.userTexts))throw new VoiceTurnConflict('Speech preview conversation changed.');}
+  if(source.userTexts.length>=80)throw new VoiceTurnConflict('Speech preview history is too long.');
+  return formatContextNotes({dialogue:[...(prior?.dialogue??[]),...(prior?.consultation?[{...(prior.consultation.question?{question:prior.consultation.reply}:{statement:prior.consultation.reply}),answer:text.trim()}]:[])].slice(-8),...((prior??last)?.pendingClarification?{pendingClarification:(prior??last)!.pendingClarification}:{})});
+ }
  function begin(input:{turnId:string;revision:number},userTexts:string[],signal:AbortSignal){
   const entry=read().entries.at(-1);
   if(!entry||!current(input.turnId,input.revision)||entry.appliedToken||!same([...entry.base.userTexts,entry.text],userTexts))throw new VoiceTurnConflict('This speech request is no longer current.');
@@ -72,7 +86,7 @@ export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Da
   const assertBasis=()=>{assertCurrent();if(!same(users(conversation.resume()),entry.base.userTexts))throw new VoiceTurnConflict('The conversation changed before this speech decision could be saved.');};
   return {signal:combined,assertCurrent,assertBasis,
    consultationReceipt(){return read().entries.at(-1)?.consultation;},
-   contextNotes(){const latest=read().entries.at(-1);return [...(latest?.consultation?['Already delivered pending assistant '+(latest.consultation.question?'question':'statement')+'; do not repeat it: '+latest.consultation.reply]:[]),...(latest?.dialogue?.length?['Pending dialogue context (assistant utterances are not traveler facts): '+JSON.stringify(latest.dialogue)]:[]),...(latest?.pendingClarification?['Required trip clarification remains unresolved and may already have been displayed or spoken. Use a clear current traveler answer; never re-ask an answered question. If still missing, clarify before another optional question: '+latest.pendingClarification]:[])];},
+   contextNotes(){return formatContextNotes(read().entries.at(-1));},
    recordConsultation(event:ConsultationEvent){assertBasis();if(event.turnId!==entry.turnId||event.revision!==entry.revision)throw new VoiceTurnConflict('This consultation belongs to another turn.');const state=read(),latest=state.entries.at(-1)!;if(latest.consultation)throw new VoiceTurnConflict('A consultation is already recorded.');persistence.set({...state,entries:[...state.entries.slice(0,-1),{...latest,consultation:event}]});},
    deferClarification(text:string){assertCurrent();const state=read(),latest=state.entries.at(-1)!;persistence.set({...state,entries:[...state.entries.slice(0,-1),{...latest,pendingClarification:text}]});},
    applied(token:string){
@@ -85,5 +99,5 @@ export function createVoiceTurnJournal({persistence,conversation,scopeKey,now=Da
  }
  function clear(){work.get(scopeKey)?.controller.abort(aborted());work.delete(scopeKey);persistence.remove();}
  function requiredClarification(){const entry=read().entries.at(-1);return entry&&entry.generation===conversation.captureGeneration()?entry.pendingClarification:undefined;}
- return {accept,begin,pending,current,clear,requiredClarification};
+ return {accept,begin,pending,current,clear,requiredClarification,previewContextNotes};
 }

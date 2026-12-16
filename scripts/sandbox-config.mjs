@@ -30,6 +30,8 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_CONSULTATION_FIRST',
   'BUSOLA_INDEPENDENT_CONSULTATION',
   'BUSOLA_COMPACT_INITIAL_DECISION',
+  'BUSOLA_SPECULATIVE_ADVISER',
+  'NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER',
   'SANDBOX_NOISE_INPUT',
   'SANDBOX_NOISE_AGENT',
   'SANDBOX_NOISE_CONFIG_PATH',
@@ -50,6 +52,7 @@ export function parseConfig(text) {
     }
     config[match[1]] = match[2].trim();
   }
+  for(const key of ['BUSOLA_SPECULATIVE_ADVISER','NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER'])if(config[key]!==undefined&&!['0','1'].includes(config[key]))throw Error('Invalid speculation flag');
   if (config.DEMO_ENV !== 'sandbox') throw Error('DEMO_ENV must be sandbox');
   const port = Number(config.SANDBOX_PORT);
   if (!/^\d+$/.test(config.SANDBOX_PORT || '') || port < PORT_MIN || port > PORT_MAX) {

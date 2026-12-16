@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSandboxVoice } from '@/hooks/useSandboxVoice';
 
 export interface VoiceAvatarPanelProps {
+  onSpeculate?:(text?:string)=>void;
   announcement?:{id:string;text:string;required?:boolean}|null;
   /**
    * Runs one orchestrator turn for spoken input and returns the sentence the
@@ -58,6 +59,7 @@ const PHASE_TEXT: Record<string, string> = {
  */
 export default function VoiceAvatarPanel({
   onVoiceTurn,
+  onSpeculate,
   announcement,
   greeting,
   onVoiceStop,
@@ -139,7 +141,7 @@ export default function VoiceAvatarPanel({
     stopRef.current?.();
   }, []);
 
-  const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true);
+  const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true,onSpeculate);
   useEffect(()=>{if(announcement)voice.announce(announcement.text,announcement.required);},[announcement,voice.announce]);
 
   // Readiness is checked only on an explicit click. This check does not grant

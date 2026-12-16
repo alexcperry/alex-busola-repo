@@ -146,6 +146,7 @@ export default function Page() {
   const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
   const engagementReady=useRef(true);
   const [advisorTick,setAdvisorTick]=useState(0);
+  const cancelSpeculationRef=useRef<(adopt?:{text:string})=>void>(()=>{});
   const advisorRequest=useRef<{controller:AbortController;scope?:string;jobId:string}|null>(null);
   const advisorAttempts=useRef(new Map<string,AdvisorLedger>());
   const currentTeam=useRef<TravelTeamUpdate|null>(null);currentTeam.current=travelTeam;
@@ -416,7 +417,7 @@ export default function Page() {
     if (!next || next.tripId !== conversationScope.current) {
       for(const controller of voiceCallControllers.current.keys())controller.abort();
       voiceStopGeneration.current+=1;voiceReceipt.current=null;lastVoiceInput.current=null;lastVoiceAcceptance.current=null;unsavedVoice.current=[];
-      cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchAnnouncement(null);
+      cancelSpeculationRef.current();cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchAnnouncement(null);
       cancelChat(); conversationRevision.current += 1;
       conversationScope.current = next?.tripId;
       conversationTransition.current = null;
@@ -445,7 +446,7 @@ export default function Page() {
 
   const runChat = useCallback(
     async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice';signal?:AbortSignal;voiceReceipt?:VoiceTurnReceipt;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void } = {}): Promise<OrchestratorResponse> => {
-      cancelAdvisor();cancelChat();setResearchAnnouncement(null);
+      cancelSpeculationRef.current(options.source==='voice'?{text}:undefined);cancelAdvisor();cancelChat();setResearchAnnouncement(null);
       const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const,committed:false };
       chatRequest.current = pending;
       const cancelOwned=()=>pending.controller.abort();
@@ -607,6 +608,21 @@ export default function Page() {
       .finally(()=>{if(advisorRequest.current===owned){advisorRequest.current=null;setAdvisorTick(tick=>tick+1);}});
   },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,advisorTick,call,cancelAdvisor,publishMessages]);
 
+
+  const speculativeRequest=useRef<{controller:AbortController;body:{text:string;conversationToken?:string;tripId?:string;supersedes?:string}}|null>(null);
+  const handleSpeculate=useCallback((text?:string)=>{
+    if(process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER!=='1')return;
+    const old=speculativeRequest.current;
+    if(old&&text?.trim()===old.body.text&&old.body.conversationToken===acceptedConversation.current.token&&old.body.tripId===conversationScope.current)return;
+    let cancelled:Promise<unknown>=Promise.resolve();
+    if(old){old.controller.abort();speculativeRequest.current=null;cancelled=call('/api/speculate',{method:'POST',body:JSON.stringify({...old.body,text:'',cancel:true})}).catch(()=>{});}
+    if(!text?.trim())return;
+    const body={text:text.trim(),conversationToken:acceptedConversation.current.token,tripId:conversationScope.current,supersedes:voiceReceipt.current&&voiceReceipt.current.scope===conversationScope.current?voiceReceipt.current.turnId:undefined};
+    const owned={controller:new AbortController(),body};speculativeRequest.current=owned;
+    void cancelled.then(()=>{if(!owned.controller.signal.aborted)return call('/api/speculate',{method:'POST',signal:owned.controller.signal,body:JSON.stringify(body)});}).catch(()=>{});
+  },[call]);
+  cancelSpeculationRef.current=adopt=>{const old=speculativeRequest.current;if(adopt&&old&&old.body.text===adopt.text.trim()&&old.body.conversationToken===acceptedConversation.current.token&&old.body.tripId===conversationScope.current){speculativeRequest.current=null;return;}handleSpeculate();};
+  useEffect(()=>()=>{cancelSpeculationRef.current();},[]);
 
   const handleVoiceTurn = useCallback(
     async (text: string,options?:{signal?:AbortSignal;turnId?:string;source?:'typed'|'voice';onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void}): Promise<string> => {
@@ -1114,7 +1130,7 @@ export default function Page() {
                 onClear={() => {
                   for(const controller of voiceCallControllers.current.keys())controller.abort();
                   voiceStopGeneration.current+=1;
-                  cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchRequest.current=null;researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchStage(null);setResearchAnnouncement(null);
+                  cancelSpeculationRef.current();cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchRequest.current=null;researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchStage(null);setResearchAnnouncement(null);
                   cancelChat();
                   conversationRevision.current += 1;
                   setPlannerView(null);
@@ -1184,7 +1200,7 @@ export default function Page() {
                   </p>
                 </section>
               ) : (
-                <VoiceAvatarPanel announcement={researchAnnouncement}
+                <VoiceAvatarPanel onSpeculate={handleSpeculate} announcement={researchAnnouncement}
                   onVoiceTurn={handleVoiceTurn}
                   greeting="Hi, I’m Busola, your travel adviser. What sort of trip do you have in mind?"
                   onVoiceStop={handleVoiceStop}

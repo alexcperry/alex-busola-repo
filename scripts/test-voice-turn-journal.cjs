@@ -199,3 +199,31 @@ test('required clarification context uses the next answer without claiming the q
   assert.match(notes,/may already have been displayed or spoken/);assert.match(notes,/never re-ask an answered question/);assert.doesNotMatch(notes,/not yet asked/);assert.match(b.text,/September 4/);
  }finally{f.cleanup()}
 });
+
+test('preview context is read-only and matches accepted initial and applied-parent context',()=>{
+ const f=fixture();try{
+  const before=f.read(),history=f.users();f.failWrites(true);const empty=f.journal.previewContextNotes('Gardens please.');assert.deepEqual(f.read(),before);assert.deepEqual(f.users(),history);f.failWrites(false);
+  const a=f.journal.accept(input('Gardens please.')),work=start(f,a);assert.deepEqual(work.contextNotes(),empty);
+  work.recordConsultation({kind:'consultation',requestId:randomUUID(),turnId:a.turnId,revision:a.revision,deliveryId:randomUUID(),reply:'Do you enjoy quiet walks?',question:true});
+  f.commit('preview-parent',[...a.base.userTexts,a.text]);work.applied('preview-parent');work.deferClarification('What dates suit you?');work.close();
+  const saved=f.read();f.failWrites(true);const notes=f.journal.previewContextNotes('Yes, in May.',a.turnId);assert.deepEqual(f.read(),saved);f.failWrites(false);
+  const b=f.journal.accept(input('Yes, in May.',a.turnId)),next=start(f,b);assert.deepEqual(next.contextNotes(),notes);assert.match(notes.join(' '),/quiet walks/);assert.match(notes.join(' '),/What dates/);
+ }finally{f.cleanup()}
+});
+test('preview refuses pending, stale or nonlatest parents without mutating the journal',()=>{
+ const f=fixture();try{
+  const a=f.journal.accept(input('A thought'));const before=f.read();assert.throws(()=>f.journal.previewContextNotes('and another',a.turnId),VoiceTurnConflict);assert.throws(()=>f.journal.previewContextNotes('new'),VoiceTurnConflict);assert.deepEqual(f.read(),before);
+  f.setGeneration('changed');assert.throws(()=>f.journal.previewContextNotes('new',a.turnId),VoiceTurnConflict);assert.deepEqual(f.read(),before);
+ }finally{f.cleanup()}
+});
+
+test('preview rejects changed committed history and nonlatest applied parent read-only',()=>{
+ const f=fixture();try{
+  const a=f.journal.accept(input('Gardens')),w=start(f,a);f.commit('applied-a',[...a.base.userTexts,a.text]);w.applied('applied-a');w.close();
+  f.commit('other-history',['Entirely different trip']);const before=f.read();assert.throws(()=>f.journal.previewContextNotes('Yes',a.turnId),VoiceTurnConflict);assert.deepEqual(f.read(),before);
+  f.commit('applied-a',[...a.base.userTexts,a.text]);const b=f.journal.accept(input('Art galleries',a.turnId)),v=start(f,b);f.commit('applied-b',[...b.base.userTexts,b.text]);v.applied('applied-b');v.close();const saved=f.read();assert.throws(()=>f.journal.previewContextNotes('Yes',a.turnId),VoiceTurnConflict);assert.deepEqual(f.read(),saved);
+ }finally{f.cleanup()}
+});
+test('preview rejects eighty or more accepted history turns without writing',()=>{
+ for(const count of [80,81]){const f=fixture(Array.from({length:count},(_,i)=>'Turn '+i));try{const before=f.read();f.failWrites(true);assert.throws(()=>f.journal.previewContextNotes('Gardens'),VoiceTurnConflict);assert.deepEqual(f.read(),before);f.failWrites(false)}finally{f.cleanup()}}
+});

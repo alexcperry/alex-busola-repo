@@ -5,7 +5,7 @@ Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLEle
 Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
 const React=require('react'),{act}=React,{createRoot}=require('react-dom/client');
 process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW='1';process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE='1';
-let voice,conversation,fetcher;
+let voice,conversation,controls,fetcher;
 function compiled(file,requireHook){
  const loaded=new Module(file);loaded.filename=file;loaded.paths=Module._nodeModulePaths(path.dirname(file));
  if(requireHook)loaded.require=requireHook;
@@ -20,6 +20,7 @@ const Page=compiled(filename,name=>{
  if(name==='@/components/OptionCard')return{CATEGORY_TEXT:{},optionId:o=>o.result.supplierProductId};
  if(name==='@/components/VoiceAvatarPanel')return{__esModule:true,default:p=>{voice=p;return null}};
  if(name==='@/components/ConversationPanel')return{__esModule:true,default:p=>{conversation=p;return null}};
+ if(name==='@/components/LivingTripControls')return{__esModule:true,default:p=>{controls=p;return null}};
  if(name==='@/components/TravelTeamPanel')return{__esModule:true,default:()=>null,travelTeamScope:brief=>JSON.stringify(brief)};
  if(name.startsWith('@/components/'))return{__esModule:true,default:()=>null};
  return native(name);
@@ -34,19 +35,21 @@ const userTexts=messages=>messages.filter(m=>m.role==='user').map(m=>m.content);
 
 function fixture(initialUsers=['Our budget is EUR 5500.']){
  let stored=null,head='initial-context',serial=0;
- const records=new Map(),accepts=[],chats=[],researches=[],advisers=[];
+ const records=new Map(),accepts=[],chats=[],researches=[],advisers=[],speculations=[];
  function commit(token,texts){
   records.set(token,{conversationToken:token,messages:texts.slice(-8).flatMap(text=>[{role:'user',content:text.length>1800?text.slice(0,1800)+' [truncated]':text},{role:'assistant',content:'Recorded response.'}]),acceptedMessages:texts.map(content=>({role:'user',content})),savedAt:1,offersExpired:false});head=token;
  }
  commit(head,initialUsers);
  const conversationStore={resume:token=>structuredClone(records.get(token??head)??null),captureGeneration:()=> 'generation'};
  const journal=createVoiceTurnJournal({scopeKey:'ui-'+randomUUID(),conversation:conversationStore,persistence:{get:()=>structuredClone(stored),set:v=>{stored=structuredClone(v)},remove:()=>{stored=null}}});
- const f={journal,accepts,chats,researches,advisers,initialUsers,conversationStore,acceptHook:null,chatHook:null,researchHook:null,cleanup:()=>journal.clear()};
+ const f={journal,accepts,chats,researches,advisers,speculations,initialUsers,conversationStore,acceptHook:null,chatHook:null,researchHook:null,cleanup:()=>journal.clear()};
  f.fetch=async(url,init)=>{
-  if(url==='/api/trip')return response(null);
+  if(String(url).startsWith('/api/trip'))return response(null);
   if(url==='/api/memory')return response({memoryEnabled:false,pendingConsent:[]});
-  if(url==='/api/chat'&&!init.method)return response({...conversationStore.resume(),consultationFirst:true,pendingVoice:journal.pending()});
+  if(String(url).startsWith('/api/chat')&&!init.method)return response({...conversationStore.resume(),consultationFirst:true,pendingVoice:journal.pending()});
   const body=init.body?JSON.parse(init.body):null;
+  if(url==='/api/speculate'){speculations.push({body,signal:init.signal});return response({status:body.cancel?'cancelled':'started'});}
+  if(url==='/api/chat'&&init.method==='DELETE'){journal.clear();return response({cleared:true});}
   if(url==='/api/advisor'){advisers.push(body);if(f.advisorHook)return f.advisorHook(body);throw Error('Unexpected adviser request');}
   if(url==='/api/research'){
    researches.push(body);if(f.researchHook)return f.researchHook(body);
@@ -311,4 +314,21 @@ for(const reset of ['new-turn','stop'])test(`same-tick research completion canno
   else {const next=await begin('September fourth to eleventh.',{turnId:randomUUID()});await finish(next.promise);}
   assert.equal(voice.announcement,null,'explicit stop or a new traveler turn clears stale required speech');
  }finally{tail.resolve();await act(async()=>{await call?.promise.catch(()=>{})});await close()}
+});
+
+
+for(const mode of ['matching voice','changed voice','typed turn','clear','scope change'])test(`actual page speculation adoption and invalidation: ${mode}`,async()=>{
+ const previous=process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER;process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER='1';
+ const f=fixture(),close=await mount(f);try{
+  const text='Keep our food tour.';await act(async()=>{voice.onSpeculate(text);await Promise.resolve();});
+  assert.equal(f.speculations.length,1);const started=f.speculations[0];assert.equal(started.body.text,text);assert.equal(started.signal.aborted,false);
+  if(mode==='clear')await act(async()=>{conversation.onClear();await Promise.resolve()});
+  else if(mode==='scope change')await act(async()=>{controls.onChange({tripId:'another-trip',title:'Another trip',destination:'Oslo',components:[],events:[],version:1});await Promise.resolve()});
+  else {const request=await begin(mode==='changed voice'?'Change our food tour.':text,{turnId:randomUUID(),source:mode==='typed turn'?'typed':'voice'});await finish(request.promise);}
+  if(mode==='matching voice'){
+   assert.equal(f.speculations.length,1,'normal exact voice admission must not POST cancel');assert.equal(started.signal.aborted,false,'matching normal voice must preserve the prefetch request');assert.equal(f.chats.length,1);
+  }else{
+   assert.equal(started.signal.aborted,true,'mismatched input or lifecycle change aborts the owned prefetch');assert.equal(f.speculations.filter(x=>x.body.cancel===true).length,1,'server cancellation is sent once');assert.equal(f.speculations.find(x=>x.body.cancel).body.conversationToken,started.body.conversationToken,'cancel preserves original basis');
+  }
+ }finally{await close();if(previous===undefined)delete process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER;else process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER=previous;}
 });

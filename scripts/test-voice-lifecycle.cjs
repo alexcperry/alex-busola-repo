@@ -49,10 +49,10 @@ const native = Module.createRequire(file);
 loaded.require = name => name === '@/lib/noise-input-client' ? {openNoiseInput:async options=>{noiseOptions=options;return {close:async()=>{}}}} : name === 'simli-client' ? { SimliClient: FakeRenderer, LogLevel: { ERROR: 0 } } : native(name.startsWith('@/') ? path.join(root, 'src', name.slice(2)) : name);
 loaded._compile(compiled.outputText, file);
 const useSandboxVoice = loaded.exports.useSandboxVoice;
-let turnHandler=async()=>({text:'Fixture answer'}),stopHandler=()=>{};
-function Harness() { hook = useSandboxVoice((...args)=>turnHandler(...args), () => 'Fixture greeting', ()=>stopHandler()); return React.createElement('div', { ref: hook.avatarRef }); }
+let turnHandler=async()=>({text:'Fixture answer'}),stopHandler=()=>{},speculationHandler=()=>{};
+function Harness() { hook = useSandboxVoice((...args)=>turnHandler(...args), () => 'Fixture greeting', ()=>stopHandler(),true,(...args)=>speculationHandler(...args)); return React.createElement('div', { ref: hook.avatarRef }); }
 function setup() {
- turnHandler=async()=>({text:'Fixture answer'});stopHandler=()=>{};
+ turnHandler=async()=>({text:'Fixture answer'});stopHandler=()=>{};speculationHandler=()=>{};
  pcmNodes=[];latestRenderer=null;startWait=null;sendFailureOnce=false;noiseOptions=null;
  worklet = null; socket = null; playCalls = 0; denyPlay = false; stopWait = null; sessionStarts = 0;
  getMedia = async () => {
@@ -376,4 +376,15 @@ test('microphone recovery discards uncommitted fragments instead of stitching th
   await act(async()=>{noiseOptions.onRecoveryState('ready');result('Keep my existing budget.');clock.tick(750)});assert.equal(hook.inputRecovering,false);assert.deepEqual(calls,['Keep my existing budget.']);
   const late=noiseOptions.onRecoveryState;await act(async()=>hook.stop());await act(async()=>late('reconnecting'));assert.equal(hook.inputRecovering,false);
  }finally{clock?.restore();await close();}
+});
+
+
+test('speculative work starts on soft endpoint without submitting unfinished speech and invalidates on resumption',async()=>{
+ setup();const draft=[],commits=[];speculationHandler=text=>draft.push(text);turnHandler=async text=>{commits.push(text);return undefined};const close=await mount();let clock;
+ try{await act(async()=>hook.start());clock=fakeSpeechGraceClock();const receive=m=>socket.onmessage({data:JSON.stringify(m)});const stable=text=>receive({type:'Results',is_final:true,speech_final:true,channel:{alternatives:[{transcript:text,confidence:.99}]}});
+ await act(async()=>stable('Our budget is five thousand five hundred euros.'));assert.equal(draft.at(-1),'Our budget is five thousand five hundred euros.');assert.deepEqual(commits,[]);
+ await act(async()=>{clock.tick(300);receive({type:'SpeechStarted'});receive({type:'Results',is_final:false,channel:{alternatives:[{transcript:'actually',confidence:.99}]}})});assert.equal(draft.at(-1),undefined);assert.deepEqual(commits,[]);
+ await act(async()=>{stable('Actually five thousand two hundred fifty euros.');clock.tick(750)});assert.equal(commits.length,1);assert.match(commits[0],/five thousand five hundred.*five thousand two hundred fifty/);
+ await act(async()=>hook.toggleMute());assert.equal(draft.at(-1),undefined);await act(async()=>hook.stop());assert.equal(draft.at(-1),undefined);
+ }finally{clock?.restore();await close()}
 });

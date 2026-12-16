@@ -1662,3 +1662,30 @@ test('known-budget money requests omit unusable consultation generation but reta
   assert.equal(calls,1);assert.equal(delivered,0);assert.equal(result.brief.budget,5250);assert.equal(result.action,'revise');assert.equal(result.brief.destination,brief.destination);assert.equal(savedState.brief.budget,5500);
  }}finally{if(native===undefined)delete process.env.BUSOLA_INDEPENDENT_CONSULTATION;else process.env.BUSOLA_INDEPENDENT_CONSULTATION=native;}
 });
+
+test('a new interest cannot trigger the same unanswered optional question again',async()=>{
+ const question='Do you prefer boutique hotels or larger properties?';const messages=[msg('I prefer quiet rooms and relaxed breakfasts.'),{role:'assistant',content:'For peaceful stays, '+question},msg('I also enjoy architecture photography.')];
+ const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:'Architecture gives you plenty to photograph; '+question,reason:'Respond to the new interest.'};
+ await assert.rejects(decideTravelTurn({messages,savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model(proposal)}),error=>error.code==='model_evidence_invalid'&&/optional question/i.test(error.message));
+ const fresh=await decideTravelTurn({messages,savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model({...proposal,reply:'Architecture photography fits beautifully into an unhurried walk.'})});assert.match(fresh.reply,/photography/);
+});
+test('a traveler can explicitly request repetition and required clarifications remain allowed',async()=>{
+ const question='Do you prefer boutique hotels or larger properties?';const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:question,reason:'Repeat what the traveler requested.'};
+ assert.equal((await decideTravelTurn({messages:[{role:'assistant',content:question},msg('Please repeat that question.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model(proposal)})).reply,question);
+ const missing={...brief,startDate:null,endDate:null};const dates='Which travel dates should I use?';assert.equal((await decideTravelTurn({messages:[{role:'assistant',content:dates},msg('I enjoy architecture photography.')],savedState:{brief:missing},backgroundResearch:true,signal:signal(),runModel:model({...proposal,action:'ask',reply:dates})})).reply,dates);
+});
+
+test('a negated request to repeat does not authorize another optional question',async()=>{
+ const question='Do you prefer boutique hotels or larger properties?';const proposal={action:'answer',briefPatch:{},notes:[],keepOfferIds:[],reply:question,reason:'Respond to the disclosure.'};
+ await assert.rejects(decideTravelTurn({messages:[{role:'assistant',content:question},msg('Please do not repeat that question. I enjoy architecture photography.')],savedState:{brief},backgroundResearch:true,signal:signal(),runModel:model(proposal)}),error=>error.code==='model_evidence_invalid'&&/optional question/i.test(error.message));
+});
+test('an early streamed duplicate optional question is silent while the final new preference is retained',async()=>{
+ const question='Do you prefer guided walks or exploring independently?',seen=[];
+ const messages=[msg('I prefer quiet rooms and relaxed breakfasts.'),{role:'assistant',content:question},msg('I enjoy architecture photography.')];
+ const core={action:'answer',briefPatch:{interests:{value:['food tour','architecture photography'],evidence:1}},addNotes:['Architecture photography'],reply:'Architecture photography fits an unhurried walk through the streets.',keepOfferIds:[]};
+ const result=await decideTravelTurn({messages,savedState:{brief},backgroundResearch:true,incrementalDecision:true,consultationFirst:true,onConsultation:async reply=>{seen.push(reply);return true;},signal:signal(),runModel:async(_messages,_signal,options)=>{
+  await options.onContentSnapshot({content:'{"consultation":'+JSON.stringify({mode:'consult',reply:question}),provider:'offline'});assert.equal(seen.length,0);
+  const content=JSON.stringify({consultation:{mode:'consult',reply:question},decision:core,profileFacts:[]});await options.onContentSnapshot({content,provider:'offline'});return {content,provider:'offline'};
+ }});
+ assert.equal(seen.length,0);assert.ok(result.brief.interests.includes('architecture photography'));assert.equal(result.brief.budget,1800);assert.match(result.reply,/photography/);await result.profileTail;
+});
