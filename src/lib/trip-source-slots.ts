@@ -1,5 +1,5 @@
 import type {PlannerBrief,PlannerKind} from './trip-planner-types';
-export interface SourceSlot {id:string;kind:PlannerKind;label:string;origin:string;destination:string;startDate:string;endDate:string;mode:'oneway'|'room'|'airport-arrival'|'airport-departure'|'intercity'|'experience';occupancy?:number;}
+export interface SourceSlot {id:string;kind:PlannerKind;label:string;origin:string;destination:string;startDate:string;endDate:string;mode:'oneway'|'room'|'airport-arrival'|'airport-departure'|'intercity'|'experience';occupancy?:number;requiresFlightSlot?:string;}
 const kinds:PlannerKind[]=['flight','stay','transfer','activity'];
 export function sourceSlots(b:PlannerBrief):SourceSlot[] {
  const stops=b.stops;
@@ -14,9 +14,11 @@ export function sourceSlots(b:PlannerBrief):SourceSlot[] {
  }
  for(const [n,s] of stops.entries()){
   if(wanted.includes('stay')){
-   const occupancy=b.roomOccupancies?.length?b.roomOccupancies:[undefined];
+   const party=(b.adults??0)+(b.children??0);
+   const implicitSharedRoom=b.rooms==null&&party>0&&party<=2&&(b.children??0)===0&&!b.roomOccupancies?.length;
+   const occupancy=b.roomOccupancies?.length?b.roomOccupancies:[b.rooms===1&&party>0||implicitSharedRoom?party:undefined];
    for(const [room,count] of occupancy.entries()){
-    out.push({id:`stay_${n+1}_${room+1}`,kind:'stay',mode:'room',origin:'',destination:s.city,startDate:s.checkIn,endDate:stops[n+1]?.checkIn??b.endDate,label:`${s.city} · ${count===1?'Single room':count===2?'Double room':count?`Room for ${count}`:'Stay'}`,occupancy:count});
+    out.push({id:`stay_${n+1}_${room+1}`,kind:'stay',mode:'room',origin:'',destination:s.city,startDate:s.checkIn,endDate:stops[n+1]?.checkIn??b.endDate,label:`${s.city} · ${count===1?'Single room':count===2?'Double room':count?`Room for ${count}`:'Stay'}${implicitSharedRoom?' (assuming one shared room)':''}`,occupancy:count});
    }
   }
   if(n>0&&wanted.includes('transfer'))point(`transfer_${n}`,'transfer','intercity',stops[n-1].city,s.city,s.checkIn,`Intercity: ${stops[n-1].city} → ${s.city}`);
@@ -35,4 +37,14 @@ export function sourceSlots(b:PlannerBrief):SourceSlot[] {
 }
 export function slotBrief(b:PlannerBrief,s:SourceSlot):PlannerBrief{
  return {...b,origin:s.origin,destination:s.destination,startDate:s.startDate,endDate:s.endDate,...(s.occupancy?{rooms:1,adults:s.occupancy,children:0}:{})};
+}
+
+/** Source airport legs as alternatives; only the AI's eventual air choice makes them required. */
+export function sourceCandidateSlots(b:PlannerBrief):SourceSlot[]{
+ const base=sourceSlots(b),access:SourceSlot[]=[];
+ for(const leg of base.filter(slot=>slot.mode==='intercity')){
+  access.push({id:leg.id+'_to_airport',kind:'transfer',mode:'airport-departure',origin:'',destination:leg.origin,startDate:leg.startDate,endDate:leg.startDate,label:leg.origin+' city → airport for intercity flight',requiresFlightSlot:leg.id});
+  access.push({id:leg.id+'_from_airport',kind:'transfer',mode:'airport-arrival',origin:'',destination:leg.destination,startDate:leg.startDate,endDate:leg.startDate,label:leg.destination+' airport → city after intercity flight',requiresFlightSlot:leg.id});
+ }
+ return [...base,...access];
 }

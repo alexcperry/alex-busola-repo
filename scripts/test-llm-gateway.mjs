@@ -17,7 +17,7 @@ const quiet = async run => { const info = console.info, warn = console.warn; con
 test('the original Headroom/OmniRoute settings resolve to the omniroute profile', () => {
   const gateway = resolveGateway({ LOCAL_LLM_URL: LEGACY_GATEWAY_URL, LOCAL_LLM_MODEL: LEGACY_GATEWAY_ROUTE });
   assert.equal(gateway.profile, 'omniroute');
-  assert.deepEqual(gateway.keyNames, ['BUSOLA_LLM_API_KEY', 'OMNIROUTE_ENDPOINT_TOKEN']);
+  assert.deepEqual(gateway.keyNames, ['BUSOLA_LLM_API_KEY', 'OMNIROUTE_KEY_BUSOLA', 'OMNIROUTE_ENDPOINT_TOKEN']);
 });
 
 test('any other gateway defaults to the standard openai-compatible profile', () => {
@@ -89,9 +89,37 @@ test('structured calls follow the configured JSON mode, without Headroom tags', 
       env: { ...standard, BUSOLA_LLM_JSON_MODE: mode }, jsonSchema: { type: 'object' }, authorize: () => 'k',
       fetcher: async (_url, options) => { body = JSON.parse(options.body); return reply('{"ok":true}'); } }));
     assert.equal(body.response_format?.type, expected, mode);
-    assert.equal(body.messages[0].content, 'DATA {"a":1}');
+    const user = body.messages.at(-1);
+    assert.equal(user.role, 'user');
+    assert.equal(user.content, 'DATA {"a":1}');
+    // When the provider cannot enforce the schema, the contract is stated to the model instead.
+    const system = body.messages.find(m => m.role === 'system');
+    if (mode === 'json_schema') assert.equal(system, undefined);
+    else assert.match(system.content, /Output schema: \{"type":"object"\}/);
   }
 });
+
+test('the foreground combo is selected automatically and cannot be configured as the base route', () => {
+  assert.throws(() => resolveGateway({ LOCAL_LLM_URL: LEGACY_GATEWAY_URL, LOCAL_LLM_MODEL: 'busola-ai-foreground-zero-cost' }), /selected automatically/);
+});
+
+test('adjacent turns from the same speaker are merged for providers that require alternation', async () => {
+  let body;
+  await quiet(() => requestSandboxLLM([{ role: 'user', content: 'one' }, { role: 'user', content: 'two' }], undefined, {
+    env: standard, authorize: () => 'k', fetcher: async (_url, options) => { body = JSON.parse(options.body); return reply('ok'); } }));
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'one\n\ntwo' }]);
+});
+
+test('a streaming caller on a standard provider receives one final snapshot', async () => {
+  const snapshots = [];
+  const result = await quiet(() => requestSandboxLLM([{ role: 'user', content: 'hi' }], undefined, {
+    env: standard, authorize: () => 'k', taskPurpose: 'foreground', streamResponse: true,
+    onContentSnapshot: async snapshot => { snapshots.push(snapshot); return true; },
+    fetcher: async (_url, options) => { assert.equal(JSON.parse(options.body).stream, false); return reply('hello'); } }));
+  assert.deepEqual(snapshots, [{ content: 'hello', model: 'example-model-1-2026', provider: 'api-example-com' }]);
+  assert.equal(result.content, 'hello');
+});
+
 
 test('a provider that omits the model name falls back to the configured model; an invalid one is rejected', async () => {
   const noModel = new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'hi' } }] }), { status: 200 });

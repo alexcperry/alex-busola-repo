@@ -102,6 +102,7 @@ test('no application source hardcodes a path on the original developer machine',
     'src/lib/firecrawl-key.ts', 'src/lib/simli-key.ts', 'src/lib/sandbox-voice-secrets.mjs', 'src/lib/browserbase-page.mjs',
     'src/lib/trusted-assistant-persona.mjs', 'src/lib/cammy-demo-channels.mjs', 'src/lib/busola-brain-memory.mjs',
     'src/lib/busola-profile-memory.mjs', 'src/lib/busola-omniroute.mjs', 'scripts/qualify-gateway.mjs', 'scripts/cammy_busola_phone.py',
+    'src/lib/noise-input-broker.mjs', 'src/lib/llm-gateway.mjs',
   ];
   const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
   for (const file of files) assert.ok(!readFileSync(path.join(root, file), 'utf8').includes('/Users/atescivitci'), file);

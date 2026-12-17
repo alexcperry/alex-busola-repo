@@ -67,3 +67,33 @@ test('arbitrary non-food experiences can be pinned using natural wording',()=>{
  const b=replay(seed,'Trim €100 while keeping the pottery class');assert.deepEqual(b.brief.protectedInterests,['pottery class']);assert.equal(b.brief.budget.amount,1700);
  const c=replay(seed,'Leave the gallery visit in the itinerary');assert.deepEqual(c.brief.protectedInterests,['gallery visit']);
 });
+
+test('spoken US dollar budgets survive followups without being confused with supplier prices',()=>{
+ for(const phrase of ['10,000 US dollars','10,000 U.S. dollars','USD 10,000','$10,000']) {
+ const a=replay('Plan a trip from Boston to Paris, December 1–8, 2027, three adults, two rooms.', 'Our budget is '+phrase);
+ assert.deepEqual(a.brief.budget,{amount:10000,currency:'USD'},phrase);
+ const b=replay('Plan a trip from Boston to Paris, December 1–8, 2027, three adults, two rooms.', 'Our budget is '+phrase,'Cut our budget by USD 250');
+ assert.deepEqual(b.brief.budget,{amount:9750,currency:'USD'},phrase);
+ }
+});
+
+test('spoken currency budgets retain exact values without converting dates or ticket prices',()=>{
+ for(const [amount,words]of [[1200,'twelve hundred euros'],[1500,'one thousand five hundred euros'],[5500,'five thousand five hundred euros'],[10000,'ten thousand US dollars']]){
+  const r=replay(`Two adults from Edinburgh to Copenhagen. Our total budget is ${words}. Please ask before searching.`);
+  assert.equal(r.brief.budget?.amount,amount,words);
+  assert.equal(r.brief.budget?.currency,amount===10000?'USD':'EUR');
+ }
+ assert.equal(replay('A tour costs twelve hundred euros per person.').brief.budget,null);
+ assert.equal(replay('Our budget is twelve hundred euros.','Cut the budget by two hundred and fifty euros.').brief.budget.amount,950);
+});
+
+test('spoken decimal compounds are parsed completely, never as their suffix',()=>{
+ for(const [phrase,amount]of [['one point five thousand euros',1500],['zero point seven five thousand euros',750],['twelve hundred and fifty euros',1250]])assert.equal(replay('Our budget is '+phrase+'.').brief.budget?.amount,amount,phrase);
+ assert.equal(replay('Our budget is one point twenty five thousand euros.').brief.budget,null);
+});
+
+test('currency-first spoken amounts retain the budget without absorbing traveler counts',()=>{
+ for(const [phrase,amount]of [['US dollars ten thousand for the two of us',10000],['USD ten thousand',10000],['euros five thousand five hundred',5500],['GBP one point five thousand',1500]])assert.equal(replay('Set our total budget at '+phrase+'.').brief.budget?.amount,amount,phrase);
+ for(const phrase of ['USD one point twenty five thousand','USD one and a half thousand','USD one quarter million','USD two thirds of a million'])assert.equal(replay(phrase+'.').brief.budget,null,phrase);
+ assert.equal(replay('USD ten thousand and two travelers.').brief.budget,null);
+});

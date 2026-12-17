@@ -87,3 +87,12 @@ test('aborting from progress suppresses later events already buffered in the sam
  const raw=event('progress',{stage:'understanding_request'})+event('progress',{stage:'answering'})+event('result',{status:200,body:{reply:'Already buffered but cancelled.'}});
  await assert.rejects(readChatEventStream(wire([raw]),{signal:controller.signal,onProgress:stage=>{seen.push(stage);controller.abort();}}),e=>e.name==='AbortError');assert.deepEqual(seen,['understanding_request']);
 });
+
+test('consultation transport remains distinct from acceptance and rejects duplicate delivery',async()=>{
+ const {readChatEventStream}=load(),q={kind:'consultation',requestId:'req',turnId:'turn',revision:1,deliveryId:'delivery',reply:'What pace do you prefer?',question:true},seen=[];
+ const out=await readChatEventStream(wire([event('consultation',q),event('result',{status:200,body:{reply:'Pending extraction failed.',aiStatus:'unavailable',consultationDeliveryId:'delivery',consultationFollowup:'failure'}})]),{onConsultationResult:q=>seen.push(q)});assert.equal(seen.length,1);assert.equal(out.aiStatus,'unavailable');const duplicates=[];await readChatEventStream(wire([event('consultation',q),event('consultation',q),event('result',{status:200,body:{}})]),{onConsultationResult:q=>duplicates.push(q)});assert.equal(duplicates.length,1);await assert.rejects(readChatEventStream(wire([event('consultation',q),event('consultation',{...q,reply:'Different?'}),event('result',{status:200,body:{}})])));
+});
+
+test('an HTTP error cannot dispatch a consultation before its terminal failure',async()=>{
+ const {readChatEventStream}=load(),q={kind:'consultation',requestId:'req',turnId:'turn',revision:1,deliveryId:'delivery',reply:'What pace do you prefer?',question:true};let calls=0;const source=wire([event('consultation',q),event('result',{status:503,body:{error:'Unavailable'}})]);const bad=new Response(source.body,{status:503,headers:source.headers});await assert.rejects(readChatEventStream(bad,{onConsultationResult:()=>calls++}));assert.equal(calls,0);
+});

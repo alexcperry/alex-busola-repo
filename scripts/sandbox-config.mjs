@@ -45,6 +45,18 @@ export const ALLOWED_KEYS = new Set([
   'BUSOLA_LLM_FALLBACK_PROFILE',
   'BUSOLA_LLM_FALLBACK_JSON_MODE',
   'BUSOLA_LLM_FALLBACK_PROVIDER_NAME',
+  'BUSOLA_CONCURRENT_ADVISOR',
+  'BUSOLA_SPECIALIST_TEAM',
+  'BUSOLA_INCREMENTAL_DECISION',
+  'BUSOLA_INTERACTIVE_REASONING',
+  'BUSOLA_CONSULTATION_FIRST',
+  'BUSOLA_INDEPENDENT_CONSULTATION',
+  'BUSOLA_COMPACT_INITIAL_DECISION',
+  'BUSOLA_SPECULATIVE_ADVISER',
+  'NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER',
+  'SANDBOX_NOISE_INPUT',
+  'SANDBOX_NOISE_AGENT',
+  'SANDBOX_NOISE_CONFIG_PATH',
 ]);
 
 export const SANDBOX_GATEWAY = 'http://127.0.0.1:8791/v1/chat/completions';
@@ -62,6 +74,7 @@ export function parseConfig(text) {
     }
     config[match[1]] = match[2].trim();
   }
+  for(const key of ['BUSOLA_SPECULATIVE_ADVISER','NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER'])if(config[key]!==undefined&&!['0','1'].includes(config[key]))throw Error('Invalid speculation flag');
   if (config.DEMO_ENV !== 'sandbox') throw Error('DEMO_ENV must be sandbox');
   const port = Number(config.SANDBOX_PORT);
   if (!/^\d+$/.test(config.SANDBOX_PORT || '') || port < PORT_MIN || port > PORT_MAX) {
@@ -77,6 +90,15 @@ export function parseConfig(text) {
   if (config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE !== undefined && !['0', '1'].includes(config.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE)) throw Error('Invalid public voice flag');
   if (config.SANDBOX_VOICE_ID && config.SANDBOX_VOICE_ID !== 'EST9Ui6982FZPSi7gCHi') throw Error('Unapproved sandbox voice ID');
   if (config.SANDBOX_TTS_MODEL && !SPEECH_MODELS.includes(config.SANDBOX_TTS_MODEL)) throw Error('Unsupported sandbox speech model');
+  if(config.SANDBOX_NOISE_AGENT!==undefined&&!['busola-noise-input-v1','busola-noise-input-v025-staging'].includes(config.SANDBOX_NOISE_AGENT))throw Error('Invalid noise input agent');
+  if (config.SANDBOX_NOISE_INPUT!==undefined&&!['0','1'].includes(config.SANDBOX_NOISE_INPUT)) throw Error('Invalid noise input flag');
+  if (config.BUSOLA_CONCURRENT_ADVISOR !== undefined && !['0','1'].includes(config.BUSOLA_CONCURRENT_ADVISOR)) throw Error('Invalid concurrent advisor flag');
+  if (config.BUSOLA_INCREMENTAL_DECISION !== undefined && !['0','1'].includes(config.BUSOLA_INCREMENTAL_DECISION)) throw Error('Invalid incremental decision flag');
+  if (config.BUSOLA_INTERACTIVE_REASONING !== undefined && !['0','1'].includes(config.BUSOLA_INTERACTIVE_REASONING)) throw Error('Invalid interactive reasoning flag');
+  if(config.BUSOLA_COMPACT_INITIAL_DECISION!==undefined&&!['0','1'].includes(config.BUSOLA_COMPACT_INITIAL_DECISION))throw Error('Invalid compact initial decision flag');
+  if(config.BUSOLA_INDEPENDENT_CONSULTATION!==undefined&&!['0','1'].includes(config.BUSOLA_INDEPENDENT_CONSULTATION))throw Error('Invalid independent consultation flag');
+  if (config.BUSOLA_CONSULTATION_FIRST !== undefined && !['0','1'].includes(config.BUSOLA_CONSULTATION_FIRST)) throw Error('Invalid consultation first flag');
+  if (config.BUSOLA_SPECIALIST_TEAM !== undefined && !['0','1'].includes(config.BUSOLA_SPECIALIST_TEAM)) throw Error('Invalid specialist team flag');
   if (config.BUSOLA_SUPPLIER_MODE && !['mock', 'live'].includes(config.BUSOLA_SUPPLIER_MODE)) throw Error('BUSOLA_SUPPLIER_MODE must be mock or live');
   return config;
 }

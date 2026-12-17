@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 export const SECRET_NAMES = Object.freeze({
   BUSOLA_LLM_API_KEY: 'AI gateway API key (primary)',
   BUSOLA_LLM_FALLBACK_API_KEY: 'AI gateway API key (fallback, optional)',
+  OMNIROUTE_KEY_BUSOLA: 'Legacy: Busola-specific Headroom/OmniRoute key',
   OMNIROUTE_ENDPOINT_TOKEN: 'Legacy name for the primary AI gateway key (Headroom/OmniRoute)',
   FIRECRAWL_API_KEY: 'Public web search and page reading',
   BROWSERBASE_API_KEY: 'Hosted browser page reading',
@@ -29,6 +30,9 @@ export const SECRET_NAMES = Object.freeze({
   TWILIO_ACCOUNT_SID: 'Phone and SMS carrier (phone adapter)',
   TWILIO_AUTH_TOKEN: 'Phone and SMS carrier (phone adapter)',
   TWILIO_NUMBER_LOCAL: 'Phone and SMS sender number (phone adapter)',
+  LIVEKIT_URL: 'Optional noise-isolated voice input (LiveKit, wss:// URL)',
+  LIVEKIT_API_KEY: 'Optional noise-isolated voice input (LiveKit)',
+  LIVEKIT_API_SECRET: 'Optional noise-isolated voice input (LiveKit)',
 });
 
 /** Service addresses: environment variable and single-host default. */

@@ -7,6 +7,8 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as requestContext from '../src/lib/sandbox-request-context.mjs';
 import * as chatStream from '../src/lib/chat-stream.ts';
+import * as clientProfiles from '../src/lib/client-profile-repository.mjs';
+import * as voiceJournalModule from '../src/lib/voice-turn-journal.ts';
 
 // Run the actual route with isolated data and gateway dependencies. No server,
 // model, credentials, global store or supplier request is used by this suite.
@@ -35,11 +37,11 @@ function loadMetadata(name) {
 }
 const intentModule = loadMetadata('intent');
 
-function realContextStore() {
+function realContextStore({durable=false,rows=new Map()}={}) {
   const modules = new Map([['./price-display', priceModule.exports]]);
   function load(name) {
     if (name === 'node:crypto') return nodeCrypto;
-    assert.ok(['./conversation-context', './contract', './price-display'].includes(name));
+    assert.ok(['./conversation-context', './durable-conversation-context', './contract', './price-display'].includes(name));
     if (modules.has(name)) return modules.get(name);
     const module = { exports: {} };
     modules.set(name, module.exports);
@@ -48,7 +50,7 @@ function realContextStore() {
     }).outputText, { module, exports: module.exports, require: load, Buffer, structuredClone, Date });
     return module.exports;
   }
-  return load('./conversation-context').createConversationContextStore();
+  return durable?load('./durable-conversation-context').createDurableConversationContextStore({persistence:{get:key=>rows.get(key)??null,set:(key,value)=>rows.set(key,structuredClone(value)),remove:key=>rows.delete(key),list:()=>[...rows].map(([id,value])=>({id,value}))}}):load('./conversation-context').createConversationContextStore();
 }
 
 const resultFixture = () => ({
@@ -176,40 +178,50 @@ test('observed online prices reach dialogue with decimals, provenance and limits
   assert.match(system, /Taxes not stated\. Other fees are unverified/);
 });
 
-function setup({ requestHeaders={},requestFields={},personaVerifier=()=> 'Busola', streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, sharedScope, sharedBrain = {}, memoryEnabled = false, memoryRows = new Map(), requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
+function setup({ requestHeaders={},requestFields={},personaVerifier=()=> 'Busola', streaming = false, result = resultFixture(), moduleAvailable = true, contextStore = { load: () => null, save: () => null }, env = {}, onOrchestrate = () => {}, plannerSession = {}, sharedScope, sharedBrain = {}, memoryEnabled = false, memoryRows = new Map(), transaction=fn=>fn(), requestLLM = async () => ({ content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' }) } = {}) {
   const calls = [];
   const events = [];
   const module = { exports: {} };
+  const context={resume:()=>null,...contextStore,captureGeneration:contextStore.captureGeneration??(()=> 'offline-generation'),beginTurn:contextStore.beginTurn??(()=>()=>{}),tokenFor:contextStore.tokenFor??(()=>undefined)};
+  const journals=new Map(),journalScope=nodeCrypto.randomUUID();
+  const journalFor=tripId=>{
+    const id=`voice-turn-journal:${tripId??'general'}`;
+    if(!journals.has(id))journals.set(id,voiceJournalModule.createVoiceTurnJournal({scopeKey:journalScope+':'+id,conversation:context,persistence:{get:()=>memoryRows.get(id),set:value=>memoryRows.set(id,structuredClone(value)),remove:()=>memoryRows.delete(id)}}));
+    return journals.get(id);
+  };
   const dependencies = {
     'next/server': { NextResponse: { json: (body, options) => streaming ? Response.json(body,options) : ({ body, ...options }) } },
     '@/lib/sandbox-guard.mjs': { allowedOrigin: () => true, sandboxEnabled: () => true, validConversation: () => true },
-    '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler(), travelerContext: () => sharedScope ? {scope:sharedScope} : undefined },
+    '@/lib/traveler-session': { withTravelerSession: (_request, handler) => handler(), travelerContext: () => sharedScope ? {scope:sharedScope,repository:{transaction}} : undefined },
     '@/lib/concierge-guidance': { buildConciergeGuidance: () => ({ optionalSuggestion: null, priorities: [], packageGuidance: { kind: 'none' } }) },
     '@/lib/option-receipts': { issueOptionReceipt: () => 'offline-result-receipt' },
-    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled }), getConfig: () => ({}), getConversation:key=>memoryRows.get(key),saveConversation:(key,value)=>memoryRows.set(key,value),removeConversation:key=>memoryRows.delete(key) } },
+    '@/lib/store': { store: { getProfile: () => ({ memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled }), getConfig: () => ({}), getConversation:key=>memoryRows.get(key),saveConversation:(key,value)=>memoryRows.set(key,value),removeConversation:key=>memoryRows.delete(key),listConversations:()=>[...memoryRows].map(([id,value])=>({id,value})) } },
     '@/lib/orchestrator': { orchestrate: async (...args) => { onOrchestrate(...args); return structuredClone(result); } },
     '@/lib/traveler-memory': { readPreferences: () => null },
     '@/lib/sandbox-request-context.mjs': requestContext,
     '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
     '@/lib/intent': intentModule,
+    '@/lib/client-profile-repository.mjs': clientProfiles,
     '@/lib/trip-planner-session': plannerSession,
     '@/lib/busola-brain-memory.mjs': sharedBrain,
     '@/lib/trusted-assistant-persona.mjs': {verifiedAssistantPersona:personaVerifier},
     '@/lib/shared-traveler-profile': {reconcileTravelerProfile:async()=>({profile:{memoryEnabled:typeof memoryEnabled==='function'?memoryEnabled():memoryEnabled},sharedMemory:{status:'fixture'}})},
-    '@/lib/trip-conversation': { conversationForTrip: () => ({ ...contextStore, captureGeneration: () => 'offline-generation' }) },
+    '@/lib/trip-conversation': { conversationForTrip: () => context },
+    '@/lib/scoped-voice-turn': {voiceTurnJournal:journalFor},
+    '@/lib/voice-turn-journal': voiceJournalModule,
     '@/lib/busola-omniroute.mjs': moduleAvailable ? { requestSandboxLLM: async (...args) => { calls.push(args); return requestLLM(...args); } } : {},
   };
   vm.runInNewContext(code, {
     exports: module.exports, module,
     require: name => { assert.ok(name in dependencies, `Unexpected dependency ${name}`); return dependencies[name]; },
-    process: { env }, performance, crypto, AbortSignal, URL,
+    process: { env }, performance, crypto, AbortSignal, URL, DOMException,
     console: { info(value) { events.push(JSON.parse(value)); }, error(value) { events.push(JSON.parse(value)); } },
   }, { filename: 'actual-busola-chat-route.js' });
   const run = (signal, messages = [{ role: 'user', content: 'Find hotels in Lisbon for four nights' }], conversationToken) => module.exports.POST(new Request('http://127.0.0.1:3221/api/chat', {
     method: 'POST', headers:{...requestHeaders,...(streaming?{Accept:'text/event-stream'}:{})}, body: JSON.stringify({ ...requestFields,messages, ...(conversationToken ? { conversationToken } : {}) }), signal,
   }));
-  return { run, calls, events, clear:()=>module.exports.DELETE(new Request('http://127.0.0.1:3221/api/chat',{method:'DELETE'})) };
+  return { run, calls, events,journal:journalFor,restore:()=>module.exports.GET(new Request('http://127.0.0.1:3221/api/chat')), clear:()=>module.exports.DELETE(new Request('http://127.0.0.1:3221/api/chat',{method:'DELETE'})) };
 }
 
 test('clarification, no-result and explicit conversational turns each get one grounded model reply', async () => {
@@ -355,7 +367,10 @@ test('client-supplied assistant history is stripped before the model call to pre
     '@/lib/chat-stream': chatStream,
     '@/lib/price-display': priceModule.exports,
       '@/lib/intent': intentModule,
-      '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation' }) },
+    '@/lib/client-profile-repository.mjs': clientProfiles,
+      '@/lib/trip-conversation': { conversationForTrip: () => ({ load: () => null, save: () => null, captureGeneration: () => 'offline-generation',beginTurn:()=>()=>{},tokenFor:()=>undefined }) },
+      '@/lib/scoped-voice-turn': {voiceTurnJournal:()=>({pending:()=>null})},
+      '@/lib/voice-turn-journal': voiceJournalModule,
       '@/lib/busola-omniroute.mjs': { requestSandboxLLM: async (...args) => {
         capturedMessages = args[0]; return { content: 'Example Hotel costs USD 864 for the stay.', provider: 'claude' };
       }},
@@ -694,4 +709,78 @@ test('only server-verified channel persona reaches planner; public body persona 
   });
   await x.run();assert.equal(seen,trusted?'Cammy Busola Travel Agent':'Busola');assert.equal(purpose,trusted?'Help plan Portugal and Spain':undefined);
  }
+});
+
+function journalRouteFixture({failFirst=false,blockFirst=false,failTransaction=false}={}) {
+ const rows=new Map(),contextStore={...realContextStore({durable:true,rows})},plans=new Map(),initial='Our Portugal–Spain trip budget is EUR 5500.';
+ const generation=contextStore.captureGeneration();
+ const seed=contextStore.save({userTexts:[initial],reply:'I have your trip budget.',generation,options:[],intent:resultFixture().intent,searchStatus:'needs_details'});
+ assert.ok(seed);
+ const original={token:seed,key:'original-plan',view:{brief:{budget:5500,currency:'EUR',destination:'Lisbon, Madrid'},plan:{budget:5500},notes:['Keep the Alfama food tour']}};
+ plans.set(seed,original);
+ let callCount=0,conversationSaves=0,planSaves=0,transactions=0,inTransaction=false,release,enter,observedSignal;
+ const entered=new Promise(resolve=>{enter=resolve;}),blocked=new Promise(resolve=>{release=resolve;});
+ const rawSave=contextStore.save;
+ contextStore.save=(...args)=>{assert.equal(inTransaction,true,'voice conversation save must share the journal/planner transaction');conversationSaves++;return rawSave(...args);};
+ const fields={channel:'voice'};
+ const instance=setup({env:{NODE_ENV:'test',NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW:'1'},contextStore,memoryRows:rows,requestFields:fields,sharedScope:{tenantId:'fixture',travelerId:'fixture'},
+  transaction:fn=>{
+   transactions++;inTransaction=true;const before=structuredClone([...rows]),beforePlans=structuredClone([...plans]);
+   try {const result=fn();if(failTransaction)throw Error('Injected transaction failure');return result;}
+   catch(error){rows.clear();for(const [key,value]of before)rows.set(key,value);plans.clear();for(const [key,value]of beforePlans)plans.set(key,value);throw error;}
+   finally{inTransaction=false;}
+  },
+  plannerSession:{
+   loadPlannerState:(_trip,token)=>plans.get(token)??null,
+   savePlannerState:(_trip,token,state)=>{assert.equal(inTransaction,true,'planner save must share the journal transaction');planSaves++;plans.set(token,structuredClone(state));},
+   plannerTurn:async input=>{
+    callCount++;observedSignal=input.signal;
+    assert.equal(plans.get(seed).view.brief.budget,5500,'pending or failed speech must not apply its cut to the original brief');
+    const view={brief:{...original.view.brief,budget:5250},plan:{budget:5250},notes:original.view.notes,ai:{provider:'offline-ai',action:'revise'}};
+    if(blockFirst&&callCount===1){enter();await blocked;}
+    if(failFirst&&callCount===1){input.onCheckpoint({key:'uncommitted-cut',view});throw Object.assign(Error('Injected final decision failure'),{code:'model_output_invalid'});}
+    return {state:{key:'cut-plan',view},response:{...resultFixture(),options:[],planner:view,reply:'The revised cap is EUR 5250; your Alfama tour is retained.',spokenReply:'The revised cap is EUR 5250; your Alfama tour is retained.',searchStatus:'not_run'},traces:[]};
+   },
+  },
+ });
+ const journal=instance.journal();
+ const accept=(text,supersedes)=>journal.accept({turnId:nodeCrypto.randomUUID(),text,...(supersedes?{supersedes}:{})});
+ const send=receipt=>{fields.voiceTurn={turnId:receipt.turnId,revision:receipt.revision};return instance.run(undefined,[...receipt.base.userTexts,receipt.text].map(content=>({role:'user',content})),receipt.base.token);};
+ return {...instance,contextStore,rows,plans,seed,original,journal,accept,send,entered,release:()=>release(),signal:()=>observedSignal,counts:()=>({callCount,conversationSaves,planSaves,transactions})};
+}
+
+test('actual public voice route commits conversation, plan and real journal marker together',async()=>{
+ const x=journalRouteFixture(),receipt=x.accept('Cut our budget by EUR 250 and keep the Alfama food tour.');
+ const response=await x.send(receipt);
+ assert.equal(response.status,200);assert.equal(response.body.aiStatus,'ready');assert.equal(response.body.planner.brief.budget,5250);assert.equal(x.journal.pending(),null);
+ const resumed=x.contextStore.resume();assert.equal(resumed.conversationToken,response.body.conversationToken);assert.deepEqual(Array.from(resumed.acceptedMessages,m=>m.content),[...receipt.base.userTexts,receipt.text]);
+ assert.equal(x.plans.get(response.body.conversationToken).view.brief.budget,5250);assert.equal(x.rows.get('voice-turn-journal:general').entries.at(-1).appliedToken,response.body.conversationToken);
+ const replay=x.journal.accept({turnId:receipt.turnId,text:receipt.text});assert.equal(replay.appliedReply,response.body.reply,'lost HTTP response can be read back without repeating model work');
+ const duplicate=await x.send(receipt);assert.equal(duplicate.status,409);assert.deepEqual(x.counts(),{callCount:1,conversationSaves:1,planSaves:1,transactions:1});
+});
+
+test('failed voice decision leaves the real journal pending and does not apply relative budget arithmetic',async()=>{
+ const x=journalRouteFixture({failFirst:true}),receipt=x.accept('Cut our budget by EUR 250 and keep the Alfama food tour.');
+ const failure=await x.send(receipt);
+ assert.equal(failure.body.voicePending,true);assert.equal(failure.body.aiStatus,'unavailable');assert.equal(failure.body.planner.brief.budget,5500);
+ assert.equal(x.contextStore.resume().conversationToken,x.seed);assert.equal(x.plans.size,1);assert.equal(x.plans.get(x.seed).view.brief.budget,5500);assert.equal(x.journal.pending().text,receipt.text);
+ assert.deepEqual(x.counts(),{callCount:1,conversationSaves:0,planSaves:0,transactions:0});
+ const restored=await x.restore();assert.equal(restored.body.pendingVoice.text,receipt.text);assert.equal(restored.body.planner.brief.budget,5500);
+ const retry=await x.send(receipt);assert.equal(retry.body.planner.brief.budget,5250,'retry starts from the original cap and applies one cut');assert.equal(x.journal.pending(),null);assert.equal(x.counts().callCount,2);
+});
+
+test('superseding speech aborts a late actual-route completion without saving its decision',async()=>{
+ const x=journalRouteFixture({blockFirst:true}),old=x.accept('Cut our budget by EUR 250');
+ const pending=x.send(old);await x.entered;
+ const latest=x.accept('and keep the Alfama food tour.',old.turnId);assert.equal(x.signal().aborted,true);assert.match(latest.text,/EUR 250 and keep the Alfama food tour/);
+ x.release();const cancelled=await pending;assert.equal(cancelled.status,499);
+ assert.equal(x.contextStore.resume().conversationToken,x.seed);assert.equal(x.plans.size,1);assert.equal(x.journal.pending().turnId,latest.turnId);assert.equal(x.journal.pending().text,latest.text);
+ assert.deepEqual(x.counts(),{callCount:1,conversationSaves:0,planSaves:0,transactions:0});
+ const fresh=await x.send(latest);assert.equal(fresh.body.planner.brief.budget,5250);assert.equal(x.journal.pending(),null);assert.equal(x.counts().conversationSaves,1);
+});
+
+test('voice commit failure rolls back conversation, planner and applied marker as one boundary',async()=>{
+ const x=journalRouteFixture({failTransaction:true}),receipt=x.accept('Cut our budget by EUR 250 and keep the Alfama food tour.');
+ const result=await x.send(receipt);assert.equal(result.status,503);assert.equal(result.body.reply,undefined);
+ assert.equal(x.contextStore.resume().conversationToken,x.seed);assert.equal(x.plans.size,1);assert.equal(x.plans.get(x.seed).view.brief.budget,5500);assert.equal(x.journal.pending().turnId,receipt.turnId);assert.equal(x.rows.get('voice-turn-journal:general').entries.at(-1).appliedToken,undefined);
 });

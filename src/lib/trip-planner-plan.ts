@@ -33,6 +33,7 @@ export function plannerLine(b:PlannerBrief,k:PlannerKind,offer:PlannerOffer|null
     const rooms=b.rooms??(p<=2?1:0); if (rooms<=0||!Number.isInteger(rooms)) {out.calculation='Room count needed before multiplying the nightly rate.';return out;}
     units=n*rooms;detail=`${price} × ${n} night${n===1?'':'s'} × ${rooms} room${rooms===1?'':'s'}${b.rooms==null?' (assuming one shared room)':''}`;
   }
+  else if (k==='stay'&&offer.basis==='per_person_night'&&n>0&&n<=365&&p>0) {units=n*p;detail=`${price} × ${n} nights × ${p} travelers`; }
   else if (k==='activity'&&offer.basis==='per_person'&&p) {units=p;detail=`${price} × ${p} traveler${p===1?'':'s'}`;}
   else if (k==='transfer'&&offer.basis==='transfer_oneway_per_person'&&p) {units=(offer.sourceSlot?1:2)*p;detail=`${price} × ${p} traveler${p===1?'':'s'}${offer.sourceSlot?'':' × 2 airport legs'}`;}
   else if (k==='transfer'&&offer.basis==='transfer_oneway_party') {units=offer.sourceSlot?1:2;detail=`${price} for the party${offer.sourceSlot?'':' × 2 airport legs'}`;}

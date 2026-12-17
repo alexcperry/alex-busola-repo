@@ -17,7 +17,9 @@ export function joinPcm(previous,next){
 export function splitSpeech(text,limit=800){
  const remainingText=String(text).trim();
  if(remainingText.length>6000)throw Error('This answer is too long for one bounded voice turn. Ask for a shorter answer.');
- const chunks=[];let remaining=remainingText;
+ // Speak the first short sentence on its own so first audio starts sooner.
+ const head=remainingText.match(/^.{20,160}?[.!?](?=\s|$)/)?.[0]||'';
+ const chunks=head?[head]:[];let remaining=remainingText.slice(head.length).trim();
  while(remaining.length>limit){
   const window=remaining.slice(0,limit+1);
   const sentence=[...window.matchAll(/[.!?]\s/g)].at(-1);

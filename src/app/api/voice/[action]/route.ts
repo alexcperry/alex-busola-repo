@@ -1,5 +1,6 @@
 import { createVoiceService } from '@/lib/busola-voice-service.mjs';
 import { readVoiceSecrets } from '@/lib/sandbox-voice-secrets.mjs';
+import {readNoiseConfig} from '@/lib/noise-input-broker.mjs';
 import { speakableReply } from '@/lib/spoken-text';
 
 /**
@@ -17,6 +18,7 @@ function handle(request: Request, context: { params: { action: string } }) {
   state.busolaSandboxVoice ??= createVoiceService({
     env: process.env,
     secrets: readVoiceSecrets,
+    noiseConfig:readNoiseConfig,
     normalizeSpeech: speakableReply,
   });
   return state.busolaSandboxVoice(request, context.params.action);

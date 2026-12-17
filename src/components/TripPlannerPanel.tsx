@@ -8,6 +8,7 @@ export default function TripPlannerPanel({view}:{view:PlannerView}){
  return <section className="bu-card trip-planner" aria-label="Your travel plan">
   <header><p className="bu-eyebrow">{p?'Your itinerary':'Your trip so far'}</p><h2 className="bu-h">{route||'Let’s plan your trip'}</h2>
    <div className="bu-badge-row">{dates&&<span className="bu-badge">{dates}</span>}{!!b.adults&&<span className="bu-badge">{b.adults} adult{b.adults===1?'':'s'}{b.children?`, ${b.children} child${b.children===1?'':'ren'}`:''}</span>}{b.budget!=null&&<span className="bu-badge">Budget {money(b.budget,b.currency)}</span>}</div></header>
+  {view.preferenceReviewPending&&<p className="bu-note bu-note-info">Your itinerary is kept. Newly shared preferences have not yet been checked against these options.</p>}
   {view.ai&&<p className="bu-xs bu-muted">AI travel planner · {view.ai.decisionReason}</p>}
   {!!b.interests.length&&<p className="bu-sm">Interests: {b.interests.join(' · ')}</p>}
   {!p?.complete&&!!view.sourcedOptions?.length&&<><h3 className="bu-h">Supplier prices found</h3>

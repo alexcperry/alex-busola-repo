@@ -1,14 +1,15 @@
+import {runInNewContext} from 'node:vm';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {parseBrowserbaseSecrets,publicBrowserbaseURL,readBrowserbasePage} from '../src/lib/browserbase-page.mjs';
 const secrets=()=>({BROWSERBASE_API_KEY:'fixture-key',BROWSERBASE_PROJECT_ID:'fixture-project'});
 const page={title:'Public airport fare',url:'https://travel.example.org/airport',ready:'complete',markdown:'Public airport service fare is €2.10 per adult for a single journey. The public source explains all ticket conditions.',html:''};
-function fixtures({createStatus=200,throwSocket=false,releaseFails=false,stallMethod=''}={}){
- const calls=[],commands=[],closed=[];
+function fixtures({createStatus=200,throwSocket=false,releaseFails=false,stallMethod='',snapshots=[]}={}){
+ const calls=[],commands=[],closed=[];let snapshotIndex=0;
  class Socket extends EventTarget{
   readyState=0;
   constructor(url){super();if(throwSocket)throw Error('connection failed');assert.match(url,/^wss:\/\/connect.browserbase.com/);queueMicrotask(()=>{this.readyState=1;this.dispatchEvent(new Event('open'));});}
-  send(raw){const x=JSON.parse(raw);commands.push(x);if(x.method===stallMethod)return;let result={};if(x.method==='Target.createTarget')result={targetId:'target'};if(x.method==='Target.attachToTarget')result={sessionId:'cdp-session'};if(x.method==='Runtime.evaluate')result={result:{value:page}};queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({id:x.id,result})})));}
+  send(raw){const x=JSON.parse(raw);commands.push(x);if(x.method===stallMethod)return;let result={};if(x.method==='Target.createTarget')result={targetId:'target'};if(x.method==='Target.attachToTarget')result={sessionId:'cdp-session'};if(x.method==='Runtime.evaluate')result={result:{value:snapshots.length?snapshots[Math.min(snapshotIndex++,snapshots.length-1)]:page}};queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:JSON.stringify({id:x.id,result})})));}
   close(){this.readyState=3;closed.push(true);}
  }
  const fetcher=async(url,options)=>{const body=options.body?JSON.parse(options.body):null;calls.push({url,method:options.method,body});if(url.endsWith('/v1/sessions'))return new Response(JSON.stringify({id:'a1111111-1111-4111-8111-111111111111',connectUrl:'wss://connect.browserbase.com?fixture-credential=not-real'}),{status:createStatus});if(releaseFails)throw Error('release transport failed');return new Response(JSON.stringify({status:'COMPLETED'}));};
@@ -62,4 +63,28 @@ test('late create acknowledgement after cancellation is released before opening 
 
 test('ambiguous session create transport failure cannot open a replacement browser',async()=>{
  let creates=0;const r=await readBrowserbasePage(page.url,{timeoutMs:3000},{secrets,publicDNS:async()=>true,fetcher:async()=>{creates++;throw Error('response lost after dispatch');}});assert.equal(creates,1);assert.equal(r.code,'web_browser_cleanup_unconfirmed');
+});
+
+import {readOnlyPriceRequest} from '../src/lib/public-price-request.mjs';
+test('unreviewed public POST endpoints never gain read access from their names',()=>{
+ const req=(path,postData='')=>({method:'POST',url:'https://travel.example.org'+path,postData});
+ for(const path of ['/api/availability','/search','/api/rates/calendar','/offers','/search/book','/graphql','/unknown'])assert.equal(readOnlyPriceRequest(req(path)),false,path);
+ assert.equal(readOnlyPriceRequest({...req('/offers'),method:'GET'}),true);
+ assert.equal(readOnlyPriceRequest({...req('/offers'),method:'HEAD'}),true);
+});
+
+test('a complete document with a stable loading placeholder waits for actual product data within the same lease',async()=>{
+ const loading={...page,markdown:'# Public food tour\n'+('Product details. '.repeat(20))+'\nLoading\n'};
+ const priced={...page,markdown:'# Public food tour\n€93.34\nAdults Ages 13+\nPrices include fees. This published adult reference rate does not establish requested travel-date availability.'};
+ const f=fixtures({snapshots:[...Array(7).fill(loading),priced]});const r=await readBrowserbasePage(page.url,{timeoutMs:3000},f.deps);
+ assert.equal(r.ok,true);assert.equal(r.page.markdown,priced.markdown);assert.equal(f.calls.filter(c=>c.url.endsWith('/v1/sessions')).length,1);assert.equal(f.lifecycle.cleanupConfirmed,true);
+});
+
+test('visible CSS block price and adult labels retain boundaries without splitting a styled heading',async()=>{
+ const f=fixtures();await readBrowserbasePage(page.url,{timeoutMs:3000},f.deps);const expression=f.commands.find(c=>c.method==='Runtime.evaluate').params.expression;
+ const text=value=>({nodeType:3,nodeValue:value});
+ const el=(tag,display,...children)=>({nodeType:1,tagName:tag,childNodes:children,hidden:false,getAttribute:()=>null,css:{display,visibility:'visible'}});
+ const body=el('DIV','block',el('H1','block',el('SPAN','block',text('Named food tour'))),el('SPAN','block',text('€93.34')),el('SPAN','block',text('Adults')),el('SPAN','block',text('Ages 13+')));
+ const actual=runInNewContext(expression,{document:{body,title:'Named food tour',readyState:'complete',querySelector:()=>null,querySelectorAll:()=>[]},location:{href:page.url},getComputedStyle:n=>n.css});
+ assert.match(actual.markdown,/# Named food tour/);assert.match(actual.markdown,/€93\.34\s+Adults\s+Ages 13\+/);assert.doesNotMatch(actual.markdown,/93\.34Adults|AdultsAges/);
 });

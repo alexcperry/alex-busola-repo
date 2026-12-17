@@ -111,3 +111,29 @@ test('currency normalization leaves ambiguous amounts, prose and unknown codes i
   const text = 'From HK$129.456 per person; taxes extra.';
   assert.equal(speechText(speechText(text)), speechText(text));
 });
+
+test('Eleven v4 Turbo is allowlisted without speed or style; Flash stays the default', async () => {
+  const { speechProfile } = await import('../src/lib/sandbox-speech-profile.mjs');
+  assert.equal(speechProfile({}).model, 'eleven_flash_v2_5');
+  assert.equal(speechProfile({}).settings.speed, 1);
+  const v4 = speechProfile({ SANDBOX_TTS_MODEL: 'eleven_v4_turbo' });
+  assert.equal(v4.model, 'eleven_v4_turbo');
+  assert.equal(v4.format, 'pcm_16000');
+  assert.equal('speed' in v4.settings, false);
+  assert.equal('style' in v4.settings, false);
+  assert.throws(() => speechProfile({ SANDBOX_TTS_MODEL: 'eleven_v4' }));
+});
+
+test('first short sentence is spoken on its own; text is preserved', async () => {
+  const { splitSpeech } = await import('../src/lib/browser-voice-utils.mjs');
+  assert.deepEqual(
+    splitSpeech('Lisbon in April is a lovely choice. I found three hotels near Alfama that fit your budget.'),
+    ['Lisbon in April is a lovely choice.', 'I found three hotels near Alfama that fit your budget.'],
+  );
+  assert.deepEqual(splitSpeech('Hello.'), ['Hello.']);
+  assert.deepEqual(splitSpeech(''), []);
+  const long = 'Here is the plan for your trip. ' + 'word '.repeat(400);
+  const chunks = splitSpeech(long);
+  assert.ok(chunks.every((c) => c.length <= 800));
+  assert.equal(chunks.join(' '), long.trim());
+});

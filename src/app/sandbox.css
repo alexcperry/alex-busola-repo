@@ -978,11 +978,25 @@
 
 /* ---------- Voice and avatar ---------- */
 
+.bu-avatar-layout {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+@media (min-width: 620px) {
+  .bu-avatar-layout > .bu-avatar-frame {
+    /* Previous frame was (100% - 12px) / 2; enlarge both dimensions by 50%. */
+    width: calc(75% - 9px);
+    justify-self: center;
+  }
+}
+
 .bu-avatar-stage {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  max-height: 420px;
+  max-height: 630px;
   border-radius: var(--bu-radius);
   border: 1px solid var(--bu-border);
   background: var(--bu-surface-3);

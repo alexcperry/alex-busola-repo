@@ -4,18 +4,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSandboxVoice } from '@/hooks/useSandboxVoice';
 
 export interface VoiceAvatarPanelProps {
+  onSpeculate?:(text?:string)=>void;
+  announcement?:{id:string;text:string;required?:boolean}|null;
   /**
    * Runs one orchestrator turn for spoken input and returns the sentence the
    * avatar should speak. Throwing surfaces as a voice error rather than
    * silence.
    */
-  onVoiceTurn: (text: string) => Promise<string>;
+  onVoiceTurn: (text: string,options?:{signal?:AbortSignal;turnId?:string;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void}) => Promise<string>;
   /** First sentence spoken once the renderer connects. */
   greeting: string;
   /** Called when the hook cancels a turn or the session stops. */
   onVoiceStop?: () => void;
   /** Mirrors the live interim transcript to the caller. */
   onInterim?: (text: string) => void;
+  /** Whether an optional research milestone may be offered without interrupting speech. */
+  onEngagementReadyChange?: (ready:boolean) => void;
   /** Server session ceiling. The sandbox renderer token expires at thirty minutes. */
   sessionLimitMs?: number;
   /** Idle ceiling the hook enforces between turns. */
@@ -55,9 +59,12 @@ const PHASE_TEXT: Record<string, string> = {
  */
 export default function VoiceAvatarPanel({
   onVoiceTurn,
+  onSpeculate,
+  announcement,
   greeting,
   onVoiceStop,
   onInterim,
+  onEngagementReadyChange,
   sessionLimitMs = 1800000,
   idleLimitMs = 1800000,
 }: VoiceAvatarPanelProps) {
@@ -88,17 +95,27 @@ export default function VoiceAvatarPanel({
       _retry?: boolean,
       _action?: unknown,
       turnId?: string,
+      options?:{signal:AbortSignal;onCommittedReply?:(answer:{text:string;trace?:{turnId?:string}})=>void;onConsultationReply?:(answer:{text:string;trace?:{turnId?:string}})=>void},
     ): Promise<VoiceTurnResponse> => {
       const generation = ++turnGeneration.current;
       setTurnError('');
       setTranscript((prior) => [...prior.slice(-19), `Traveler: ${text}`]);
       activityAt.current = Date.now();
       try {
-        const reply = await turnRef.current(text);
+        let early=false;
+        const reply = await turnRef.current(text,{signal:options?.signal,turnId,onConsultationReply:reply=>{
+          if(generation!==turnGeneration.current||early)return;
+          early=true;setTranscript(prior=>[...prior.slice(-19),`Busola: ${reply}`]);
+          options?.onConsultationReply?.({text:reply,trace:{turnId}});
+        },onCommittedReply:reply=>{
+          if(generation!==turnGeneration.current||early)return;
+          early=true;setTranscript(prior=>[...prior.slice(-19),`Busola: ${reply}`]);
+          options?.onCommittedReply?.({text:reply,trace:{turnId}});
+        }});
         if (generation !== turnGeneration.current) return undefined;
         activityAt.current = Date.now();
         setLastActivityAt(activityAt.current);
-        setTranscript((prior) => [...prior.slice(-19), `Busola: ${reply}`]);
+        if(!early)setTranscript((prior) => [...prior.slice(-19), `Busola: ${reply}`]);
         activityAt.current = Date.now();
         return { text: reply, trace: { turnId }, timing: {} };
       } catch (error) {
@@ -124,7 +141,8 @@ export default function VoiceAvatarPanel({
     stopRef.current?.();
   }, []);
 
-  const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true);
+  const voice = useSandboxVoice(handleTurn, handleGreeting, handleStop, true,onSpeculate);
+  useEffect(()=>{if(announcement)voice.announce(announcement.text,announcement.required);},[announcement,voice.announce]);
 
   // Readiness is checked only on an explicit click. This check does not grant
   // microphone consent or open a session; start() rechecks readiness separately.
@@ -192,8 +210,12 @@ export default function VoiceAvatarPanel({
   }, []);
 
   useEffect(() => {
-    if (voice.interim) onInterim?.(voice.interim);
+    onInterim?.(voice.interim);
   }, [voice.interim, onInterim]);
+
+  useEffect(()=>{
+    onEngagementReadyChange?.(!voice.active||!voice.inputRecovering&&voice.phase==='listening'&&!voice.interim.trim());
+  },[voice.active,voice.inputRecovering,voice.phase,voice.interim,onEngagementReadyChange]);
 
   useEffect(() => {
     if (voice.active && startedAt.current === null) {
@@ -301,7 +323,7 @@ export default function VoiceAvatarPanel({
         </div>
       ) : null}
 
-      <div className="bu-cols-2 bu-mt-md">
+      <div className="bu-avatar-layout bu-mt-md">
         <div className="bu-avatar-frame">
           {/* The hook replaces this node's children with its own video and
               audio elements, so React keeps it empty by design. */}
@@ -318,7 +340,9 @@ export default function VoiceAvatarPanel({
           {!voice.framesReady ? (
             <div className="bu-avatar-overlay">
               <p className="bu-avatar-idle">
-                {voice.phase === 'connecting'
+                {voice.avatarUnavailable
+                  ? 'Audio conversation is active. The avatar is temporarily unavailable.'
+                  : voice.phase === 'connecting'
                   ? 'Opening the avatar session. The first video frame has not arrived yet.'
                   : voice.active
                     ? 'Connected. Waiting for the first video frame.'
@@ -357,6 +381,7 @@ export default function VoiceAvatarPanel({
             <p className="bu-eyebrow">Microphone</p>
             <p className="bu-sm bu-mt-xs">
               {voice.device || 'No input device is selected.'}
+              {voice.noiseProtection==='isolated'?' · Voice isolation active':voice.noiseProtection==='browser'?' · Browser audio cleanup':''}
             </p>
             <div className="bu-meter bu-mt-sm" aria-hidden="true">
               {Array.from({ length: meterSegments }, (_, index) => (
@@ -472,6 +497,7 @@ export default function VoiceAvatarPanel({
       ) : null}
 
       <div aria-live="polite" className="bu-mt-md">
+        {voice.inputRecovering ? <p role="status" className="bu-note">Your microphone is recovering. Please repeat any unfinished sentence; your saved trip is safe.</p> : null}
         {voice.error ? <p className="bu-note bu-note-danger">{voice.error}</p> : null}
         {turnError ? <p className="bu-note bu-note-danger">{turnError}</p> : null}
       </div>

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import {sourceSlots,slotBrief} from '../src/lib/trip-source-slots.ts';
 import { assembleTripPlan, plannerLine } from '../src/lib/trip-planner-plan.ts';
 
 const B = (more={}) => ({origin:'Origin City',destination:'Destination City',startDate:'2027-04-13',endDate:'2027-04-16',adults:2,budget:1800,currency:'EUR',interests:['food tour'],pinnedInterests:[],...more});
@@ -54,4 +55,21 @@ test('a business fare identified by its source tag cannot silently replace econo
  const p=assembleTripPlan(B(),[tagged,economy,...all.slice(1)]);
  assert.equal(p.lines[0].offer.id,'econ');assert.equal(p.optionalUpgrade,null);
  const noEconomy=assembleTripPlan(B(),[tagged,...all.slice(1)]);assert.equal(noEconomy.lines[0].offer,null);assert.equal(noEconomy.complete,false);
+});
+
+test('person-night and room-night hotel prices use different quantities',()=>{
+ const b=B({rooms:1});const person=plannerLine(b,'stay',row('stay','person-rate',65,'per_person_night'));
+ const room=plannerLine(b,'stay',row('stay','room-rate',65,'per_room_night'));
+ assert.equal(person.total,390);assert.equal(room.total,195);assert.match(person.calculation,/3 nights.*2 travelers/);
+});
+
+
+test('unknown room count for two adults qualifies a double room under an explicit shared-room assumption',()=>{
+ const b=B({rooms:null,stops:[{city:'First City',checkIn:'2027-04-13'},{city:'Second City',checkIn:'2027-04-15'}]});
+ const stays=sourceSlots(b).filter(s=>s.mode==='room');assert.equal(stays.length,2);
+ for(const slot of stays){assert.equal(slot.occupancy,2);assert.match(slot.label,/assuming one shared room/);assert.equal(slotBrief(b,slot).rooms,1);assert.equal(slotBrief(b,slot).adults,2);}
+ assert.equal(b.rooms,null,'a pricing assumption must not become a known traveler fact');
+ assert.equal(plannerLine(slotBrief(b,stays[0]),'stay',row('stay','double',125,'per_room_night')).total,250);
+ const known=sourceSlots({...b,rooms:1}).filter(s=>s.mode==='room');assert.ok(known.every(s=>s.occupancy===2&&!s.label.includes('assuming')));
+ const larger=sourceSlots({...b,adults:3}).filter(s=>s.mode==='room');assert.ok(larger.every(s=>s.occupancy===undefined&&!s.label.includes('assuming')));
 });

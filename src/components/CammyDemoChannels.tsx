@@ -42,7 +42,7 @@ export default function CammyDemoChannels({onVoiceTurn,onStop,latestReply,tripId
   }catch{setStatus('Call outcome is unconfirmed. Retrying keeps the same request ID.');}
   finally{setBusy(false);}
  }
- return <section className="bu-card" aria-label="Cammy demo channels">
+ return <section className="bu-card bu-channels" aria-label="Cammy demo channels">
   <h2 className="bu-h">Cammy Busola Travel Agent</h2>
   <p className="bu-note">Calls and texts come from Cammy’s existing number. Busola supplies the travel context and persona; your trip stays in One Brain.</p>
   <div className="bu-actions"><button className="bu-btn" disabled={busy} onClick={()=>recording?void finish():void record()}>{recording?'Finish recording':'Speak using Cammy'}</button><button className="bu-btn bu-btn-quiet" onClick={stop}>Stop Cammy audio</button></div>

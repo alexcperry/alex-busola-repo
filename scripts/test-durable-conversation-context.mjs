@@ -143,3 +143,28 @@ test('entry eviction preserves selected head and clear leaves other persistence 
  assert.ok([...persistence.rows.keys()].filter(k=>/^[A-Za-z0-9_-]{43}$/.test(k)).length<=32);
  store.clear();assert.equal(store.resume(),null);assert.ok(persistence.get('option:private-receipt'));
 });
+
+test('background findings survive reload without adding a duplicate traveler turn',()=>{
+ const persistence=database(),store=createDurableConversationContextStore({persistence});
+ const generation=store.captureGeneration(),token=save(store,['Plan Lisbon'],{reply:'I will research that.'});
+ const next=store.appendFinding({expectedToken:token,generation,reply:'Here are the sourced choices.',searchStatus:'results',options:[]});
+ assert.ok(next&&next!==token);const reloaded=createDurableConversationContextStore({persistence}).resume();
+ assert.equal(reloaded.conversationToken,next);assert.equal(reloaded.acceptedMessages.length,1);assert.equal(reloaded.messages.filter(m=>m.role==='user').length,1);assert.equal(reloaded.messages.at(-1).content,'Here are the sourced choices.');
+ const prior=store.load(next,['Plan Lisbon','Keep the tour']);assert.match(prior.exchanges[0].assistant,/I will research that\.[\s\S]*Here are the sourced choices\./);
+});
+test('background findings never advance the head while a foreground turn is active',()=>{
+ const store=createDurableConversationContextStore({persistence:database()}),generation=store.captureGeneration(),token=save(store,['Plan Lisbon']);
+ const finish=store.beginTurn();assert.equal(store.appendFinding({expectedToken:token,generation,reply:'Old findings',searchStatus:'results',options:[]}),null);
+ finish();finish();assert.ok(store.appendFinding({expectedToken:token,generation,reply:'Ready findings',searchStatus:'results',options:[]}));
+});
+test('a finding-only successor transparently rebases an in-flight browser token without branching facts',()=>{
+ const store=createDurableConversationContextStore({persistence:database()}),generation=store.captureGeneration(),token=save(store,['Plan Lisbon']);
+ const finding=store.appendFinding({expectedToken:token,generation,reply:'Sourced choices',searchStatus:'results',options:[]});
+ const prior=store.load(token,['Plan Lisbon','Cut the budget']);assert.equal(store.tokenFor(prior),finding);
+ const next=save(store,['Plan Lisbon','Cut the budget'],{prior,reply:'Budget revised.'});assert.equal(store.resume().conversationToken,next);assert.match(store.load(next,['Plan Lisbon','Cut the budget','Thanks']).exchanges[0].assistant,/Sourced choices/);
+});
+test('appending findings preserves independent expiry of older source prose',()=>{
+ let clock=1_000;const store=createDurableConversationContextStore({persistence:database(),now:()=>clock}),generation=store.captureGeneration(),token=save(store,['Plan Lisbon']);
+ clock+=TTL-10;const next=store.appendFinding({expectedToken:token,generation,reply:'Newly checked finding',searchStatus:'results',options:[]});clock+=20;
+ const context=store.load(next,['Plan Lisbon','More please']);assert.match(context.exchanges[0].assistant,/Earlier assistant reply omitted/);assert.match(context.exchanges[0].assistant,/Newly checked finding/);
+});

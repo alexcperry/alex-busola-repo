@@ -203,7 +203,7 @@ export default function ConversationPanel({
             Press Enter to send. Shift and Enter adds a line.
           </p>
           <button type="submit" className="bu-btn bu-btn-primary" disabled={!canSend}>
-            {loading ? 'Searching' : 'Send request'}
+            {loading ? 'Working' : 'Send request'}
           </button>
         </div>
       </form>

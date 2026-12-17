@@ -188,6 +188,7 @@ export default function MemoryCenter({
     );
   }
 
+  const learnedFacts=profile.clientProfile?.facts.filter(fact=>fact.status==='active')??[];
   const budgetRows = Object.entries(profile.budgetByCategory) as [
     Category,
     { min: number; max: number; currency: string },
@@ -223,28 +224,27 @@ export default function MemoryCenter({
           <button type="button" className="bu-btn bu-btn-sm" onClick={onExport} disabled={busy}>
             Export profile
           </button>
-          <button
-            type="button"
-            className="bu-btn bu-btn-sm"
-            onClick={() => onPatch({ memoryEnabled: !profile.memoryEnabled })}
-            disabled={busy}
-          >
-            {profile.memoryEnabled ? 'Pause memory use' : 'Resume memory use'}
-          </button>
-          <button
-            type="button"
-            className="bu-btn bu-btn-sm bu-btn-danger"
-            onClick={onDisable}
-            disabled={busy}
-          >
-            Disable memory
-          </button>
           {onErase ? <button type="button" className="bu-btn bu-btn-sm bu-btn-danger" disabled={busy} onClick={onErase}>Erase preferences and conversation history</button> : null}
         </div>
         <p className="bu-xs bu-muted" style={{ marginBlockStart: 8 }}>
-          Disable asks the server to turn memory off. Export downloads the stored profile to this
-          machine only.
+          Review and correct what Busola remembers. Export downloads your profile to this machine.
         </p>
+      </section>
+
+      <section className="bu-card" aria-label="Learned from our conversation">
+        <div className="bu-card-head">
+          <h3 className="bu-h">Learned from our conversation</h3>
+          <span className="bu-badge bu-num">{learnedFacts.length} remembered</span>
+        </div>
+        {learnedFacts.length ? (
+          <ul className="bu-bullets" style={{ marginBlockStart: 8 }}>
+            {learnedFacts.map(fact=>{
+              const person=profile.clientProfile?.people.find(person=>person.personId===fact.personId);
+              const label=person?.displayName??person?.relationship;
+              return <li key={fact.factId}>{label ? `${label}: ` : ''}{fact.value}<span className="bu-xs bu-muted"> {'·'} {fact.category.replace(/_/g,' ')} {'·'} {fact.scope==='trip'?'This trip':'Future trips'}</span></li>;
+            })}
+          </ul>
+        ) : <p className="bu-empty" style={{ marginBlockStart: 8 }}>Preferences you naturally share with Busola will appear here.</p>}
       </section>
 
       <section className="bu-card" aria-label="Preferences influencing results">

@@ -6,12 +6,14 @@ import { orchestrate } from '@/lib/orchestrator';
 import { parseIntentFromMessages } from '@/lib/intent';
 import { readPreferences } from '@/lib/traveler-memory';
 import { withSandboxRequest } from '@/lib/sandbox-request-context.mjs';
-import type { InventoryResult, OrchestratorResponse } from '@/lib/contract';
+import type { InventoryResult, OrchestratorResponse, ConsultationEvent } from '@/lib/contract';
 import { hasDisplayPrice, isUnverifiedWebResult, priceEvidenceSummary, validatedPriceEvidence } from '@/lib/price-display';
 import type { TrustedConversationContext } from '@/lib/conversation-context';
 import { conversationForTrip } from '@/lib/trip-conversation';
 import { withTravelerSession, travelerContext } from '@/lib/traveler-session';
 import { issueOptionReceipt } from '@/lib/option-receipts';
+import {voiceTurnJournal} from '@/lib/scoped-voice-turn';
+import {VoiceTurnConflict} from '@/lib/voice-turn-journal';
 import { buildConciergeGuidance } from '@/lib/concierge-guidance';
 
 type LLMModule = {
@@ -196,25 +198,37 @@ async function respond(request: Request) {
   if (!validConversation(body)) return json({ error: 'Send a conversation ending with a user message.' }, 400);
 
   const assistantPersona=request.headers.has('x-busola-persona')?(await import('@/lib/trusted-assistant-persona.mjs')).verifiedAssistantPersona(request.headers,rawBody):'Busola';
-  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean;channelPurpose?:unknown };
+  const parsed = body as { messages: { role: 'user' | 'assistant'; content: string }[]; tripId?: string; conversationToken?: unknown; plannerMode?: string; retryItinerary?: boolean;channel?:unknown;channelPurpose?:unknown;voiceTurn?:{turnId:string;revision:number} };
   const channelPurpose=assistantPersona==='Cammy Busola Travel Agent'&&typeof parsed.channelPurpose==='string'&&parsed.channelPurpose.trim().length>0&&parsed.channelPurpose.length<=600&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(parsed.channelPurpose)?parsed.channelPurpose.trim():undefined;
   if (parsed.tripId && (typeof parsed.tripId !== 'string' || !store.getTrip(parsed.tripId))) return json({ error: 'This saved trip could not be found.' }, 404);
   const conversationContextStore = conversationForTrip(parsed.tripId);
   const userTexts = parsed.messages.filter(message => message.role === 'user').map(message => message.content);
+  let voiceWork:ReturnType<ReturnType<typeof voiceTurnJournal>['begin']>|undefined;
+  if(parsed.voiceTurn){
+   try{
+    if(!['voice','typed'].includes(String(parsed.channel))||typeof parsed.voiceTurn!=='object')throw new VoiceTurnConflict('Invalid speech receipt.');
+    voiceWork=voiceTurnJournal(parsed.tripId).begin(parsed.voiceTurn,userTexts,request.signal);
+   }catch(error){return json({error:error instanceof Error?error.message:'This speech turn changed.'},409);}
+  }
+  const turnSignal=voiceWork?.signal??request.signal;
   const prior = conversationContextStore.load(parsed.conversationToken, userTexts);
+  const effectivePriorToken=conversationContextStore.tokenFor(prior)??parsed.conversationToken;
   const generation = conversationContextStore.captureGeneration();
   const requestId = crypto.randomUUID();
   const started = performance.now();
   const sharedMemoryTurnAt = Date.now();
-  const profileMemory=process.env.NODE_ENV==='test'?{profile:store.getProfile(),sharedMemory:{status:'local_only'}}:await (await import('@/lib/shared-traveler-profile')).reconcileTravelerProfile(request.signal);
+  const endTurn=conversationContextStore.beginTurn();
+  let streamedTurn=false;
+  try{
+  const profileMemory=process.env.NODE_ENV==='test'?{profile:store.getProfile(),sharedMemory:{status:'local_only'}}:await (await import('@/lib/shared-traveler-profile')).reconcileTravelerProfile(turnSignal);
   const profile=profileMemory.profile;
   const preferences = profile.memoryEnabled ? readPreferences(profile) : null;
   const effectiveProfile = profile.memoryEnabled ? profile : { ...profile, memoryEnabled: false };
 
-  try {
-    request.signal.throwIfAborted();
+    turnSignal.throwIfAborted();
     if (process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1' || process.env.BUSOLA_SUPPLIER_MODE === 'live') {
-      const execute = async (workSignal:AbortSignal,emitProgress:(stage:string)=>void):Promise<Response> => {
+      const execute = async (workSignal:AbortSignal,emitProgress:(stage:string)=>void,_emitTeam?:unknown,emitAccepted?:(body:unknown)=>void,emitConsultation?:(event:ConsultationEvent)=>void):Promise<Response> => {
+       try{
         const {plannerTurn,savePlannerState,loadPlannerState}=await import('@/lib/trip-planner-session');
         // Retain every traveler fact, and only assistant replies recorded by this server.
         const recorded=prior?.exchanges??[],offset=userTexts.length-1-recorded.length;
@@ -229,7 +243,13 @@ async function respond(request: Request) {
         const memoryOptions={tripId:parsed.tripId,signal:workSignal};
         // SQLite owns working checkpoints and prices; One Brain is read each turn
         // for newer shared facts. It never supplies quotes or itinerary selections.
+        const sharedReadStarted=performance.now();
         const shared=brain&&memoryScope?await brain.readSharedBrief(memoryScope,memoryOptions):null;
+        if(brain&&memoryScope)console.info(JSON.stringify({event:'busola_memory_timing',requestId,operation:'brief_read',status:shared?.status,elapsedMs:Math.round((performance.now()-sharedReadStarted)*100)/100}));
+        const {activeClientProfileNotes,currentClientProfileSnapshot}=await import('@/lib/client-profile-repository.mjs');
+        const advisorNotes=activeClientProfileNotes(profile.clientProfile);
+        advisorNotes.push(...(voiceWork?.contextNotes?.()??[]));
+        if(process.env.BUSOLA_SPECIALIST_TEAM==='1')advisorNotes.push(...(await import('@/lib/travel-team-state')).teamAdvisorNotes(parsed.tripId,loadPlannerState(parsed.tripId,effectivePriorToken)?.view.brief));
         const memoryClearKey=`shared-memory-clear:${parsed.tripId??'general'}:v1`;
         const clearFloor=memoryScope?Math.max(store.getConversation<{at:number}>(memoryClearKey)?.at??0,store.getConversation<{at:number}>('shared-memory-erased-at:v1')?.at??0):0;
         let sharedMemory:import('@/lib/travel-ai-agent').AITravelMemory|null=shared?.status==='found'&&shared.memory.updatedAt>clearFloor?{brief:shared.memory.brief,notes:shared.memory.notes,plan:null,pricesReadAt:null}:null;
@@ -238,16 +258,25 @@ async function respond(request: Request) {
         }
         const persistShared=async(view:import('@/lib/trip-planner-session').PlannerView)=>{
           if(!brain||!memoryScope||workSignal.aborted||!store.getProfile().memoryEnabled)return null;
+          const sharedWriteStarted=performance.now();
           const outcome=await brain.saveSharedBrief(memoryScope,{brief:view.brief,notes:view.notes??view.preferences,updatedAt:sharedMemoryTurnAt,
             ...(view.plan?{summary:{complete:view.plan.complete,selectedOfferIds:view.plan.lines.flatMap(line=>line.offer?[line.offer.id]:[]),sourceUrls:view.plan.lines.flatMap(line=>line.offer?[line.offer.url]:[])}}:{})},memoryOptions);
+          console.info(JSON.stringify({event:'busola_memory_timing',requestId,operation:'brief_write_readback',status:outcome.status,elapsedMs:Math.round((performance.now()-sharedWriteStarted)*100)/100}));
           console.info(JSON.stringify({event:'busola_shared_memory',requestId,status:outcome.status,recordId:outcome.recordId,version:'version' in outcome?outcome.version:undefined,diagnostic:'diagnostic' in outcome?outcome.diagnostic:undefined}));
           return {status:outcome.status,recordId:outcome.recordId,...('version' in outcome?{version:outcome.version}:{})};
         };
+        let consultation=voiceWork?.consultationReceipt?.();
         let planned;
         let pendingState:Omit<import('@/lib/trip-planner-session').PlannerState,'token'>|undefined;
         try {
           const signal=AbortSignal.any([workSignal,AbortSignal.timeout(260000)]);
-          planned=await withSandboxRequest(requestId,()=>plannerTurn({userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? parsed.conversationToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
+          const speculativeScope=process.env.BUSOLA_SPECULATIVE_ADVISER==='1'?(await import('@/lib/speculation-scope')).speculationScope(parsed.tripId,parsed.conversationToken,generation):undefined;
+          planned=await withSandboxRequest(requestId,()=>plannerTurn({speculationScope:speculativeScope,compactInitial:process.env.BUSOLA_COMPACT_INITIAL_DECISION==='1'&&!prior&&!parsed.conversationToken,consultationFirst:process.env.BUSOLA_CONSULTATION_FIRST==='1'&&!!voiceWork&&!!emitConsultation,onConsultation:async reply=>{
+            if(consultation||!voiceWork||!parsed.voiceTurn||!emitConsultation||voiceTurnJournal(parsed.tripId).requiredClarification?.())return false;
+            workSignal.throwIfAborted();voiceWork.assertBasis();
+            const event:ConsultationEvent={kind:'consultation',requestId,turnId:parsed.voiceTurn.turnId,revision:parsed.voiceTurn.revision,deliveryId:crypto.randomUUID(),reply,question:/[?？]\s*$/u.test(reply)};
+            voiceWork.recordConsultation(event);consultation=event;emitConsultation(event);return true;
+          },incrementalDecision:process.env.BUSOLA_INCREMENTAL_DECISION==='1',advisorNotes,deferResearch:process.env.BUSOLA_CONCURRENT_ADVISOR==='1',userTexts,messages,assistantPersona,channelPurpose,acceptedPreferences:preferences,sharedMemory,sharedMemoryUpdatedAt:shared?.status==='found'?shared.memory.updatedAt:undefined,sharedMemoryVersion:shared?.status==='found'?shared.version:undefined,turnAt:sharedMemoryTurnAt,retryItinerary:parsed.retryItinerary===true,priorToken:prior ? effectivePriorToken : undefined,tripId:parsed.tripId,requestId,signal,onCheckpoint:state=>{pendingState=state;},onProgress:emitProgress}));
         } catch(error) {
           workSignal.throwIfAborted();
           // A failed AI turn still retains traveler-authored facts. It is explicitly
@@ -262,30 +291,90 @@ async function respond(request: Request) {
                 ? 'I couldn’t verify the price wording in that answer. Your message is saved.'
                 : 'I couldn’t finish that request. Your message is saved. Please try again.';
           const intent=parseIntentFromMessages(messages);
-          const old=loadPlannerState(parsed.tripId,prior?parsed.conversationToken:undefined);
+          const old=loadPlannerState(parsed.tripId,prior?effectivePriorToken:undefined);
+          if(voiceWork){
+            console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,voicePending:true,validationMessage:error instanceof Error?error.message:undefined,code:failure?.code??'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
+            // Accepted words already live in the journal. A failed decision is
+            // not an applied operation: leave the prior brief/plan unchanged so
+            // retry can evaluate the same relative cut exactly once.
+            return json({...(consultation?{consultationDeliveryId:consultation.deliveryId,consultationFollowup:'failure'}:{}),profileSharedMemory:profileMemory.sharedMemory,requestId,intent,reply,spokenReply:reply,...(typeof effectivePriorToken==='string'?{conversationToken:effectivePriorToken}:{}),voicePending:true,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:old?.view??null,sandbox:true,transactions:'disabled'});
+          }
           const token=conversationContextStore.save({userTexts,reply,prior,generation,options:[],intent,searchStatus:'unavailable'},workSignal);
           if(!token)return json({error:'The conversation changed. Reopen it and try again.'},409);
           const retained=pendingState??(old?{...old,view:{...old.view,ai:undefined}}:null);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,retained);
           if(retained&&conversationContextStore.resume()?.conversationToken===token)await persistShared(retained.view);
-          console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
+          console.error(JSON.stringify({event:'busola_ai_unavailable',requestId,validationMessage:error instanceof Error?error.message:undefined,code:error&&typeof error==='object'&&'code' in error?error.code:'unknown',diagnostic:error&&typeof error==='object'&&'diagnostic' in error?error.diagnostic:undefined}));
           return json({profileSharedMemory:profileMemory.sharedMemory,requestId,intent,reply,spokenReply:reply,conversationToken:token,replySource:'unavailable',aiStatus:'unavailable',searchStatus:'unavailable',turnPurpose:'help',activeAgents:[],options:[],byCategory:{},clarifyingQuestions:[],trip:null,memoryUsed:[],dataModeSummary:{live:0,mock:0},timing:{totalMs:Math.round(performance.now()-started),phases:{}},planner:retained?.view??null,priceTrace:retained?.sourceTrace,sandbox:true,transactions:'disabled'});
         }
         workSignal.throwIfAborted();
         if(planned){
+          voiceWork?.assertBasis();
           const r=planned.response;
-          const token=conversationContextStore.save({userTexts,reply:r.reply,prior,generation,options:[],intent:r.intent,searchStatus:r.searchStatus!},workSignal);
+          let profileLearning:unknown=null;
+          const pendingClarification=consultation&&r.planner?.ai?.action==='ask'?r.reply:undefined;
+          const commit=()=>{
+            voiceWork?.assertBasis();
+            const token=conversationContextStore.save({userTexts,reply:consultation?.reply??r.reply,prior,generation,options:[],intent:r.intent,searchStatus:r.searchStatus!},workSignal);
+            if(token&&conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
+            if(token){voiceWork?.applied(token);if(pendingClarification)voiceWork?.deferClarification(pendingClarification);}
+            return token;
+          };
+          const context=travelerContext();
+          const token=voiceWork&&context?context.repository.transaction(commit):commit();
           if(!token)return json({error:'The conversation changed before this plan could be saved. Reopen the conversation and try again.'},409);
-          if(conversationContextStore.resume()?.conversationToken===token)savePlannerState(parsed.tripId,token,planned.state);
+
           console.info(JSON.stringify({event:'busola_ai_chat_reply',requestId,action:r.planner?.ai?.action,provider:r.planner?.ai?.provider,modelMs:r.planner?.ai?.modelCallMs,searchStatus:r.searchStatus}));
-          const sharedMemoryReceipt=await persistShared(planned.state.view);
-          return json({...r,profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{}),...('diagnostic' in shared?{diagnostic:shared.diagnostic}:{})}:null,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{}),conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'});
+          const acceptedBody={...r,...(consultation?{consultationDeliveryId:consultation.deliveryId}:{}),...(pendingClarification?{pendingClarification}:{}),profileLearning:{status:'pending'},profileSharedMemory:profileMemory.sharedMemory,sharedMemoryRead:shared?{status:shared.status,recordId:shared.recordId,...('version' in shared?{version:shared.version}:{})}:null,sharedMemory:{status:'pending'},conversationToken:token,priceTrace:planned.traces,replySource:'ai-travel-agent',aiStatus:'ready'};
+          const coreReleased=process.env.BUSOLA_INCREMENTAL_DECISION==='1'&&!!emitAccepted;
+          if(coreReleased&&emitAccepted){endTurn();emitAccepted(acceptedBody);}
+          // Both tasks remain owned by this request. A committed reply is never
+          // rolled back or retried because optional profile publication fails.
+          const sharedTask=persistShared(planned.state.view).catch(()=>({status:'unavailable'}));
+          const learnProfile=async()=>{
+            const tail=planned.profileTail?await planned.profileTail:null;
+            const facts=tail?.status==='complete'?tail.facts:(planned.profileFacts??[]);
+            if(tail?.status==='unavailable'){profileLearning={status:'unavailable',factCount:0};console.warn(JSON.stringify({event:'busola_profile_tail_unavailable',requestId}));}
+          // Assistant findings may advance the token while optional extraction runs.
+          // Preserve learning only for this generation and the exact accepted traveler turns.
+          const learningSnapshot=conversationContextStore.resume();
+          const learningLineageValid=conversationContextStore.captureGeneration()===generation
+            &&(!coreReleased||!conversationContextStore.hasActiveTurn())
+            &&(!voiceWork||!voiceTurnJournal(parsed.tripId).pending())
+            &&!!learningSnapshot
+            &&JSON.stringify(learningSnapshot.messages.filter(message=>message.role==='user').map(message=>message.content))===JSON.stringify(userTexts);
+          if(facts.length&&store.getProfile().memoryEnabled&&learningLineageValid){
+           try{
+            const context=travelerContext();
+            const disclosures=(facts as import('@/lib/client-profile-types').ProfileDisclosure[]).filter(f=>f.scope!=='trip'||Boolean(parsed.tripId));
+            // Keep the relational projection and profile CAS atomic. Publish only after
+            // the local commit, so a failed CAS cannot leave learned facts behind.
+            const learnAndStore=()=>{
+              const current=store.getProfile();
+              if(!current.memoryEnabled||!disclosures.length)return null;
+              const clientProfile=context?context.repository.clientProfiles().learn(context.scope,{interactionId:requestId,channel:parsed.channel==='voice'?'voice':'text',tripId:parsed.tripId,disclosures,history:userTexts}):undefined;
+              const notes=activeClientProfileNotes(clientProfile??current.clientProfile);
+              return store.setProfile({...current,advisorNotes:notes,...(clientProfile?{clientProfile:currentClientProfileSnapshot(clientProfile)}:{}),updatedAt:new Date().toISOString()},current.storageVersion);
+            };
+            const updated=context?context.repository.transaction(learnAndStore):learnAndStore();
+            if(updated){
+              const {publishTravelerProfile}=await import('@/lib/shared-traveler-profile');
+              profileLearning={...(await publishTravelerProfile(updated,workSignal)),factCount:disclosures.length};
+            }
+           }catch{workSignal.throwIfAborted();profileLearning={status:'unavailable',factCount:0};console.warn(JSON.stringify({event:'busola_profile_learning_failed',requestId}));}
+          }
+          };
+          try{await learnProfile();}catch{profileLearning={status:'unavailable',factCount:0};}
+          const sharedMemoryReceipt=await sharedTask;
+          return json({...acceptedBody,profileLearning,...(sharedMemoryReceipt?{sharedMemory:sharedMemoryReceipt}:{sharedMemory:{status:'unavailable'}})});
         }
         return json({error:'The travel request did not produce a response.'},503);
+       }finally{endTurn();voiceWork?.close();}
       };
-      return request.headers.get('accept')?.includes('text/event-stream')
-        ? createChatEventStream(request.signal,execute)
-        : await execute(request.signal,()=>{});
+      if(request.headers.get('accept')?.includes('text/event-stream')){
+       const stream=createChatEventStream(turnSignal,execute);streamedTurn=true;return stream;
+      }
+      return await execute(turnSignal,()=>{});
     }
     // Step 1: deterministic orchestrator — intent, structured options, scores.
     const response = await orchestrate(parsed.messages, effectiveProfile, store.getConfig(), {
@@ -391,7 +480,7 @@ async function respond(request: Request) {
       transactions: 'disabled',
     });
   } catch (error) {
-    if (request.signal.aborted) return json({ error: 'Request cancelled.', requestId }, 499);
+    if (turnSignal.aborted) return json({ error: 'Request cancelled.', requestId }, 499);
     console.error(JSON.stringify({ event: 'busola_chat_failure', requestId, code: error instanceof Error ? error.name : 'unknown' }));
     return json(
       {
@@ -402,7 +491,7 @@ async function respond(request: Request) {
       },
       503,
     );
-  }
+  }finally{if(!streamedTurn){endTurn();voiceWork?.close();}}
 }
 
 /** Restore only the server-recorded conversation for this browser. */
@@ -412,13 +501,16 @@ export async function GET(request: Request) {
   return withTravelerSession(request, async () => {
     const tripId = new URL(request.url).searchParams.get('tripId') || undefined;
     if (tripId && !store.getTrip(tripId)) return json({ error: 'This saved trip could not be found.' }, 404);
+    const consultationCapability=process.env.BUSOLA_CONSULTATION_FIRST==='1'?{consultationFirst:true}:{};
     const recovered=conversationForTrip(tripId).resume();
+    const pendingVoice=voiceTurnJournal(tripId).pending();
+    const pendingClarification=voiceTurnJournal(tripId).requiredClarification?.();
     if(recovered){
       const {loadPlannerState}=await import('@/lib/trip-planner-session');
       const planner=loadPlannerState(tripId,recovered.conversationToken)?.view;
-      return json({...recovered,planner:planner??null});
+      return json({...recovered,...consultationCapability,planner:planner??null,pendingVoice,...(pendingClarification?{pendingClarification}:{})});
     }
-    return json(recovered);
+    return json(pendingVoice||consultationCapability.consultationFirst?{messages:[],acceptedMessages:[],pendingVoice,planner:null,...consultationCapability}:recovered);
   });
 }
 export async function DELETE(request: Request) {
@@ -427,7 +519,8 @@ export async function DELETE(request: Request) {
   return withTravelerSession(request, async () => {
     const tripId = new URL(request.url).searchParams.get('tripId') || undefined;
     if (tripId && !store.getTrip(tripId)) return json({ error: 'This saved trip could not be found.' }, 404);
-    conversationForTrip(tripId).clear(); store.removeConversation(`dialogue:${tripId?encodeURIComponent(tripId):'general'}:web-plan-v1`);
+    for(const row of store.listConversations())if(row.id.startsWith('advisor-research-cache:'))store.removeConversation(row.id);
+    voiceTurnJournal(tripId).clear();conversationForTrip(tripId).clear(); store.removeConversation(`dialogue:${tripId?encodeURIComponent(tripId):'general'}:web-plan-v1`);
     const scope=process.env.NODE_ENV==='test'?undefined:travelerContext?.()?.scope;
     if(scope)store.saveConversation(`shared-memory-clear:${tripId??'general'}:v1`,{at:Date.now()});
     if(scope){const {clearSharedBrief}=await import('@/lib/busola-brain-memory.mjs');const cleared=await clearSharedBrief(scope,{tripId,signal:request.signal});console.info(JSON.stringify({event:'busola_shared_memory_clear',status:cleared.status,recordId:cleared.recordId}));}

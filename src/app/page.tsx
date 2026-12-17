@@ -1,7 +1,9 @@
 'use client';
+import {advisorEngagementEvent,type AdvisorLedger} from '@/lib/travel-advisor-engagement';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { readChatEventStream } from '@/lib/chat-stream';
+import { readChatEventStream, type ConsultationEvent } from '@/lib/chat-stream';
+import type {VoiceTurnReceipt} from '@/lib/voice-turn-journal';
 import type {
   AdminConfig,
   BookingHandoffEvent,
@@ -19,11 +21,15 @@ import AgentStrip, { type PendingAgent } from '@/components/AgentStrip';
 import AlertsCenter, { type MonitorDraft } from '@/components/AlertsCenter';
 import CompareDrawer from '@/components/CompareDrawer';
 import TripPlannerPanel from '@/components/TripPlannerPanel';
+import TravelTeamPanel, {travelTeamScope} from '@/components/TravelTeamPanel';
+import type {TravelTeamUpdate} from '@/lib/travel-team-types';
+import type {PlannerBrief} from '@/lib/trip-planner-types';
 import type {PlannerView} from '@/lib/trip-planner-session';
 import ConversationPanel, { type ChatMessage } from '@/components/ConversationPanel';
-import DiscoveryView from '@/components/DiscoveryView';
-import ExecutiveDecisionView from '@/components/ExecutiveDecisionView';
+import TravelOptionsView from '@/components/TravelOptionsView';
 import MemoryCenter from '@/components/MemoryCenter';
+import DestinationExperience from '@/components/DestinationExperience';
+import TripDetailsPanel from '@/components/TripDetailsPanel';
 import TripWorkspacePanel from '@/components/TripWorkspacePanel';
 import LivingTripControls from '@/components/LivingTripControls';
 import ConciergeSuggestions from '@/components/ConciergeSuggestions';
@@ -31,15 +37,15 @@ import VoiceAvatarPanel from '@/components/VoiceAvatarPanel';
 import CammyDemoChannels from '@/components/CammyDemoChannels';
 import { CATEGORY_TEXT, optionId } from '@/components/OptionCard';
 
-type TabKey = 'search' | 'trip' | 'memory' | 'alerts' | 'admin';
+type TabKey = 'search' | 'alerts' | 'admin';
+type ResearchOwner={controller:AbortController;scope?:string;jobId?:string;sequence:number};
+type ResearchCompletion={owner:ResearchOwner;startingToken:string;data:OrchestratorResponse&{basisToken?:string;assistantBasisTokens?:string[]}};
 
 const PUBLIC_PREVIEW = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW === '1';
 const PUBLIC_VOICE = process.env.NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE === '1';
 
 const TABS: { key: TabKey; label: string }[] = [
-  { key: 'search', label: 'Search' },
-  { key: 'trip', label: 'Living Trip' },
-  { key: 'memory', label: 'Preferences' },
+  { key: 'search', label: 'Plan your trip' },
   ...(PUBLIC_PREVIEW ? [] : [
     { key: 'alerts' as const, label: 'Alerts' },
     { key: 'admin' as const, label: 'Admin' },
@@ -92,7 +98,6 @@ async function waitForConversation(promise: Promise<unknown>, signal: AbortSigna
 
 export default function Page() {
   const [tab, setTab] = useState<TabKey>('search');
-  const [resultMode, setResultMode] = useState<'executive' | 'discovery'>('executive');
 
   const [plannerView, setPlannerView]=useState<PlannerView|null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -130,6 +135,24 @@ export default function Page() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [busyOptionId, setBusyOptionId] = useState<string | null>(null);
 
+  const researchRequest = useRef<AbortController | null>(null);
+  const researchAttempt = useRef<string | undefined>();
+  const [researchTick, setResearchTick] = useState(0);
+  const [researchStage,setResearchStage]=useState<string|null>(null);
+  const [researchError,setResearchError]=useState<string|null>(null);
+  const [pendingClarification,setPendingClarification]=useState<string|null>(null);
+  const [researchAnnouncement, setResearchAnnouncement] = useState<{id:string;text:string;required?:boolean}|null>(null);
+  const [travelTeam,setTravelTeam]=useState<TravelTeamUpdate|null>(null);
+  const [voiceEngagementReady,setVoiceEngagementReady]=useState(true);
+  const engagementReady=useRef(true);
+  const [advisorTick,setAdvisorTick]=useState(0);
+  const cancelSpeculationRef=useRef<(adopt?:{text:string})=>void>(()=>{});
+  const advisorRequest=useRef<{controller:AbortController;scope?:string;jobId:string}|null>(null);
+  const advisorAttempts=useRef(new Map<string,AdvisorLedger>());
+  const currentTeam=useRef<TravelTeamUpdate|null>(null);currentTeam.current=travelTeam;
+  const teamRequest=useRef<ResearchOwner|null>(null);
+  const pendingResearchCompletion=useRef<ResearchCompletion|null>(null);
+  const currentBrief=useRef<PlannerBrief|null>(null);currentBrief.current=plannerView?.brief??null;
   const lastRequestRef = useRef<string>('');
   const conversationRevision = useRef(0);
   const conversationScope = useRef<string | undefined>(undefined);
@@ -137,10 +160,48 @@ export default function Page() {
   const conversationRecovery = useRef<{ tripId?: string; promise: Promise<void>; failed: boolean } | null>(null);
   const conversationTransition = useRef<Promise<unknown> | null>(null);
   const bootstrap = useRef<Promise<TripWorkspace | null | undefined> | null>(null);
+  const consultationFirstAvailable=useRef(false);
   const acceptedConversation = useRef<{ token?: string; messages: ChatMessage[] }>({ messages: [] });
-  const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice' } | null>(null);
+  const chatRequest = useRef<{ controller: AbortController; source: 'typed' | 'voice';committed?:boolean } | null>(null);
+  const voiceAcceptance=useRef<Promise<void>>(Promise.resolve());
+  const voiceReceipt=useRef<{turnId:string;scope?:string}|null>(null);
+  const unsavedVoice=useRef<{turnId:string;text:string;scope?:string;source:'typed'|'voice'}[]>([]);
+  const lastVoiceInput=useRef<{turnId:string;text:string;scope?:string}|null>(null);
+  const voiceStopGeneration=useRef(0);
+  const voiceCallControllers=useRef(new Map<AbortController,'typed'|'voice'>());
+  const lastVoiceAcceptance=useRef<{turnId:string;text:string;supersedes?:string;scope?:string;fragmentIds:string[];pending:boolean}|null>(null);
 
   const publishMessages = useCallback((next: ChatMessage[]) => { visibleConversation.current = next; setMessages(next); }, []);
+
+  // A server-committed result may reach the browser while the foreground's
+  // response is still arriving. Retain it until that foreground adopts its
+  // token; never drop success merely because the local request is finishing.
+  const reconcileResearchCompletion=useCallback(()=>{
+    const pending=pendingResearchCompletion.current;
+    if(!pending)return 'none' as const;
+    const {owner,data,startingToken}=pending;
+    if(owner.controller.signal.aborted||teamRequest.current!==owner||conversationScope.current!==owner.scope){pendingResearchCompletion.current=null;return 'discarded' as const;}
+    if(chatRequest.current&&!chatRequest.current.committed)return 'waiting' as const;
+    pendingResearchCompletion.current=null;
+    const basis=data.basisToken??startingToken;
+    const ancestry=data.assistantBasisTokens;
+    const sameTravelerBasis=Array.isArray(ancestry)&&ancestry.length<=8&&ancestry.every(token=>typeof token==='string')&&ancestry.includes(acceptedConversation.current.token??'');
+    if(acceptedConversation.current.token!==basis&&!sameTravelerBasis)return 'discarded' as const;
+    const silentUpdate=data.researchPresentation==='silent_update';
+    acceptedConversation.current={token:typeof data.conversationToken==='string'?data.conversationToken:startingToken,messages:silentUpdate?acceptedConversation.current.messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+    setResponse(data);setPlannerView(data.planner??null);
+    if(!silentUpdate){
+      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+      setResearchAnnouncement(current=>current?.required?current:{id:data.requestId,text:data.spokenReply||data.reply});
+    }
+    return 'applied' as const;
+  },[publishMessages]);
+  useEffect(()=>{if(!chatLoading)reconcileResearchCompletion();},[chatLoading,reconcileResearchCompletion]);
+
+
+  const cancelAdvisor=useCallback(()=>{advisorRequest.current?.controller.abort();advisorRequest.current=null;},[]);
+  const handleEngagementReady=useCallback((ready:boolean)=>{engagementReady.current=ready;setVoiceEngagementReady(ready);if(!ready)cancelAdvisor();},[cancelAdvisor]);
+  useEffect(()=>()=>cancelAdvisor(),[cancelAdvisor]);
 
   const cancelChat = useCallback((voiceOnly = false) => {
     const pending = chatRequest.current;
@@ -184,7 +245,7 @@ export default function Page() {
    * reaches the operator as text rather than as a blank panel.
    */
   const call = useCallback(
-    async <T,>(endpoint: string, init?: RequestInit): Promise<T> => {
+    async <T,>(endpoint: string, init?: RequestInit, events?:{onTeamUpdate?:(update:TravelTeamUpdate)=>void;onAcceptedResult?:(body:unknown)=>void;onConsultationResult?:(event:ConsultationEvent)=>void}): Promise<T> => {
       const started = performance.now();
       try {
         const res = await fetch(endpoint, {
@@ -193,9 +254,10 @@ export default function Page() {
         });
         if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
         if (res.headers.get('content-type')?.includes('text/event-stream')) {
-          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onProgress:stage=>{
+          const parsed = await readChatEventStream(res, {signal:init?.signal??undefined,onTeamUpdate:events?.onTeamUpdate,onAcceptedResult:events?.onAcceptedResult,onConsultationResult:events?.onConsultationResult,onProgress:stage=>{
             const labels:Record<string,string>={understanding_request:'Understanding your trip and preferences',searching_sources:'Finding and checking real public prices',building_itinerary:'Putting your itinerary and budget together',answering:'Preparing your reply'};
             if(endpoint==='/api/chat'&&labels[stage])setStatusLine(labels[stage]);
+            if(endpoint==='/api/research'&&labels[stage])setResearchStage(labels[stage]);
           }});
           if (init?.signal?.aborted) throw new DOMException('Request cancelled.', 'AbortError');
           recordHealth(endpoint,{status:'ok',detail:'Last call succeeded.',checkedAt:new Date().toISOString(),latencyMs:performance.now()-started});
@@ -287,16 +349,20 @@ export default function Page() {
     }
   }, [call]);
 
-  const loadConversation = useCallback((tripId?: string): Promise<void> => {
+  const loadConversation = useCallback((tripId?: string,force=false): Promise<void> => {
+    consultationFirstAvailable.current=false;
     const revision = conversationRevision.current;
     const recovery = { tripId, promise: Promise.resolve(), failed: false };
     conversationRecovery.current = recovery;
     recovery.promise = (async () => {
       try {
-        const recovered = await call<{ conversationToken: string; messages: ChatMessage[]; acceptedMessages: ChatMessage[]; planner?:PlannerView } | null>(tripId ? `/api/chat?tripId=${encodeURIComponent(tripId)}` : '/api/chat');
-        if (conversationRecovery.current === recovery && revision === conversationRevision.current && acceptedConversation.current.messages.length === 0) {
+        const recovered = await call<{ conversationToken?: string; messages: ChatMessage[]; acceptedMessages: ChatMessage[]; planner?:PlannerView;consultationFirst?:boolean;pendingClarification?:string;pendingVoice?:{turnId:string;text:string;consultation?:ConsultationEvent;pendingClarification?:string} } | null>(tripId ? `/api/chat?tripId=${encodeURIComponent(tripId)}` : '/api/chat');
+        if (conversationRecovery.current === recovery && revision === conversationRevision.current && (force||acceptedConversation.current.messages.length === 0)) {
+          consultationFirstAvailable.current=recovered?.consultationFirst===true;
           acceptedConversation.current = recovered ? { token: recovered.conversationToken, messages: recovered.acceptedMessages } : { messages: [] };
-          publishMessages(recovered?.messages ?? []);
+          voiceReceipt.current=recovered?.pendingVoice?{turnId:recovered.pendingVoice.turnId,scope:tripId}:null;
+          publishMessages([...(recovered?.messages ?? []),...(recovered?.pendingVoice?[{role:'user' as const,content:recovered.pendingVoice.text},...(recovered.pendingVoice.consultation?[{role:'assistant' as const,content:recovered.pendingVoice.consultation.reply}]:[])]:[])]);
+          setPendingClarification(recovered?.pendingClarification??recovered?.pendingVoice?.pendingClarification??null);
           setPlannerView(recovered?.planner??null);
         }
       } catch (error) {
@@ -349,6 +415,9 @@ export default function Page() {
 
   const chooseTrip = useCallback((next: TripWorkspace | null) => {
     if (!next || next.tripId !== conversationScope.current) {
+      for(const controller of voiceCallControllers.current.keys())controller.abort();
+      voiceStopGeneration.current+=1;voiceReceipt.current=null;lastVoiceInput.current=null;lastVoiceAcceptance.current=null;unsavedVoice.current=[];
+      cancelSpeculationRef.current();cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchAnnouncement(null);
       cancelChat(); conversationRevision.current += 1;
       conversationScope.current = next?.tripId;
       conversationTransition.current = null;
@@ -358,7 +427,7 @@ export default function Page() {
       else conversationRecovery.current = { promise: Promise.resolve(), failed: false };
     }
     setTrip(next);
-  }, [cancelChat, loadConversation, publishMessages]);
+  }, [cancelAdvisor, cancelChat, loadConversation, publishMessages]);
 
   /* ------------------------------- chat flow ------------------------------- */
 
@@ -376,13 +445,16 @@ export default function Page() {
   }, [chatLoading]);
 
   const runChat = useCallback(
-    async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice' } = {}): Promise<OrchestratorResponse> => {
-      cancelChat();
-      const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const };
+    async (text: string, options: { replaceLastUser?: boolean; retryItinerary?: boolean; source?: 'typed' | 'voice';signal?:AbortSignal;voiceReceipt?:VoiceTurnReceipt;onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void } = {}): Promise<OrchestratorResponse> => {
+      cancelSpeculationRef.current(options.source==='voice'?{text}:undefined);cancelAdvisor();cancelChat();setResearchAnnouncement(null);
+      const pending = { controller: new AbortController(), source: options.source ?? 'typed' as const,committed:false };
       chatRequest.current = pending;
+      const cancelOwned=()=>pending.controller.abort();
+      options.signal?.addEventListener('abort',cancelOwned,{once:true});
+      if(options.signal?.aborted)pending.controller.abort();
       lastRequestRef.current = text;
       setChatLoading(true);
-      setChatError(null);
+      setChatError(null);setPendingClarification(null);
       try {
         if (bootstrap.current) await waitForConversation(bootstrap.current, pending.controller.signal);
         if (conversationTransition.current) await waitForConversation(conversationTransition.current, pending.controller.signal);
@@ -390,37 +462,69 @@ export default function Page() {
         if (recovery) await waitForConversation(recovery.failed ? loadConversation(recovery.tripId) : recovery.promise, pending.controller.signal);
         if (chatRequest.current !== pending) throw new DOMException('Request cancelled.', 'AbortError');
         conversationRevision.current += 1;
-        const visible = visibleConversation.current;
+        const visible = options.voiceReceipt?.base.messages??visibleConversation.current;
         const baseMessages = options.replaceLastUser
           ? visible.filter((message, index) => !(index === visible.length - 1 && message.role === 'user')) : visible;
         const outgoing: ChatMessage[] = [...baseMessages, { role: 'user', content: text }];
-        const accepted = acceptedConversation.current;
+        const accepted = options.voiceReceipt?{token:options.voiceReceipt.base.token,messages:options.voiceReceipt.base.userTexts.map(content=>({role:'user' as const,content}))}:acceptedConversation.current;
         const requestMessages: ChatMessage[] = [...accepted.messages, { role: 'user', content: text }];
         publishMessages(outgoing);
+        let early:OrchestratorResponse|undefined,consultation:ConsultationEvent|undefined;
+        const revision=conversationRevision.current;
+        const applyAccepted=(data:OrchestratorResponse)=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted)return;
+          const delivered=consultation&&data.consultationDeliveryId===consultation.deliveryId;
+          acceptedConversation.current={token:data.conversationToken,messages:[...requestMessages,{role:'assistant',content:delivered?consultation!.reply:data.reply}]};
+          if(options.source!=='voice'){voiceReceipt.current=null;lastVoiceInput.current=null;}
+          setResponse(data);setPlannerView(data.planner??null);
+          publishMessages(delivered?[...outgoing,{role:'assistant',content:consultation!.reply},...(data.consultationFollowup==='failure'?[{role:'assistant' as const,content:data.reply}]:[])]:[...outgoing,{role:'assistant',content:data.reply}]);
+          setPendingClarification(data.pendingClarification??null);
+          if(delivered&&data.pendingClarification)setResearchAnnouncement({id:data.requestId+'-clarification',text:data.pendingClarification,required:true});
+          if(data.trip)setTrip(data.trip);setCompareIds([]);
+        };
         const data = await call<OrchestratorResponse>('/api/chat', {
           method: 'POST',
           headers: {Accept:'text/event-stream'},
           signal: pending.controller.signal,
           body: JSON.stringify({
             plannerMode: 'guided',
+            channel:options.source??'typed',
+            ...(options.voiceReceipt?{voiceTurn:{turnId:options.voiceReceipt.turnId,revision:options.voiceReceipt.revision}}:{}),
             ...(options.retryItinerary ? { retryItinerary: true } : {}),
             messages: requestMessages.map((message) => ({ role: message.role, content: message.content })),
             ...(accepted.token ? { conversationToken: accepted.token } : {}),
             ...(conversationScope.current ? { tripId: conversationScope.current } : {}),
           }),
-        });
+        },{onConsultationResult:event=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted||conversationRevision.current!==revision||consultation)return;
+          if(options.voiceReceipt&&(event.turnId!==options.voiceReceipt.turnId||event.revision!==options.voiceReceipt.revision))return;
+          consultation=event;publishMessages([...outgoing,{role:'assistant',content:event.reply}]);
+          // An actual journaled question can be answered while its decision
+          // tail is pending; this does not accept any trip facts or token.
+          setChatLoading(false);
+          options.onConsultationReply?.(event.reply);
+        },onAcceptedResult:body=>{
+          if(chatRequest.current!==pending||pending.controller.signal.aborted)return;
+          early=body as OrchestratorResponse;applyAccepted(early);pending.committed=true;setChatLoading(false);
+          if(!consultation)options.onCommittedReply?.(early.spokenReply||early.reply);
+        }});
         if (chatRequest.current !== pending || pending.controller.signal.aborted) {
           throw new DOMException('Request cancelled.', 'AbortError');
         }
-        acceptedConversation.current = {
-          token: typeof data.conversationToken === 'string' && data.conversationToken ? data.conversationToken : undefined,
-          messages: [...requestMessages, { role: 'assistant', content: data.reply }],
-        };
-        setResponse(data);
-        setPlannerView(data.planner??null);
-        publishMessages([...outgoing, { role: 'assistant', content: data.reply }]);
-        if (data.trip) setTrip(data.trip);
-        setCompareIds([]);
+        if(options.voiceReceipt&&(data as OrchestratorResponse&{voicePending?:boolean}).voicePending){
+          setResponse(data);setPlannerView(data.planner??null);
+          if(consultation&&data.consultationDeliveryId===consultation.deliveryId&&data.consultationFollowup==='failure')setResearchAnnouncement({id:data.requestId+'-failure',text:data.reply,required:true});
+          publishMessages([...outgoing,...(consultation?[{role:'assistant' as const,content:consultation.reply}]:[]),{role:'assistant',content:data.reply}]);
+          return data;
+        }
+        if(early){
+          // The committed core is already displayed/spoken. Tail receipts may
+          // refresh the profile, but must not replay the answer or planner.
+          if((data as OrchestratorResponse&{profileLearning?:unknown}).profileLearning)void loadProfile();
+          return data;
+        }
+        applyAccepted(data);
+        if ((data as OrchestratorResponse & {profileLearning?:unknown}).profileLearning) void loadProfile();
         return data;
       } catch (error) {
         if (chatRequest.current !== pending || pending.controller.signal.aborted) {
@@ -430,46 +534,204 @@ export default function Page() {
         setChatError(message);
         throw error instanceof Error ? error : new Error(message);
       } finally {
+        options.signal?.removeEventListener('abort',cancelOwned);
         if (chatRequest.current === pending) {
           chatRequest.current = null;
           setChatLoading(false);
+          reconcileResearchCompletion();
         }
       }
     },
-    [call, cancelChat, loadConversation, publishMessages],
+    [call, cancelAdvisor, cancelChat, loadConversation, loadProfile, publishMessages,reconcileResearchCompletion],
+  );
+
+  // Background research owns a separate request; a new traveler turn must not
+  // cancel it or lock the microphone/input while public sources are being read.
+  useEffect(() => {
+    if(pendingResearchCompletion.current&&reconcileResearchCompletion()!=='discarded')return;
+    const token=acceptedConversation.current.token;
+    if(chatLoading||(chatRequest.current&&!chatRequest.current.committed)||!plannerView?.researchPending||!token||researchRequest.current||researchAttempt.current===token)return;
+    const controller=new AbortController(),scope=conversationScope.current;
+    researchRequest.current=controller;researchAttempt.current=token;setResearchError(null);setTravelTeam(null);setResearchStage('Research delegated to the travel team');
+    const ownedTeam={controller,scope,sequence:0,jobId:undefined as string|undefined};teamRequest.current=ownedTeam;pendingResearchCompletion.current=null;
+    void call<OrchestratorResponse>('/api/research',{method:'POST',signal:controller.signal,
+      body:JSON.stringify({conversationToken:token,...(scope?{tripId:scope}:{})})},{onTeamUpdate:update=>{
+      if(controller.signal.aborted||researchRequest.current!==controller||teamRequest.current!==ownedTeam||conversationScope.current!==scope)return;
+      if(ownedTeam.jobId&&ownedTeam.jobId!==update.jobId||update.sequence<=ownedTeam.sequence)return;
+      if(currentBrief.current&&travelTeamScope(currentBrief.current)!==travelTeamScope(update.brief))return;
+      ownedTeam.jobId=update.jobId;ownedTeam.sequence=update.sequence;setTravelTeam(update);
+    }}).then(data=>{
+      if(controller.signal.aborted||conversationScope.current!==scope||teamRequest.current!==ownedTeam)return;
+      pendingResearchCompletion.current={owner:ownedTeam,startingToken:token,data};
+      reconcileResearchCompletion();
+    }).catch(error=>{
+      if(!controller.signal.aborted&&conversationScope.current===scope&&acceptedConversation.current.token===token)
+        setResearchError(error instanceof Error?error.message:'Research could not finish. Your conversation is preserved.');
+    }).finally(()=>{if(researchRequest.current===controller){researchRequest.current=null;setResearchStage(null);setResearchTick(t=>t+1);}});
+  },[chatLoading,plannerView,researchTick,call,publishMessages,reconcileResearchCompletion]);
+  useEffect(()=>()=>{pendingResearchCompletion.current=null;researchRequest.current?.abort();},[]);
+  useEffect(()=>{if(travelTeam&&plannerView?.brief&&travelTeamScope(travelTeam.brief)!==travelTeamScope(plannerView.brief))setTravelTeam(null);},[travelTeam,plannerView?.brief]);
+
+  // Meaningful delegation, traveler answers and findings may invite a bounded consultation.
+  // A paced wake gives the AI a new opportunity during long searches; never scripted chatter.
+  useEffect(()=>{
+    if(!travelTeam||!['researching','coordinating'].includes(travelTeam.stage))return;
+    const timer=setInterval(()=>setAdvisorTick(tick=>tick+1),1000);
+    return()=>clearInterval(timer);
+  },[travelTeam?.jobId,travelTeam?.stage]);
+  // No synthetic traveler message is submitted.
+  useEffect(()=>{
+    if(chatLoading||!voiceEngagementReady||voiceInterim?.trim()||input.trim()||!travelTeam||!['researching','coordinating'].includes(travelTeam.stage)){
+      cancelAdvisor();return;
+    }
+    if(!researchRequest.current)return;
+    if(currentBrief.current&&travelTeamScope(currentBrief.current)!==travelTeamScope(travelTeam.brief))return;
+    const last=acceptedConversation.current.messages.at(-1);
+    if(last?.role==='assistant'&&/[?？]/.test(last.content))return;
+    const token=acceptedConversation.current.token,scope=conversationScope.current;
+    const ledger=advisorAttempts.current.get(travelTeam.jobId)??{events:[],published:0};
+    const event=advisorEngagementEvent(travelTeam,acceptedConversation.current.messages,ledger);
+    if(!token||advisorRequest.current||!event)return;
+    const owned={controller:new AbortController(),scope,jobId:travelTeam.jobId};
+    advisorAttempts.current.set(owned.jobId,{...ledger,events:[...ledger.events,event.key].slice(-12),lastAttemptAt:Date.now(),...(event.reason==='research_continues'?{idleAttempts:{turn:acceptedConversation.current.messages.filter(message=>message.role==='user').length,count:(ledger.idleAttempts?.turn===acceptedConversation.current.messages.filter(message=>message.role==='user').length?ledger.idleAttempts.count:0)+1}}:{})});advisorRequest.current=owned;
+    void call<{status:'waiting'|'superseded'|'published';basisToken?:string;conversationToken?:string;reply?:string;requestId?:string}>('/api/advisor',{
+      method:'POST',signal:owned.controller.signal,body:JSON.stringify({conversationToken:token,jobId:owned.jobId,...(scope?{tripId:scope}:{})}),
+    }).then(data=>{
+      if(owned.controller.signal.aborted||advisorRequest.current!==owned||conversationScope.current!==scope||(chatRequest.current&&!chatRequest.current.committed)||!engagementReady.current||currentTeam.current?.jobId!==owned.jobId||!['researching','coordinating'].includes(currentTeam.current.stage))return;
+      if(data.status!=='published'||typeof data.basisToken!=='string'||acceptedConversation.current.token!==data.basisToken||typeof data.conversationToken!=='string'||!data.conversationToken||typeof data.reply!=='string'||!data.reply.trim())return;
+      const publishedLedger=advisorAttempts.current.get(owned.jobId)??ledger;advisorAttempts.current.set(owned.jobId,{...publishedLedger,published:publishedLedger.published+1});
+      acceptedConversation.current={token:data.conversationToken,messages:[...acceptedConversation.current.messages,{role:'assistant',content:data.reply}]};
+      publishMessages([...visibleConversation.current,{role:'assistant',content:data.reply}]);
+      const nextAnnouncement={id:data.requestId||owned.jobId+'-advisor',text:data.reply};
+      setResearchAnnouncement(current=>current?.required?current:nextAnnouncement);
+    }).catch(()=>{/* Optional check-in failure never interrupts the traveler or retries automatically. */})
+      .finally(()=>{if(advisorRequest.current===owned){advisorRequest.current=null;setAdvisorTick(tick=>tick+1);}});
+  },[travelTeam,chatLoading,voiceEngagementReady,voiceInterim,input,messages,advisorTick,call,cancelAdvisor,publishMessages]);
+
+
+  const speculativeRequest=useRef<{controller:AbortController;body:{text:string;conversationToken?:string;tripId?:string;supersedes?:string}}|null>(null);
+  const handleSpeculate=useCallback((text?:string)=>{
+    if(process.env.NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER!=='1')return;
+    const old=speculativeRequest.current;
+    if(old&&text?.trim()===old.body.text&&old.body.conversationToken===acceptedConversation.current.token&&old.body.tripId===conversationScope.current)return;
+    let cancelled:Promise<unknown>=Promise.resolve();
+    if(old){old.controller.abort();speculativeRequest.current=null;cancelled=call('/api/speculate',{method:'POST',body:JSON.stringify({...old.body,text:'',cancel:true})}).catch(()=>{});}
+    if(!text?.trim())return;
+    const body={text:text.trim(),conversationToken:acceptedConversation.current.token,tripId:conversationScope.current,supersedes:voiceReceipt.current&&voiceReceipt.current.scope===conversationScope.current?voiceReceipt.current.turnId:undefined};
+    const owned={controller:new AbortController(),body};speculativeRequest.current=owned;
+    void cancelled.then(()=>{if(!owned.controller.signal.aborted)return call('/api/speculate',{method:'POST',signal:owned.controller.signal,body:JSON.stringify(body)});}).catch(()=>{});
+  },[call]);
+  cancelSpeculationRef.current=adopt=>{const old=speculativeRequest.current;if(adopt&&old&&old.body.text===adopt.text.trim()&&old.body.conversationToken===acceptedConversation.current.token&&old.body.tripId===conversationScope.current){speculativeRequest.current=null;return;}handleSpeculate();};
+  useEffect(()=>()=>{cancelSpeculationRef.current();},[]);
+
+  const handleVoiceTurn = useCallback(
+    async (text: string,options?:{signal?:AbortSignal;turnId?:string;source?:'typed'|'voice';onCommittedReply?:(text:string)=>void;onConsultationReply?:(text:string)=>void}): Promise<string> => {
+      const owned=new AbortController();voiceCallControllers.current.set(owned,options?.source??'voice');
+      const signal=options?.signal?AbortSignal.any([owned.signal,options.signal]):owned.signal;
+      if(options?.source==='typed')setChatLoading(true);
+      try{
+      if(bootstrap.current)await waitForConversation(bootstrap.current,signal);
+      if(conversationTransition.current)await waitForConversation(conversationTransition.current,signal);
+      const reopening=conversationRecovery.current;
+      if(reopening)await waitForConversation(reopening.failed?loadConversation(reopening.tripId):reopening.promise,signal);
+      signal.throwIfAborted();
+      const scope=conversationScope.current,turnId=options?.turnId??crypto.randomUUID(),stopGeneration=voiceStopGeneration.current;
+      const fragment={turnId,text,scope,source:options?.source??'voice' as const};
+      const retry=lastVoiceInput.current?.turnId===turnId&&lastVoiceInput.current.scope===scope;
+      const previousVoice=lastVoiceInput.current;
+      if(!retry)unsavedVoice.current.push(fragment);
+      lastVoiceInput.current=fragment;
+      let receipt:VoiceTurnReceipt|undefined;
+      // Serialize only the inexpensive acceptance/readback, never model work.
+      // Acceptance is not cancelled with an obsolete inference: words already
+      // spoken must remain recoverable even when a continuation arrives.
+      const acceptance=voiceAcceptance.current.catch(()=>{}).then(async()=>{
+        if(conversationScope.current!==scope)throw new DOMException('Conversation changed.','AbortError');
+        if(bootstrap.current)await waitForConversation(bootstrap.current,signal);
+        if(conversationTransition.current)await waitForConversation(conversationTransition.current,signal);
+        const recovery=conversationRecovery.current;if(recovery)await waitForConversation(recovery.failed?loadConversation(recovery.tripId):recovery.promise,signal);
+        signal.throwIfAborted();
+        if(conversationScope.current!==scope)throw new DOMException('Conversation changed.','AbortError');
+        const unfinished=lastVoiceAcceptance.current;
+        if(unfinished?.pending&&unfinished.scope===scope){
+          // An acceptance may have committed even if its HTTP receipt was lost.
+          // Read it back with exactly the same idempotent request before adding
+          // newer words; never guess whether the first fragment was saved.
+          const recovered=await call<VoiceTurnReceipt>('/api/voice/turn',{method:'POST',body:JSON.stringify({turnId:unfinished.turnId,text:unfinished.text,...(unfinished.supersedes?{supersedes:unfinished.supersedes}:{}),...(scope?{tripId:scope}:{})})});
+          voiceReceipt.current={turnId:recovered.turnId,scope};unfinished.pending=false;
+          const ids=new Set(unfinished.fragmentIds);unsavedVoice.current=unsavedVoice.current.filter(v=>!ids.has(v.turnId));
+        }
+        const index=unsavedVoice.current.findIndex(v=>v.turnId===turnId);
+        const pieces=index>=0?unsavedVoice.current.slice(0,index+1).filter(v=>v.scope===scope):[];
+        const last=voiceReceipt.current;
+        const requestText=retry?(lastVoiceAcceptance.current?.turnId===turnId?lastVoiceAcceptance.current.text:previousVoice!.text):pieces.map(v=>v.text).join(' ');
+        // A retry reuses the exact accepted fragment and parent identity.
+        const supersedes=retry?(lastVoiceAcceptance.current?.turnId===turnId?lastVoiceAcceptance.current.supersedes:undefined):last&&last.scope===scope?last.turnId:undefined;
+        const accepting={turnId,text:requestText,supersedes,scope,fragmentIds:pieces.map(v=>v.turnId),pending:true};lastVoiceAcceptance.current=accepting;
+        receipt=await call<VoiceTurnReceipt>('/api/voice/turn',{method:'POST',body:JSON.stringify({turnId,text:requestText,...(supersedes?{supersedes}:{}),...(scope?{tripId:scope}:{})})});
+        accepting.pending=false;
+        voiceReceipt.current={turnId:receipt.turnId,scope};
+        const acceptedIds=new Set(pieces.map(v=>v.turnId));unsavedVoice.current=unsavedVoice.current.filter(v=>!acceptedIds.has(v.turnId));
+      });
+      voiceAcceptance.current=acceptance;
+      await waitForConversation(acceptance,signal);signal.throwIfAborted();
+      if(stopGeneration!==voiceStopGeneration.current||scope!==conversationScope.current)throw new DOMException('Voice stopped or conversation changed.','AbortError');
+      if(receipt?.appliedReply){
+        acceptedConversation.current={token:receipt.base.token,messages:receipt.base.userTexts.map(content=>({role:'user',content}))};
+        publishMessages(receipt.base.messages);await loadConversation(scope,true);return receipt.appliedReply;
+      }
+      const data = await runChat(receipt!.text, { source: options?.source??'voice',signal,voiceReceipt:receipt,onCommittedReply:options?.onCommittedReply,onConsultationReply:options?.onConsultationReply });
+      return data.spokenReply || data.reply || 'No reply was returned.';
+      }finally{voiceCallControllers.current.delete(owned);if(!chatRequest.current&&![...voiceCallControllers.current.values()].includes('typed'))setChatLoading(false);}
+    },
+    [runChat,call,loadConversation,publishMessages],
   );
 
   const submitTyped = useCallback(() => {
     const text = input.trim();
     if (!text) return;
-    setInput('');
-    setTab('search');
-    void runChat(text).catch(() => undefined);
-  }, [input, runChat]);
+    setInput('');setTab('search');
+    // Typing after unfinished spoken words continues the same accepted work;
+    // it must not orphan that budget/date fragment or leave voice stuck.
+    const owned=new AbortController();voiceCallControllers.current.set(owned,'typed');setChatLoading(true);
+    void (async()=>{
+      if(bootstrap.current)await waitForConversation(bootstrap.current,owned.signal);
+      if(conversationTransition.current)await waitForConversation(conversationTransition.current,owned.signal);
+      const recovery=conversationRecovery.current;
+      if(recovery)await waitForConversation(recovery.failed?loadConversation(recovery.tripId):recovery.promise,owned.signal);
+      owned.signal.throwIfAborted();
+      const scope=conversationScope.current;
+      if(consultationFirstAvailable.current||(voiceReceipt.current&&voiceReceipt.current.scope===scope)||unsavedVoice.current.some(v=>v.scope===scope))await handleVoiceTurn(text,{source:'typed',signal:owned.signal});
+      else await runChat(text,{signal:owned.signal});
+    })().catch(error=>{if(!owned.signal.aborted)setChatError(error instanceof Error?error.message:'The request failed.');}).finally(()=>{
+      voiceCallControllers.current.delete(owned);
+      if(!chatRequest.current&&![...voiceCallControllers.current.values()].includes('typed'))setChatLoading(false);
+    });
+  }, [input, runChat,handleVoiceTurn,loadConversation]);
 
   const retryLast = useCallback(() => {
+    if(plannerView?.researchPending){researchAttempt.current=undefined;setResearchError(null);setResearchTick(t=>t+1);return;}
     const resume = plannerView?.canResumeItinerary === true;
+    const voice=lastVoiceInput.current;
+    if(!resume&&voice&&voice.scope===conversationScope.current){void handleVoiceTurn(voice.text,{turnId:voice.turnId}).catch(()=>undefined);return;}
     const text = resume ? acceptedConversation.current.messages.filter(m=>m.role==='user').at(-1)?.content : lastRequestRef.current;
-    if (!text) return;
-    void runChat(text, { replaceLastUser: true, retryItinerary: resume }).catch(() => undefined);
-  }, [plannerView, runChat]);
-
-  const handleVoiceTurn = useCallback(
-    async (text: string): Promise<string> => {
-      const data = await runChat(text, { source: 'voice' });
-      return data.spokenReply || data.reply || 'No reply was returned.';
-    },
-    [runChat],
-  );
+    if (text)void runChat(text, { replaceLastUser: true, retryItinerary: resume }).catch(() => undefined);
+  }, [plannerView, runChat,handleVoiceTurn]);
 
   const handleVoiceStop = useCallback(() => {
+    voiceStopGeneration.current+=1;
+    for(const [controller,source] of voiceCallControllers.current)if(source==='voice')controller.abort();
+    const uncertain=new Set(lastVoiceAcceptance.current?.pending?lastVoiceAcceptance.current.fragmentIds:[]);
+    unsavedVoice.current=unsavedVoice.current.filter(v=>v.source==='typed'||uncertain.has(v.turnId));
+    if(lastVoiceInput.current&&!voiceReceipt.current&&!uncertain.has(lastVoiceInput.current.turnId))lastVoiceInput.current=null;
+    cancelAdvisor();setResearchAnnouncement(null);
     setVoiceInterim(null);
     if (cancelChat(true)) {
       setChatLoading(false);
       setChatError(null);
       setStatusLine(null);
     }
-  }, [cancelChat]);
+  }, [cancelAdvisor,cancelChat]);
 
   /* ------------------------------- trip flow ------------------------------- */
 
@@ -569,7 +831,7 @@ export default function Page() {
         setTripError(
           'The option was not found in the trip after it was added, so no handoff was recorded.',
         );
-        setTab('trip');
+        setTab('search');
         return;
       }
       setTripBusy(true);
@@ -588,7 +850,8 @@ export default function Page() {
             }),
           }),
         );
-        setTab('trip');
+        setTab('search');
+        requestAnimationFrame(()=>{const panel=document.getElementById('saved-trip') as HTMLDetailsElement|null;if(panel){panel.open=true;panel.scrollIntoView({behavior:'smooth',block:'nearest'});}});
       } catch (error) {
         setTripError(error instanceof Error ? error.message : 'The supplier handoff could not be recorded.');
       } finally {
@@ -835,12 +1098,6 @@ export default function Page() {
             onClick={() => setTab(item.key)}
           >
             {item.label}
-            {item.key === 'trip' && trip ? (
-              <span className="bu-tab-count">{trip.components.length}</span>
-            ) : null}
-            {item.key === 'memory' && profile?.pendingConsent.length ? (
-              <span className="bu-tab-count">{profile.pendingConsent.length}</span>
-            ) : null}
             {item.key === 'alerts' && monitors.length ? (
               <span className="bu-tab-count">{monitors.length}</span>
             ) : null}
@@ -853,28 +1110,34 @@ export default function Page() {
 
       {tab === 'search' ? (
         <div role="tabpanel" id="panel-search" aria-labelledby="tab-search">
+          <DestinationExperience brief={plannerView?.brief} />
           <div className="bu-grid-main">
             <div className="bu-stack">
+              {researchStage?<p role="status" className="bu-note bu-note-info">{researchStage} · You can keep talking.</p>:null}
+              <TripDetailsPanel brief={plannerView?.brief} onCorrect={setInput} />
               <ConversationPanel
                 messages={messages}
                 input={input}
                 onInputChange={setInput}
                 onSubmit={submitTyped}
                 loading={chatLoading}
-                error={chatError}
+                error={chatError??researchError}
                 clarifyingQuestions={response?.clarifyingQuestions ?? []}
                 suggestions={STARTERS}
                 onUseSuggestion={(text) => setInput(text)}
                 onRetry={lastRequestRef.current || plannerView?.canResumeItinerary ? retryLast : undefined}
-                canResumeItinerary={plannerView?.canResumeItinerary && !chatLoading}
+                canResumeItinerary={(plannerView?.canResumeItinerary||Boolean(plannerView?.researchPending&&researchError))&&!chatLoading}
                 onClear={() => {
+                  for(const controller of voiceCallControllers.current.keys())controller.abort();
+                  voiceStopGeneration.current+=1;
+                  cancelSpeculationRef.current();cancelAdvisor();pendingResearchCompletion.current=null;researchRequest.current?.abort();researchRequest.current=null;researchAttempt.current=undefined;teamRequest.current=null;setTravelTeam(null);setResearchStage(null);setResearchAnnouncement(null);
                   cancelChat();
                   conversationRevision.current += 1;
                   setPlannerView(null);
                   acceptedConversation.current = { messages: [] };
                   lastRequestRef.current = '';
                   setChatLoading(false);
-                  setStatusLine(null);
+                  setStatusLine(null);setPendingClarification(null);
                   setVoiceInterim(null);
                   publishMessages([]);
                   setResponse(null);
@@ -882,106 +1145,32 @@ export default function Page() {
                   setCompareIds([]);
                   const clearing = { tripId: conversationScope.current, promise: Promise.resolve(), failed: false };
                   conversationRecovery.current = clearing;
-                  clearing.promise = call(conversationScope.current ? `/api/chat?tripId=${encodeURIComponent(conversationScope.current)}` : '/api/chat', { method: 'DELETE' }).then(() => undefined);
+                  const clearingScope=conversationScope.current;
+                  clearing.promise = voiceAcceptance.current.catch(()=>{}).then(()=>call(clearingScope ? `/api/chat?tripId=${encodeURIComponent(clearingScope)}` : '/api/chat', { method: 'DELETE' })).then(()=>{voiceReceipt.current=null;lastVoiceInput.current=null;lastVoiceAcceptance.current=null;unsavedVoice.current=[];});
                   void clearing.promise.catch(error => { clearing.failed = true; setChatError(`The saved conversation could not be cleared: ${error.message}`); });
                 }}
                 statusLine={statusLine}
                 voiceInterim={voiceInterim}
               />
 
+              {pendingClarification&&<p role="note" className="bu-sub">Still needed for your trip: {pendingClarification}</p>}
+              {travelTeam&&(!plannerView||travelTeamScope(travelTeam.brief)===travelTeamScope(plannerView.brief))&&<TravelTeamPanel update={travelTeam} showOptions={!plannerView?.plan?.complete}/> }
               {plannerView && <TripPlannerPanel view={plannerView} />}
-              <ConciergeSuggestions guidance={response?.conciergeGuidance} busy={chatLoading} onExplore={text => { setTab('search'); void runChat(text).catch(() => undefined); }} />
+              <ConciergeSuggestions guidance={response?.conciergeGuidance} busy={chatLoading} onExplore={text => { setTab('search'); void (consultationFirstAvailable.current?handleVoiceTurn(text,{source:'typed'}):runChat(text)).catch(() => undefined); }} />
 
               <AgentStrip
                 agents={response?.activeAgents ?? []}
                 pending={chatLoading ? pendingAgents : []}
-                loading={chatLoading}
+                loading={chatLoading||Boolean(researchStage)}
+                activityLabel={researchStage||statusLine}
                 totalMs={response?.timing.totalMs ?? null}
                 phases={response?.timing.phases ?? null}
                 dataModeSummary={response?.dataModeSummary ?? null}
               />
 
               {!plannerView && <>
-              <section className="bu-card" aria-label="Result view mode">
-                <div className="bu-card-head">
-                  <h2 className="bu-h">Result view</h2>
-                  <div className="bu-toggle-bar" role="tablist" aria-label="Result view mode">
-                    <button
-                      type="button"
-                      role="tab"
-                      className="bu-tab"
-                      aria-selected={resultMode === 'executive'}
-                      onClick={() => setResultMode('executive')}
-                    >
-                      Executive
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      className="bu-tab"
-                      aria-selected={resultMode === 'discovery'}
-                      onClick={() => setResultMode('discovery')}
-                    >
-                      Discovery
-                    </button>
-                  </div>
-                </div>
-                <p className="bu-xs bu-muted">
-                  {resultMode === 'executive'
-                    ? 'Executive shows one recommendation, two alternatives and the decision facts.'
-                    : 'Discovery shows photos, nearby places, neighbourhood context and day suggestions.'}
-                </p>
-                {compareIds.length ? (
-                  <div className="bu-btn-row bu-mt-md">
-                    <button
-                      type="button"
-                      className="bu-btn bu-btn-sm"
-                      onClick={() => setCompareOpen(true)}
-                    >
-                      {`Open comparison, ${compareIds.length} selected`}
-                    </button>
-                    <button
-                      type="button"
-                      className="bu-btn bu-btn-sm bu-btn-quiet"
-                      onClick={() => setCompareIds([])}
-                    >
-                      Clear selection
-                    </button>
-                  </div>
-                ) : null}
-              </section>
-
-              {resultMode === 'executive' ? (
-                <ExecutiveDecisionView
-                  options={options}
-                  byCategory={response?.byCategory ?? {}}
-                  memoryUsed={response?.memoryUsed ?? []}
-                  compareIds={compareIds}
-                  onToggleCompare={toggleCompare}
-                  onAddToTrip={addToTrip}
-                  onHandoff={handleHandoff}
-                  onOpenCompare={() => setCompareOpen(true)}
-                  tripComponentKeys={tripComponentKeys}
-                  busyId={busyOptionId}
-                  loading={chatLoading}
-                  partialFailure={partialFailure}
-                />
-              ) : (
-                <DiscoveryView
-                  options={options}
-                  byCategory={response?.byCategory ?? {}}
-                  intent={response?.intent ?? null}
-                  trip={trip}
-                  compareIds={compareIds}
-                  onToggleCompare={toggleCompare}
-                  onAddToTrip={addToTrip}
-                  onHandoff={handleHandoff}
-                  tripComponentKeys={tripComponentKeys}
-                  busyId={busyOptionId}
-                  loading={chatLoading}
-                  partialFailure={partialFailure}
-                />
-              )}
+               {compareIds.length?<div className="bu-btn-row"><button type="button" className="bu-btn bu-btn-sm" onClick={()=>setCompareOpen(true)}>Compare {compareIds.length} selected</button><button type="button" className="bu-btn bu-btn-sm bu-btn-quiet" onClick={()=>setCompareIds([])}>Clear selection</button></div>:null}
+               <TravelOptionsView options={options} compareIds={compareIds} onToggleCompare={toggleCompare} onAddToTrip={addToTrip} onHandoff={handleHandoff} tripComponentKeys={tripComponentKeys} busyId={busyOptionId} loading={chatLoading} partialFailure={partialFailure}/>
               </>}
             </div>
 
@@ -1011,11 +1200,12 @@ export default function Page() {
                   </p>
                 </section>
               ) : (
-                <VoiceAvatarPanel
+                <VoiceAvatarPanel onSpeculate={handleSpeculate} announcement={researchAnnouncement}
                   onVoiceTurn={handleVoiceTurn}
-                  greeting="Busola sandbox is listening. Describe the trip you have in mind."
+                  greeting="Hi, I’m Busola, your travel adviser. What sort of trip do you have in mind?"
                   onVoiceStop={handleVoiceStop}
                   onInterim={setVoiceInterim}
+                  onEngagementReadyChange={handleEngagementReady}
                 />
               )}
 
@@ -1027,11 +1217,11 @@ export default function Page() {
                   <li>Published online prices carry a source and conditions. Confirm final rates and availability with the supplier.</li>
                   <li>Tripadvisor and Foursquare signals are shown apart, never averaged.</li>
                   <li>Complete checkout with the supplier. Busola keeps your trip and can retrieve confirmation from connected suppliers.</li>
-                  <li>No remote image, font or analytics script is loaded.</li>
+                  <li>Destination photos are sourced from Wikimedia with credits. No remote fonts or analytics scripts are loaded.</li>
                 </ul>
               </section>
 
-              {response ? (
+              {response && !PUBLIC_PREVIEW ? (
                 <section className="bu-card bu-card-meta" aria-label="Parsed request">
                   <h2 className="bu-h">Parsed request</h2>
                   <dl className="bu-kv bu-mt-md">
@@ -1073,8 +1263,10 @@ export default function Page() {
         </div>
       ) : null}
 
-      {tab === 'trip' ? (
-        <div role="tabpanel" id="panel-trip" aria-labelledby="tab-trip" className="bu-stack">
+      {tab === 'search' ? (
+        <details id="saved-trip" className="bu-card bu-mt-md">
+          <summary className="bu-h">Your saved trip{trip?.components.length ? ` · ${trip.components.length} choices` : ''}</summary>
+          <div className="bu-stack bu-mt-md">
           <LivingTripControls trip={trip} request={call} onChange={chooseTrip} disabled={tripBusy || tripLoading} />
           <TripWorkspacePanel
             trip={trip}
@@ -1086,11 +1278,13 @@ export default function Page() {
             onRefresh={() => void loadTrip().then(next => { if (next !== undefined) chooseTrip(next); })}
             busy={tripBusy}
           />
-        </div>
+          </div>
+        </details>
       ) : null}
 
-      {tab === 'memory' ? (
-        <div role="tabpanel" id="panel-memory" aria-labelledby="tab-memory">
+      {tab === 'search' ? (
+        <details className="bu-card bu-mt-md">
+          <summary className="bu-h">What Busola remembers about you</summary>
           <MemoryCenter
             profile={profile}
             loading={profileLoading}
@@ -1104,7 +1298,7 @@ export default function Page() {
             onRefresh={() => void loadProfile()}
             busy={profileBusy}
           />
-        </div>
+        </details>
       ) : null}
 
       {!PUBLIC_PREVIEW && tab === 'alerts' ? (

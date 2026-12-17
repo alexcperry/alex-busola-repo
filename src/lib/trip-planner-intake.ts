@@ -36,15 +36,66 @@ function normalizeDates(text:string):string {
     +a>12&&+b<=12 ? y+'-'+pad(+b)+'-'+pad(+a) : +b>12&&+a<=12 ? y+'-'+pad(+a)+'-'+pad(+b) : all);
 }
 const currencyWords:Record<string,string> = {euros:'EUR',euro:'EUR','€':'EUR','£':'GBP',pound:'GBP',pounds:'GBP',sterling:'GBP',
-  '$':'USD',dollars:'USD',dollar:'USD','₺':'TRY',lira:'TRY',eur:'EUR',usd:'USD',gbp:'GBP',cad:'CAD',aud:'AUD',chf:'CHF',pln:'PLN',czk:'CZK',ron:'RON',try:'TRY',sek:'SEK',dkk:'DKK',nok:'NOK',jpy:'JPY'};
-const cc='(?:€|£|\\$|₺|\\b(?:eur(?:os?)?|usd|gbp|pounds?|dollars?|sterling|cad|aud|chf|pln|czk|ron|sek|dkk|nok|jpy)\\b)';
+  'us dollars':'USD','us dollar':'USD','u.s. dollars':'USD','u.s. dollar':'USD','canadian dollars':'CAD','australian dollars':'AUD','$':'USD',dollars:'USD',dollar:'USD','₺':'TRY',lira:'TRY',eur:'EUR',usd:'USD',gbp:'GBP',cad:'CAD',aud:'AUD',chf:'CHF',pln:'PLN',czk:'CZK',ron:'RON',try:'TRY',sek:'SEK',dkk:'DKK',nok:'NOK',jpy:'JPY'};
+const cc='(?:€|£|\\$|₺|\\b(?:(?:u\\.s\\.|us) dollars?|canadian dollars|australian dollars|eur(?:os?)?|usd|gbp|pounds?|dollars?|sterling|cad|aud|chf|pln|czk|ron|sek|dkk|nok|jpy)\\b)';
 const qty='\\d+(?:(?:[,.]\\d+)|(?:[ \\u00a0]\\d{3}\\b))*';
 const money=new RegExp('('+cc+')\\s*('+qty+')\\s*([kK])?\\b|\\b('+qty+')(?:\\s*([kK]))?\\s*('+cc+')','gi');
 function amount(s:string):number {
   const compact=s.replace(/\s/g,''); const match=/^(.*)([.,])(\d{1,2})$/.exec(compact);
   return Number(match ? match[1].replace(/[.,]/g,'')+'.'+match[3] : compact.replace(/[.,]/g,''));
 }
+/** Normalize spoken amounts only beside an explicit currency, never dates or party counts. */
+export function normalizeSpokenMoney(text:string):string {
+  const small:Record<string,number>={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19,twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+  const words=Object.keys(small).join('|')+'|hundred|thousand|million|point';
+  const expression=new RegExp('\\b((?:'+words+')(?:[ -]+(?:and[ -]+)?(?:'+words+'))*)\\s+(?='+cc+')','gi');
+  const integer=(parts:string[]):number|null=>{
+    let total=0,group=0,previous='',scale=Infinity;
+    for(const word of parts){
+      if(word==='hundred'){
+        if(group<1||group>99||previous==='hundred')return null;
+        group*=100;
+      }else if(word==='thousand'||word==='million'){
+        const unit=word==='thousand'?1000:1000000;
+        if(!group||unit>=scale)return null;
+        total+=group*unit;group=0;scale=unit;
+      }else{
+        const n=small[word];
+        if(n===undefined||previous in small && !(small[previous]>=20&&small[previous]%10===0&&n<10))return null;
+        group+=n;
+      }
+      previous=word;
+    }
+    return parts.length?total+group:null;
+  };
+  const replaceAmount=(all:string,phrase:string,offset:number,source:string)=>{
+    // Never reinterpret the suffix of an unsupported compound amount.
+    if(/\b(?:point|half|quarter)\s*$/i.test(source.slice(0,offset)))return all;
+    const parts=phrase.toLowerCase().split(/[ -]+/).filter(w=>w!=='and');
+    const point=parts.indexOf('point');let value:number|null;
+    if(point>=0){
+      const left=integer(parts.slice(0,point)),fraction=parts.slice(point+1);
+      const tail=fraction.at(-1),scale=tail==='thousand'?1000:tail==='million'?1000000:1;
+      if(scale!==1)fraction.pop();
+      if(left===null||!fraction.length||fraction.some(w=>small[w]===undefined||small[w]>9))return all;
+      value=(left+Number('0.'+fraction.map(w=>small[w]).join('')))*scale;
+    }else value=integer(parts);
+    return value!==null&&value>0&&value<=10000000?String(Math.round(value*100)/100)+' ':all;
+  };
+  const suffixed=text.replace(expression,(all,phrase:string,offset:number)=>replaceAmount(all,phrase,offset,text));
+  const prefixed=new RegExp('('+cc+')\\s+\\b((?:'+words+')(?:[ -]+(?:and[ -]+)?(?:'+words+'))*)\\b','gi');
+  return suffixed.replace(prefixed,(all,currency:string,phrase:string,offset:number)=>{
+    // A following party/date unit is not part of a monetary amount. Do not
+    // absorb 'and two travelers' into 'ten thousand' as 10002.
+    const after=suffixed.slice(offset+all.length);
+    if(/^\s+(?:adults?|travell?ers?|people|persons?|rooms?|nights?|days?)\b/i.test(after)||/^\s+(?:(?:and\s+)?(?:a\s+)?)?(?:half|halves|quarters?|thirds?|fourths?|fifths?|sixths?|eighths?|tenths?|hundredths?)\b/i.test(after))return all;
+    const converted=replaceAmount(phrase,phrase,offset+all.indexOf(phrase),suffixed);
+    return converted===phrase?all:currency+' '+converted.trim();
+  });
+}
+
 function updateMoney(b:IntakeBrief,text:string,asked:Field|undefined):string {
+  text=normalizeSpokenMoney(text);
   const matches=[...text.matchAll(money)]; const currencies=text.match(new RegExp(cc,'ig')) ?? [];
   if(!matches.length && b.budget && !b.budget.currency && currencies.length && asked==='currency')
     b.budget={...b.budget,currency:currencyWords[currencies[0]!.toLowerCase()]};

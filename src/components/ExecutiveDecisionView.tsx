@@ -156,8 +156,7 @@ export default function ExecutiveDecisionView({
       <section className="bu-card" aria-label="Executive decision">
         <h2 className="bu-h">Executive decision</h2>
         <p className="bu-note bu-note-info bu-mt-md">
-          <span className="bu-pulse" aria-hidden="true" /> Specialist agents are still returning
-          inventory. The recommendation appears once at least one agent reports results.
+          <span className="bu-pulse" aria-hidden="true" /> Busola is preparing your response.
         </p>
       </section>
     );

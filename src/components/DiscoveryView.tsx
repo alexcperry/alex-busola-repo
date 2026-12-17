@@ -184,8 +184,7 @@ export default function DiscoveryView({
       <section className="bu-card" aria-label="Discovery">
         <h2 className="bu-h">Discovery</h2>
         <p className="bu-note bu-note-info" style={{ marginBlockStart: 10 }}>
-          <span className="bu-pulse" aria-hidden="true" /> Specialist agents are still returning
-          inventory and place intelligence. Cards appear per category as each agent finishes.
+          <span className="bu-pulse" aria-hidden="true" /> Busola is preparing your response.
         </p>
       </section>
     );

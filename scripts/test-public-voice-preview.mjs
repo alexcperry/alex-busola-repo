@@ -45,7 +45,9 @@ function render(publicPreview, publicVoice) {
   return execFileSync(process.execPath, ['-e', renderProgram], { cwd: compiled, env, encoding: 'utf8' });
 }
 function restrictedTabsAbsent(html) {
-  for (const tab of ['trip', 'memory']) assert.ok(html.includes(`id="tab-${tab}"`), `${tab} is available with private storage`);
+  for (const tab of ['trip', 'memory']) assert.ok(!html.includes(`id="tab-${tab}"`), `${tab} is inline rather than a competing tab`);
+  assert.match(html,/Your saved trip/);
+  assert.match(html,/What Busola remembers about you/);
   for (const tab of ['alerts', 'admin']) assert.ok(!html.includes(`id="tab-${tab}"`), `${tab} remains hidden`);
 }
 const base = `DEMO_ENV=sandbox\nSANDBOX_PORT=3221\nLOCAL_LLM_URL=${SANDBOX_GATEWAY}\nLOCAL_LLM_MODEL=${SANDBOX_ROUTE}\nNEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW=1\n`;
@@ -92,6 +94,6 @@ test('local mode retains the existing voice panel and application tabs', () => {
   for (const value of [undefined, '0', '1']) {
     const html = render('0', value);
     assert.match(html, /aria-label="Voice and avatar"/);
-    for (const tab of ['trip', 'memory', 'alerts', 'admin']) assert.ok(html.includes(`id="tab-${tab}"`), `${tab} remains local`);
+    for (const tab of ['alerts', 'admin']) assert.ok(html.includes(`id="tab-${tab}"`), `${tab} remains local`);
   }
 });

@@ -112,6 +112,9 @@ export interface PlaceIntelligence {
 
 /** Spec 3.1 — traveler profile. Consent-gated (spec 5.2, 15.1). */
 export interface TravelerProfile {
+  /** Verbatim traveler disclosures used by the advisor across trips. */
+  advisorNotes?: string[];
+  clientProfile?: import('./client-profile-types').ClientProfileSnapshot;
   /** Storage revision for compare-and-swap; distinct from profile schema version. */
   storageVersion?: number;
   version: number;
@@ -404,8 +407,14 @@ export type TurnPurpose = 'search' | 'clarification' | 'greeting' | 'help' | 'fe
 export type SearchStatus = 'not_run' | 'needs_details' | 'results' | 'no_results' | 'unavailable';
 
 /** The single response shape the UI consumes. */
+export type ConsultationEvent={requestId:string;turnId:string;revision:number;deliveryId:string;reply:string;kind:'consultation';question:boolean};
 export interface OrchestratorResponse {
+  consultationDeliveryId?:string;
+  consultationFollowup?:'failure'|'clarification';
+  pendingClarification?:string;
   planner?: import('./trip-planner-session').PlannerView;
+  /** A retained plan updates the workspace without repeating its foreground acknowledgment. */
+  researchPresentation?: 'silent_update';
   conciergeGuidance?: import('./concierge-guidance').ConciergeGuidance;
   requestId: string;
   /** Opaque in-memory dialogue receipt; never a booking or persistent-memory identifier. */

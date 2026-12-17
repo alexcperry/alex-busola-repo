@@ -11,7 +11,7 @@
  *                       address and route, otherwise 'openai-compatible'
  *   BUSOLA_LLM_JSON_MODE  'json_schema' (default) | 'json_object' | 'none'
  *   BUSOLA_LLM_PROVIDER_NAME  label for logs (default: derived from the URL host)
- *   secret BUSOLA_LLM_API_KEY  (legacy: OMNIROUTE_ENDPOINT_TOKEN)
+ *   secret BUSOLA_LLM_API_KEY  (legacy: OMNIROUTE_KEY_BUSOLA, then OMNIROUTE_ENDPOINT_TOKEN)
  * Optional fallback gateway, used when the primary is unreachable or rejects
  * the credential: the same names with BUSOLA_LLM_FALLBACK_ in place of BUSOLA_LLM_,
  * secret BUSOLA_LLM_FALLBACK_API_KEY. A fallback never inherits primary values.
@@ -19,6 +19,8 @@
 
 export const LEGACY_GATEWAY_URL = 'http://127.0.0.1:8791/v1/chat/completions';
 export const LEGACY_GATEWAY_ROUTE = 'busola-ai-local-zero-cost';
+/** Selected automatically for interactive work when the base route is configured; never configured directly. */
+export const LEGACY_FOREGROUND_ROUTE = 'busola-ai-foreground-zero-cost';
 export const GATEWAY_PROFILES = Object.freeze(['omniroute', 'openai-compatible']);
 export const JSON_MODES = Object.freeze(['json_schema', 'json_object', 'none']);
 
@@ -56,6 +58,7 @@ export function resolveGateway(env = process.env, which = 'primary') {
   const urlProblem = gatewayUrlProblem(url, prefix + 'URL');
   if (urlProblem) throw Error(urlProblem);
   if (!validModelName(model)) throw Error(`${prefix}MODEL has unsupported characters`);
+  if (model === LEGACY_FOREGROUND_ROUTE) throw Error(`${prefix}MODEL must be ${LEGACY_GATEWAY_ROUTE}; ${LEGACY_FOREGROUND_ROUTE} is selected automatically for interactive work`);
 
   const legacy = url === LEGACY_GATEWAY_URL && model === LEGACY_GATEWAY_ROUTE;
   const profile = (env[prefix + 'PROFILE'] || (legacy && !fallback ? 'omniroute' : 'openai-compatible')).trim();
@@ -72,7 +75,7 @@ export function resolveGateway(env = process.env, which = 'primary') {
     profile,
     jsonMode,
     providerName,
-    keyNames: fallback ? ['BUSOLA_LLM_FALLBACK_API_KEY'] : ['BUSOLA_LLM_API_KEY', 'OMNIROUTE_ENDPOINT_TOKEN'],
+    keyNames: fallback ? ['BUSOLA_LLM_FALLBACK_API_KEY'] : ['BUSOLA_LLM_API_KEY', 'OMNIROUTE_KEY_BUSOLA', 'OMNIROUTE_ENDPOINT_TOKEN'],
   });
 }
 

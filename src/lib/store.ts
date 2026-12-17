@@ -515,7 +515,7 @@ class TravelerStore {
   private list(kind: string): { id: string; version: number; value: any; createdAt: string; updatedAt: string }[] { return this.context.repository.list(this.context.scope, kind); }
   getProfile(): TravelerProfile & { storageVersion: number } {
     const row = this.read('profile', 'profile');
-    return { ...(row?.value ?? { ...emptyProfile(), memoryEnabled: false }), pendingConsent: pendingFor(this.context), storageVersion: row?.version ?? 0 };
+    return { ...(row?.value ?? emptyProfile()), pendingConsent: pendingFor(this.context), storageVersion: row?.version ?? 0 };
   }
   setProfile(profile: TravelerProfile & { storageVersion?: number }, expectedVersion?: number): TravelerProfile & { storageVersion: number } {
     const { storageVersion, pendingConsent: pending, ...value } = profile;

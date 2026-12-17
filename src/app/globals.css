@@ -271,3 +271,38 @@ button {
 
 /* Keep itinerary arithmetic and supplier links legible on the navy card. */
 .trip-planner .bu-plan-parts small {color:#d8e5f7}.trip-planner .bu-plan-parts a {color:#f2ce7a;text-decoration:underline;text-underline-offset:3px}.trip-planner .bu-plan-parts summary {color:#d8e5f7}.trip-planner .bu-plan-parts a:hover {color:#fff0c5}
+
+/* Destination canvas: one purposeful visual moment, grounded in the active trip. */
+.bu-destination{overflow:hidden;background:#071a32;border:1px solid #355e96;border-radius:20px;margin-bottom:24px;color:#f5f8ff}
+.bu-destination-scene{position:relative;display:grid;grid-template-columns:minmax(200px,.85fr) minmax(260px,1fr);min-height:290px;align-items:center;gap:12px;padding:12px 32px 12px 8px}
+.bu-globe-wrap{width:min(100%,330px);aspect-ratio:1;justify-self:center}
+.bu-earth-canvas{display:block;width:100%;height:100%;aspect-ratio:1}
+.bu-earth-fallback{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%}
+.bu-destination-story{position:relative;z-index:1;padding:24px 0}
+.bu-destination-story h2{font-family:Georgia,serif;font-weight:400;font-size:clamp(27px,2.7vw,42px);line-height:1.14;max-width:22ch;margin:0 0 14px;color:#fff2d0}
+.bu-destination-story p{max-width:46ch;font-size:15px;line-height:1.65;color:#ccdcf2;margin:0 0 18px}
+.bu-destination-stops{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.bu-destination-stops button{border:1px solid #5f7a9b;border-radius:24px;padding:8px 14px;background:transparent;color:white;font-size:14px}
+.bu-destination-stops button[aria-pressed=true]{background:#f3c64e;color:#10234a;border-color:#f3c64e}
+.bu-motion-control{font-size:12px;color:#c8d8ed;text-decoration:underline;text-underline-offset:4px;background:none;border:0;padding:4px 0}
+.bu-destination-photo{grid-column:1/-1;margin:0 0 8px 20px;display:grid;grid-template-columns:minmax(140px,280px) 1fr;align-items:end;gap:20px}
+.bu-destination-photo img{width:100%;aspect-ratio:1.9;object-fit:cover;border-radius:10px}
+.bu-destination-photo figcaption{display:flex;flex-direction:column;gap:8px;font-size:12px;color:#bccfe7;padding-bottom:8px}
+.bu-destination-photo a,.bu-destination footer a{text-decoration:underline;text-underline-offset:3px}
+.bu-destination footer{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;font-size:11px;color:#b6c9e2;border-top:1px solid #29415f;padding:10px 22px}
+.bu-destination button:focus-visible{outline:2px solid #f3c64e;outline-offset:4px}
+@media(max-width:640px){.bu-destination-scene{grid-template-columns:120px minmax(0,1fr);padding:14px;gap:12px;min-height:220px}.bu-destination-story{padding:8px 0}.bu-destination-story h2{font-size:26px}.bu-destination-story p{font-size:13px}.bu-destination-photo{margin:0;gap:12px;grid-template-columns:1fr}.bu-destination-photo img{aspect-ratio:2.4}.bu-destination-photo figcaption{flex-direction:row;flex-wrap:wrap}.bu-destination footer{padding:10px 14px}}
+
+.bu-channels label{display:grid;gap:6px;margin-block:14px;font-size:14px}
+.bu-channels input,.bu-channels textarea{display:block;width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--bu-border);background:var(--bu-surface-2);color:var(--bu-text);border-radius:9px;padding:10px;font:inherit}
+.bu-channels textarea{min-height:72px;resize:vertical}
+
+.bu-destination-scene.has-place{min-height:420px;isolation:isolate;display:flex;align-items:center;padding:44px}
+.has-place .bu-destination-photo{position:absolute;inset:0;margin:0;display:block;z-index:-1}
+.has-place .bu-destination-photo img{width:100%;height:100%;aspect-ratio:auto;border-radius:0;object-fit:cover}
+.has-place .bu-destination-photo::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(4,18,36,.93),rgba(4,18,36,.58) 48%,rgba(4,18,36,.1)),linear-gradient(0deg,rgba(4,18,36,.8),transparent 32%);pointer-events:none}
+.has-place .bu-destination-photo figcaption{position:absolute;bottom:14px;right:22px;left:22px;z-index:1;flex-direction:row;flex-wrap:wrap;gap:8px 14px;font-size:11px;justify-content:flex-end;color:#e1eafa}
+.has-place .bu-destination-story{max-width:66%;padding:12px 0 34px}
+.has-place .bu-destination-story h2{font-size:clamp(32px,3.8vw,54px);text-shadow:0 2px 16px rgba(0,0,0,.3)}
+.has-place .bu-globe-wrap{position:absolute;right:28px;top:28px;width:150px;border-radius:50%;overflow:hidden;box-shadow:0 0 0 1px rgba(255,255,255,.35),0 8px 28px rgba(0,0,0,.35)}
+@media(max-width:640px){.bu-destination-scene.has-place{min-height:410px;padding:24px}.has-place .bu-globe-wrap{width:84px;right:18px;top:18px}.has-place .bu-destination-story{max-width:100%;padding-top:100px;padding-bottom:54px}.has-place .bu-destination-story h2{font-size:32px;max-width:16ch}.has-place .bu-destination-photo figcaption{left:20px;right:20px;justify-content:flex-start;font-size:10px}.has-place .bu-destination-photo::after{background:linear-gradient(0deg,rgba(4,18,36,.95),rgba(4,18,36,.45) 70%,rgba(4,18,36,.1))}}

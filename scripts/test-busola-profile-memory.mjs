@@ -25,3 +25,55 @@ test('unsupported credentials and malformed profile facts never enter canonical 
  const f=fixture();assert.equal((await saveSharedProfile(scope,{...input(),profile:{...profile,seatPreference:'api_key=do-not-save'}},f.options)).status,'unavailable');assert.equal(f.calls.length,0);
  const result=await saveSharedProfile(scope,{...input(),profile:{...profile,secret:'omitted',messages:['omitted']}},f.options);assert.equal(result.status,'saved');const read=await readSharedProfile(scope,f.options);assert.equal('secret' in read.memory.profile,false);assert.equal('messages' in read.memory.profile,false);
 });
+
+function largeSnapshot(count=600){
+ const at=new Date().toISOString();return {schemaVersion:1,tenantId:scope.tenantId,clientId:scope.travelerId,revision:count,displayName:null,homeCity:null,preferredLanguage:null,preferredCurrency:null,createdAt:at,updatedAt:at,
+  people:[{personId:'self',displayName:null,relationship:null,createdAt:at}],contacts:[],trips:[],
+  interactions:Array.from({length:count},(_,i)=>({interactionId:'interaction-'+i,channel:'text',tripId:null,occurredAt:at})),
+  facts:Array.from({length:count},(_,i)=>({factId:'fact-'+i,personId:'self',category:'hobby',attribute:'hobby.'+i,value:'hobby-'+i,scope:'lasting',tripId:null,sourceQuote:('I enjoy hobby-'+i+' '+('as a lasting preference. '.repeat(12))).trim(),sourceInteractionId:'interaction-'+i,sourceHistoryIndex:0,status:'active',supersededBy:null,observedAt:at}))};
+}
+test('large canonical client profiles use verified immutable pages and roundtrip every source reference',async()=>{
+ const f=fixture(),snapshot=largeSnapshot();const result=await saveSharedProfile(scope,{...input(),profile:{...profile,clientProfile:snapshot}},f.options);
+ assert.equal(result.status,'saved');assert.equal(result.exactReadback,true);assert.ok(f.rows.size>2);
+ const read=await readSharedProfile(scope,f.options);assert.equal(read.status,'found');assert.deepEqual(read.memory.profile.clientProfile,snapshot);
+ assert.ok([...f.rows.values()].every(row=>row.metadata.text.length<=32000));
+});
+test('a missing profile child is unavailable rather than an empty or partially reconstructed profile',async()=>{
+ const f=fixture();await saveSharedProfile(scope,{...input(),profile:{...profile,clientProfile:largeSnapshot()}},f.options);
+ const child=[...f.rows.keys()].find(id=>id!==profileRecordId(scope));f.rows.delete(child);
+ const result=await readSharedProfile(scope,f.options);assert.equal(result.status,'unavailable');assert.equal(result.diagnostic,'brain_readback_mismatch');
+});
+test('failed child uploads do not promote a new canonical root',async()=>{
+ const f=fixture();let pageWrites=0;
+ const result=await saveSharedProfile(scope,{...input(),profile:{...profile,clientProfile:largeSnapshot()}},{...f.options,fetcher:async(url,init)=>{
+  const body=JSON.parse(init.body);if(url.endsWith('/upsert')&&body.vectors[0].id!==profileRecordId(scope)&&++pageWrites===2)return Response.json({}, {status:503});
+  return f.options.fetcher(url,init);
+ }});
+ assert.equal(result.status,'unavailable');assert.equal(f.rows.has(profileRecordId(scope)),false);
+});
+
+test('an authenticated clear tombstones a profile even if its historical child page is missing',async()=>{
+ const f=fixture(),at=Date.now();await saveSharedProfile(scope,{profile:{...profile,clientProfile:largeSnapshot()},updatedAt:at},f.options);
+ f.rows.delete([...f.rows.keys()].find(id=>id!==profileRecordId(scope)));
+ const clear=await clearSharedProfile(scope,{...f.options,updatedAt:at+1});assert.equal(clear.status,'saved');assert.equal((await readSharedProfile(scope,f.options)).status,'not_found');
+});
+
+test('hierarchical manifests stay embedding-bounded and survive opaque-token text redaction',async()=>{
+ const f=fixture(),options={...f.options,fetcher:async(url,init)=>{
+  if(url.endsWith('/upsert')){const body=JSON.parse(init.body);for(const item of body.vectors){assert.ok(item.metadata.text.length<=4000);item.metadata.text=item.metadata.text.replace(/\b[a-f0-9]{64}\b/g,'[REDACTED]');}init={...init,body:JSON.stringify(body)};}
+  return f.options.fetcher(url,init);
+ }};
+ const result=await saveSharedProfile(scope,{...input(),profile:{...profile,clientProfile:largeSnapshot()}},options);
+ assert.equal(result.status,'saved');const root=JSON.parse(f.rows.get(profileRecordId(scope)).metadata.text);assert.equal(root.profile.clientProfile.storage,'one-brain-pages-v2');assert.ok(root.profile.clientProfile.manifests.length>1);
+ assert.equal((await readSharedProfile(scope,options)).memory.profile.clientProfile.facts.length,600);
+ const manifestId=profileRecordId(scope)+':page:'+root.profile.clientProfile.manifests[0].replaceAll('-','');f.rows.delete(manifestId);
+ assert.equal((await readSharedProfile(scope,options)).diagnostic,'brain_readback_mismatch');
+ assert.equal((await clearSharedProfile(scope,{...options,updatedAt:Date.now()+1})).status,'saved');
+});
+test('old flat manifest roots remain readable after hierarchical manifest rollout',async()=>{
+ const f=fixture();await saveSharedProfile(scope,{...input(),profile:{...profile,clientProfile:largeSnapshot()}},f.options);
+ const root=f.rows.get(profileRecordId(scope)),wire=JSON.parse(root.metadata.text),descriptor=wire.profile.clientProfile;
+ descriptor.pages=descriptor.manifests.flatMap(sha=>JSON.parse(f.rows.get(profileRecordId(scope)+':page:'+sha.replaceAll('-','')).metadata.text).manifest).map(page=>({...page,sha:page.sha.replaceAll('-','')}));
+ delete descriptor.manifests;descriptor.storage='one-brain-pages-v1';root.metadata.text=JSON.stringify(wire);
+ assert.equal((await readSharedProfile(scope,f.options)).memory.profile.clientProfile.facts.length,600);
+});
