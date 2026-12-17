@@ -1,0 +1,12 @@
+.git
+node_modules
+.next
+.env*
+!.env.example
+.busola-state
+.busola-lifecycle.lock
+deploy/*.env
+evidence
+*.log
+.DS_Store
+tsconfig.tsbuildinfo

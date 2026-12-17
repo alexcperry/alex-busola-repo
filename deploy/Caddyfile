@@ -1,0 +1,84 @@
+# Public entrance for Busola. Adapted from docs/BUSOLA-ACCESS-CHANNELS.caddy.
+# Values come from deploy/caddy.env (written by deploy/setup.sh).
+# HTTPS is automatic: a real domain gets a Let's Encrypt certificate (ports 80
+# and 443 must reach this server); "localhost" gets a locally trusted test certificate.
+{
+	admin off
+}
+
+(busola_upstream) {
+	reverse_proxy app:3221 {
+		# The app trusts only its own loopback origin. This proxy is the public
+		# boundary: it authenticates, checks the browser origin and limits bodies.
+		header_up Host 127.0.0.1:3221
+		header_up Origin http://127.0.0.1:3221
+		header_up -Authorization
+		header_up -Proxy-Authorization
+		header_up -Forwarded
+		header_up X-Forwarded-Host {$BUSOLA_DOMAIN}
+		header_up X-Forwarded-Proto https
+		header_down Set-Cookie "^(.+)$" "$1; Secure"
+		flush_interval -1
+		transport http {
+			dial_timeout 3s
+			response_header_timeout 120s
+		}
+	}
+}
+
+{$BUSOLA_DOMAIN} {
+	header {
+		Cache-Control "no-store"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Permissions-Policy "microphone=(self), camera=()"
+		-Server
+	}
+
+	# route keeps these rules in the order written; without it Caddy reorders
+	# them and the checks below would not run before the proxy.
+	route {
+		basic_auth {
+			{$BUSOLA_LOGIN_USER} {$BUSOLA_LOGIN_HASH}
+		}
+
+		# Operator-only routes are never served publicly.
+		@internal path /api/admin /api/admin/* /api/monitor /api/monitor/*
+		respond @internal "This route is not available." 403
+
+		@read method GET HEAD
+		handle @read {
+			import busola_upstream
+		}
+
+		# Every change must come from a page served by this site.
+		@foreign {
+			method POST PUT PATCH DELETE
+			not header Origin https://{$BUSOLA_DOMAIN}
+		}
+		respond @foreign "Open the Busola site before using this feature." 403
+
+		@audio {
+			method POST
+			path /api/channels/transcribe /api/voice/turn /api/voice/noise-input
+		}
+		handle @audio {
+			request_body {
+				max_size 2MB
+			}
+			import busola_upstream
+		}
+
+		@write method POST DELETE
+		handle @write {
+			request_body {
+				max_size 128KB
+			}
+			import busola_upstream
+		}
+
+		respond "Method not allowed." 405
+	}
+}

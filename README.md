@@ -35,3 +35,7 @@ See `.env.example` for every setting, and run `npm run config:check` to see what
 ### AI gateway
 
 The AI endpoint is configurable (`src/lib/llm-gateway.mjs`): set `BUSOLA_LLM_URL`, `BUSOLA_LLM_MODEL` and the secret `BUSOLA_LLM_API_KEY` to use any OpenAI-compatible provider, with an optional `BUSOLA_LLM_FALLBACK_*` gateway. The original Headroom/OmniRoute address and route are still supported and automatically use the `omniroute` profile, which keeps its provider-identity checks and Headroom tags. The app serves requests whenever any valid gateway is configured.
+
+## Deployment
+
+To run Busola on a server (or locally in Docker), see [deploy/README.md](deploy/README.md): `./deploy/setup.sh` asks a few questions and starts everything.

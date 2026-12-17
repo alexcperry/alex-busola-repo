@@ -1,0 +1,37 @@
+# Busola: app + Caddy proxy. First run: ./deploy/setup.sh  (see deploy/README.md)
+# Afterwards: docker compose up -d --build | docker compose logs -f | docker compose down
+services:
+  app:
+    build:
+      context: .
+      args:
+        # Browser-visible flags, fixed at build time. Change, then: docker compose up -d --build
+        NEXT_PUBLIC_BUSOLA_PUBLIC_PREVIEW: "1"      # public-web price discovery (live supplier mode)
+        NEXT_PUBLIC_BUSOLA_PUBLIC_VOICE: "0"        # browser voice/avatar; needs Deepgram, ElevenLabs, Simli keys
+        NEXT_PUBLIC_BUSOLA_SPECULATIVE_ADVISER: "0" # Ates's speculative adviser (also BUSOLA_SPECULATIVE_ADVISER=1)
+    env_file: deploy/busola.env
+    volumes:
+      - busola-data:/data
+    expose:
+      - "3221"          # reachable only by the proxy, never published
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - app
+    env_file: deploy/caddy.env
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  busola-data:
+  caddy-data:
+  caddy-config:

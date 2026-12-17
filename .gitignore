@@ -18,3 +18,7 @@ node_modules
 
 .busola-state
 RELEASE-LOCK.json
+
+# Deployment settings written by deploy/setup.sh (contain secrets)
+deploy/busola.env
+deploy/caddy.env
