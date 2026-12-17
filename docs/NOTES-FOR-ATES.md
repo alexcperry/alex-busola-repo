@@ -67,6 +67,13 @@ Running notes on changes Ates should know about. To be turned into the final REA
   foreign-origin check were skipped. This is fixed, and verified with real requests.
 - Verified: a Linux production build, plus an end-to-end rehearsal with the app, Caddy and a stand-in AI
   provider covering login, blocking, origin checks, size limits and chat through the gateway.
+- Tested for real on 17 Dec 2026 on a Mac (Apple silicon, Docker Desktop 29.10, Compose v5.8), with
+  `./deploy/setup.sh` and `localhost`. Both containers started and the app reported healthy. The login (401/200),
+  the admin block (403) and the foreign-origin block (403) all behaved correctly, and a conversation survived
+  `docker compose restart`.
+- Without an AI key, the site runs but chat answers "I couldn't finish that request. Your message is saved."
+  (`busola_ai_unavailable`). The current code has no non-AI fallback reply; the November version did.
+- `deploy/setup.sh` must be executable in git (mode 100755). This is fixed; check it if the file is ever re-added.
 - Not included in the containers: the phone adapter and Twilio callbacks, One Brain, the Cammy SMS
   orchestrator, Whisper/Kokoro, and the local Chrome price-page fallback. Memory, SMS and phone stay off unless
   their services are configured; Firecrawl and Browserbase cover price reading.

@@ -1,3 +1,5 @@
+> **Start here:** [HANDOVER.md](HANDOVER.md) explains the portable deployment and everything that changed in this repository.
+
 # Busola web pricing candidate
 
 The public demo searches connected firm/supplier APIs first and falls back to public websites when no valid request-matched API quote is available. All ten travel categories use the same source-neutral web pipeline; no supplier-domain allowlist limits discovery.

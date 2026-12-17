@@ -58,7 +58,7 @@ ask BUSOLA_LLM_MODEL "Model name" ""
 [ -n "$BUSOLA_LLM_MODEL" ] || die "A model name is required."
 no_space "Model name" "$BUSOLA_LLM_MODEL"
 ask_secret BUSOLA_LLM_API_KEY "AI API key (input hidden)"
-[ -n "$BUSOLA_LLM_API_KEY" ] || say "  No key given: the site will start, but chat will use basic replies until one is added."
+[ -n "$BUSOLA_LLM_API_KEY" ] || say "  No key given: the site will start, but chat cannot answer until a key is added (re-run this script)."
 no_space "AI API key" "$BUSOLA_LLM_API_KEY"
 
 say ""

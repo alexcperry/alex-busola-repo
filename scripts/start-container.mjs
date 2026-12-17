@@ -21,7 +21,7 @@ const report = configReport(env);
 for (const gateway of gateways) {
   const key = gateway.keyNames.find(name => report.secrets[name]?.source !== 'missing');
   console.log(`[busola] AI gateway (${gateway.which}): ${gateway.url} model=${gateway.model} profile=${gateway.profile} key=${key ?? 'MISSING'}`);
-  if (!key) console.warn(`[busola] warning: no API key for the ${gateway.which} AI gateway (${gateway.keyNames.join(' or ')}); chat will use basic replies.`);
+  if (!key) console.warn(`[busola] warning: no API key for the ${gateway.which} AI gateway (${gateway.keyNames.join(' or ')}); chat cannot answer until a key is added (trips are kept).`);
 }
 const aiKeys = new Set(['BUSOLA_LLM_API_KEY', 'BUSOLA_LLM_FALLBACK_API_KEY', 'OMNIROUTE_KEY_BUSOLA', 'OMNIROUTE_ENDPOINT_TOKEN']);
 const missing = Object.entries(report.secrets).filter(([name, s]) => s.source === 'missing' && !aiKeys.has(name)).map(([name]) => name);

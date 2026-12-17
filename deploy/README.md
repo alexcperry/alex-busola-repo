@@ -8,7 +8,7 @@ client, or your own laptop for a test.
 - Docker with `docker compose` (Docker Desktop on Mac/Windows, Docker Engine on Linux).
 - For a public site: a domain name whose DNS points at the server, with ports 80 and
   443 open. HTTPS certificates are obtained automatically.
-- An API key for an OpenAI-compatible AI provider (chat uses basic replies without one).
+- An API key for an OpenAI-compatible AI provider. Without one the site runs, but chat cannot answer.
 
 ## Deploy
 
